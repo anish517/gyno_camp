@@ -6,12 +6,65 @@ import 'package:gyno_camp/core/theme/app_theme.dart';
 import 'package:gyno_camp/models/camp_model.dart';
 import 'package:gyno_camp/models/camp_report_summary_model.dart';
 import 'package:gyno_camp/models/clinical_visit_model.dart';
+import 'package:gyno_camp/models/lookup_item_model.dart';
 import 'package:gyno_camp/models/patient_model.dart';
+import 'package:gyno_camp/repositories/lookup_repository.dart';
 import 'package:gyno_camp/repositories/reporting_repository.dart';
+import 'package:gyno_camp/viewmodels/master_lookup_viewmodel.dart';
 import 'package:gyno_camp/viewmodels/reporting_viewmodel.dart';
 import 'package:gyno_camp/views/reports/camp_report_view.dart';
 
+class FakeLookupRepositoryForReport implements ILookupRepository {
+  @override
+  Future<List<LookupItemModel>> getItemsByCategory(
+    String category, {
+    String? campId,
+    String? tenantId,
+    List<String>? allowedCampIds,
+    bool activeOnly = false,
+  }) async {
+    if (category == 'visit_reason') {
+      return const [
+        LookupItemModel(
+          id: 'reason-7',
+          category: 'visit_reason',
+          code: 'pain',
+          labelEn: 'pain',
+          labelNe: 'तल्लो पेट / कम्मर दुखाई',
+          isActive: true,
+        ),
+        LookupItemModel(
+          id: 'reason-dup-test',
+          category: 'visit_reason',
+          code: 'pain',
+          labelEn: 'Lower Abdominal Pain',
+          labelNe: 'तल्लो पेट दुखाई',
+          isActive: true,
+        ),
+      ];
+    }
+    if (category == 'chief_complaint') {
+      return const [
+        LookupItemModel(
+          id: 'complaint-7',
+          category: 'chief_complaint',
+          code: 'lower_abdomen_pain',
+          labelEn: 'lower abdomen pain',
+          labelNe: 'तल्लो पेट दुख्ने',
+          isActive: true,
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class FakeReportingRepository implements IReportingRepository {
+  String? lastVisitReasonFilter;
+  String? lastComplaintFilter;
   CampReportSummaryModel summary = CampReportSummaryModel(
     campId: 'camp-ui-01',
     campCode: 'KTM01',
@@ -65,6 +118,8 @@ class FakeReportingRepository implements IReportingRepository {
     String? complaintFilter,
     String? visitReasonFilter,
   }) async {
+    lastVisitReasonFilter = visitReasonFilter;
+    lastComplaintFilter = complaintFilter;
     return summary;
   }
 
@@ -343,6 +398,109 @@ void main() {
       expect(find.text('148/—'), findsOneWidget);
       expect(find.textContaining('Ring (Size: 70mm)'), findsOneWidget);
       expect(find.text('Stage 3'), findsOneWidget);
+    });
+
+    testWidgets('selecting pain in Reason for Visit (Dynamic) never throws duplicate DropdownButton assertion', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final painPatient = PatientModel(
+        id: 'pat-pain-1',
+        patientId: '00099',
+        campId: 'camp-ui-01',
+        campCode: 'KTM01',
+        intakeDate: DateTime(2026, 3, 2),
+        firstName: 'Sunita',
+        surname: 'Tamang',
+        age: 32,
+        maritalStatus: 'married',
+        ward: '04',
+        mobile: '9800000099',
+        reasonsForVisit: const ['pain'],
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 3, 2),
+      );
+      final painVisit = ClinicalVisitModel(
+        id: 'vis-pain-1',
+        patientId: '00099',
+        campId: 'camp-ui-01',
+        visitDate: DateTime(2026, 3, 2),
+        anamnesisComplaints: const {
+          'clinicalComplaints': ['lower abdomen pain'],
+        },
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 3, 2),
+      );
+
+      fakeRepo.summary = CampReportSummaryModel(
+        campId: 'camp-ui-01',
+        campCode: 'KTM01',
+        campName: 'Kathmandu Health Camp',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 3, 1),
+        endDate: DateTime(2026, 3, 5),
+        generatedAt: DateTime.now(),
+        generatedBy: 'Data Analyst',
+        totalPatientsRegistered: 1,
+        totalVisitsRecorded: 1,
+        ageGroups: const {'20-35': 1},
+        maritalStatusCounts: const {'married': 1},
+        wardCounts: const {'04': 1},
+        anteriorStages: const {},
+        middleStages: const {},
+        posteriorStages: const {},
+        highestPopStages: const {},
+        significantPopCount: 0,
+        significantPopPercentage: 0.0,
+        diagnosisCounts: const {},
+        hypertensionCount: 0,
+        hyperglycemiaCount: 0,
+        urinePositiveCount: 0,
+        pregnancyPositiveCount: 0,
+        pessaryCounts: const {},
+        totalPessariesInserted: 0,
+        pelvicFloorCounselingCount: 0,
+        surgicalReferralCounts: const {},
+        totalSurgicalReferrals: 0,
+        followUpDestinationCounts: const {},
+        medicationDispensedCounts: const {},
+        totalPrescriptionsCount: 0,
+        patients: [painPatient],
+        visits: [painVisit],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            reportingRepositoryProvider.overrideWithValue(fakeRepo),
+            lookupRepositoryProvider.overrideWithValue(FakeLookupRepositoryForReport()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const CampReportView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open 'Reason for Visit (Dynamic)' dropdown and select the pain option
+      final visitReasonDropdown = find.text('All Visit Reasons').first;
+      await tester.ensureVisible(visitReasonDropdown);
+      await tester.tap(visitReasonDropdown);
+      await tester.pumpAndSettle();
+
+      // Must have deduplicated seeded 'pain' + standardVisitReasons 'pain' into a single item!
+      expect(find.textContaining('तल्लो पेट'), findsOneWidget);
+      await tester.tap(find.textContaining('तल्लो पेट').last);
+      await tester.pumpAndSettle();
+
+      // Active chip + repository call succeeded with 0 DropdownButton assertion failures
+      expect(fakeRepo.lastVisitReasonFilter, 'pain');
+      expect(find.textContaining('Reason:'), findsOneWidget);
     });
   });
 }

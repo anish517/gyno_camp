@@ -859,48 +859,84 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       return k.replaceAll(RegExp(r'\s+'), ' ');
     }
 
+    // Helper that enforces unique dropdown values (key), semantic categories, and display labels
+    // so DropdownButton<String?> can never receive duplicate item values.
+    void addUniqueOption({
+      required List<Map<String, String>> target,
+      required Set<String> seenKeys,
+      required Set<String> seenSemanticKeys,
+      required Set<String> seenLabels,
+      required String key,
+      required String label,
+      required String semanticSource,
+    }) {
+      final cleanKey = key.trim().toLowerCase();
+      final cleanLabel = label.trim();
+      final labelLower = cleanLabel.toLowerCase();
+      if (cleanKey.isEmpty || cleanLabel.isEmpty) return;
+      final semKey = canonicalReasonOrComplaintKey(semanticSource);
+      if (seenKeys.contains(cleanKey) ||
+          seenSemanticKeys.contains(semKey) ||
+          seenLabels.contains(labelLower)) {
+        return;
+      }
+      seenKeys.add(cleanKey);
+      seenSemanticKeys.add(semKey);
+      seenLabels.add(labelLower);
+      target.add({'key': cleanKey, 'label': cleanLabel});
+    }
+
     // 4. DYNAMIC VISIT REASONS: Master Data + Actual Patient Records + Standard Categories (deduplicated)
     final candidateVisitReasons = <Map<String, String>>[];
+    final seenReasonKeys = <String>{};
     final seenReasonSemanticKeys = <String>{};
     final seenReasonLabels = <String>{};
     for (final reason in _campVisitReasons.where((r) => r.isActive)) {
       final key = (reason.code.isNotEmpty ? reason.code : reason.labelEn).trim().toLowerCase();
-      final label = reason.bilingualLabel;
-      final semKey = canonicalReasonOrComplaintKey('${reason.code} ${reason.labelEn} ${reason.labelNe}');
-      if (seenReasonSemanticKeys.add(semKey) && seenReasonLabels.add(label.toLowerCase())) {
-        candidateVisitReasons.add({
-          'key': key,
-          'label': label,
-        });
-      }
+      addUniqueOption(
+        target: candidateVisitReasons,
+        seenKeys: seenReasonKeys,
+        seenSemanticKeys: seenReasonSemanticKeys,
+        seenLabels: seenReasonLabels,
+        key: key,
+        label: reason.bilingualLabel,
+        semanticSource: '${reason.code} ${reason.labelEn} ${reason.labelNe}',
+      );
     }
-    final standardVisitReasons = <Map<String, String>>[
+    const standardVisitReasons = <Map<String, String>>[
       {'key': 'prolapse', 'label': 'Pelvic Organ Prolapse (आङ खस्ने)'},
       {'key': 'discharge', 'label': 'Discharge / Itching (स्राव/चिलाउने)'},
       {'key': 'urine', 'label': 'Urinary Difficulties (पिसाब समस्या)'},
       {'key': 'stool', 'label': 'Bowel / Constipation (दिसा समस्या)'},
-      {'key': 'pain', 'label': 'Lower Abdominal Pain (तल्लो पेट दुखाई)'},
+      {'key': 'pain', 'label': 'Lower Abdominal / Back Pain (तल्लो पेट / कम्मर दुखाई)'},
       {'key': 'menstrual', 'label': 'Menstrual Disorder (महिनावारी)'},
       {'key': 'infertility', 'label': 'Infertility Screening (बाँझोपन)'},
       {'key': 'checkup', 'label': 'Routine Checkup (नियमित जाँच)'},
     ];
     for (final std in standardVisitReasons) {
-      final semKey = canonicalReasonOrComplaintKey('${std['key']} ${std['label']}');
-      if (seenReasonSemanticKeys.add(semKey) && seenReasonLabels.add(std['label']!.toLowerCase())) {
-        candidateVisitReasons.add(std);
-      }
+      addUniqueOption(
+        target: candidateVisitReasons,
+        seenKeys: seenReasonKeys,
+        seenSemanticKeys: seenReasonSemanticKeys,
+        seenLabels: seenReasonLabels,
+        key: std['key']!,
+        label: std['label']!,
+        semanticSource: '${std['key']} ${std['label']}',
+      );
     }
     if (docSummary != null) {
       for (final p in docSummary.patients) {
         for (final r in p.reasonsForVisit) {
           final clean = r.trim();
-          final key = clean.toLowerCase();
-          final semKey = canonicalReasonOrComplaintKey(clean);
-          if (clean.isNotEmpty &&
-              seenReasonSemanticKeys.add(semKey) &&
-              seenReasonLabels.add(key)) {
-            candidateVisitReasons.add({'key': key, 'label': clean});
-          }
+          addUniqueOption(
+            target: candidateVisitReasons,
+            seenKeys: seenReasonKeys,
+            seenSemanticKeys: seenReasonSemanticKeys,
+            seenLabels: seenReasonLabels,
+            key: clean.toLowerCase(),
+            label: clean,
+            semanticSource: clean,
+          );
         }
       }
     }
@@ -919,20 +955,22 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
     // 5. DYNAMIC CHIEF COMPLAINTS: Master Data + Actual Clinical Visits + Standard Categories (deduplicated)
     final candidateComplaints = <Map<String, String>>[];
+    final seenCompKeys = <String>{};
     final seenCompSemanticKeys = <String>{};
     final seenCompLabels = <String>{};
     for (final comp in _campChiefComplaints.where((c) => c.isActive)) {
       final key = (comp.code.isNotEmpty ? comp.code : comp.labelEn).trim().toLowerCase();
-      final label = comp.bilingualLabel;
-      final semKey = canonicalReasonOrComplaintKey('${comp.code} ${comp.labelEn} ${comp.labelNe}');
-      if (seenCompSemanticKeys.add(semKey) && seenCompLabels.add(label.toLowerCase())) {
-        candidateComplaints.add({
-          'key': key,
-          'label': label,
-        });
-      }
+      addUniqueOption(
+        target: candidateComplaints,
+        seenKeys: seenCompKeys,
+        seenSemanticKeys: seenCompSemanticKeys,
+        seenLabels: seenCompLabels,
+        key: key,
+        label: comp.bilingualLabel,
+        semanticSource: '${comp.code} ${comp.labelEn} ${comp.labelNe}',
+      );
     }
-    final standardComplaints = <Map<String, String>>[
+    const standardComplaints = <Map<String, String>>[
       {'key': 'prolapse', 'label': 'Pelvic Organ Prolapse (आङ खस्ने)'},
       {'key': 'discharge', 'label': 'Discharge / Itching (स्राव/चिलाउने)'},
       {'key': 'urine', 'label': 'Urinary Difficulties (पिसाब समस्या)'},
@@ -944,10 +982,15 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       {'key': 'checkup', 'label': 'Routine Checkup (नियमित जाँच)'},
     ];
     for (final std in standardComplaints) {
-      final semKey = canonicalReasonOrComplaintKey('${std['key']} ${std['label']}');
-      if (seenCompSemanticKeys.add(semKey) && seenCompLabels.add(std['label']!.toLowerCase())) {
-        candidateComplaints.add(std);
-      }
+      addUniqueOption(
+        target: candidateComplaints,
+        seenKeys: seenCompKeys,
+        seenSemanticKeys: seenCompSemanticKeys,
+        seenLabels: seenCompLabels,
+        key: std['key']!,
+        label: std['label']!,
+        semanticSource: '${std['key']} ${std['label']}',
+      );
     }
     if (docSummary != null) {
       for (final v in docSummary.visits) {
@@ -958,11 +1001,15 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                 .toList() ??
             const [];
         for (final c in cList) {
-          final key = c.toLowerCase();
-          final semKey = canonicalReasonOrComplaintKey(c);
-          if (seenCompSemanticKeys.add(semKey) && seenCompLabels.add(key)) {
-            candidateComplaints.add({'key': key, 'label': c});
-          }
+          addUniqueOption(
+            target: candidateComplaints,
+            seenKeys: seenCompKeys,
+            seenSemanticKeys: seenCompSemanticKeys,
+            seenLabels: seenCompLabels,
+            key: c.toLowerCase(),
+            label: c,
+            semanticSource: c,
+          );
         }
       }
     }
