@@ -174,5 +174,183 @@ void main() {
       expect(logs.first['entity_id'], 'KTM01');
       expect(logs.first['user_name'], 'Bikash Adhikari');
     });
+
+    test('filters accurately across multi-day dates, follow-up exclusions, word-boundary diagnoses, unrecorded POP, surgery split, and custom lookups', () async {
+      final camp = CampModel(
+        id: 'camp-flt-01',
+        campCode: 'FLT01',
+        name: 'Filter Precision Camp',
+        district: 'Kathmandu',
+        municipality: 'Chandragiri',
+        ward: '05',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 11, 10),
+        endDate: DateTime(2026, 11, 15),
+        createdAt: DateTime(2026, 11, 1),
+      );
+      await testDb.insert(DatabaseTables.tableCamps, camp.toMap());
+
+      // Custom Master Lookup item (code != label_en)
+      await testDb.insert(DatabaseTables.tableLookupItems, {
+        'id': 'lkp-vr-custom',
+        'category': 'visit_reason',
+        'sub_category': 'General',
+        'code': 'post_meno_bleed',
+        'label_en': 'Postmenopausal Spotting',
+        'label_ne': 'रजोनिवृत्ति पछि रक्तस्राव',
+        'is_active': 1,
+        'sort_order': 99,
+        'tenant_id': 'tenant_default',
+        'is_deleted': 0,
+      });
+
+      // Patient 1: Registered Day 1 (Nov 10), Examined Day 2 (Nov 11) with PID + Surgical Referral,
+      // plus a later Follow-Up visit by Dr. FollowUp (must NOT leak into initial screening filters).
+      final p1 = PatientModel(
+        id: 'pat-flt-1',
+        patientId: '00001',
+        campId: 'camp-flt-01',
+        campCode: 'FLT01',
+        intakeDate: DateTime(2026, 11, 10),
+        firstName: 'Sita',
+        surname: 'Thapa',
+        age: 46,
+        ward: '05',
+        mobile: '9841000001',
+        reasonsForVisit: const ['Postmenopausal Spotting'],
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 11, 10),
+      );
+      // Patient 2: Registered & Examined Nov 10, custom diagnosis "Rapid test negative", past surgeryDone=true (no surgical referral), blank POP
+      final p2 = PatientModel(
+        id: 'pat-flt-2',
+        patientId: '00002',
+        campId: 'camp-flt-01',
+        campCode: 'FLT01',
+        intakeDate: DateTime(2026, 11, 10),
+        firstName: 'Gita',
+        surname: 'KC',
+        age: 0,
+        maritalStatus: '',
+        ward: '02',
+        mobile: '9841000002',
+        reasonsForVisit: const ['Lower Backache'],
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 11, 10),
+      );
+      await testDb.insert(DatabaseTables.tablePatients, p1.toMap());
+      await testDb.insert(DatabaseTables.tablePatients, p2.toMap());
+
+      final v1Init = ClinicalVisitModel(
+        id: 'vis-flt-1-init',
+        patientId: '00001',
+        campId: 'camp-flt-01',
+        visitDate: DateTime(2026, 11, 11),
+        highestPopStage: 3,
+        diagnoses: const ['Pelvic Inflammatory Disease (PID)'],
+        surgicalReferral: 'Model Hospital',
+        primaryDoctorName: 'Dr. Anita',
+        attendingDoctorNames: const ['Dr. Anita'],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 11, 11),
+      );
+      final v1FollowUp = ClinicalVisitModel(
+        id: 'vis-flt-1-fu',
+        patientId: '00001',
+        campId: 'camp-flt-01',
+        visitDate: DateTime(2026, 11, 20),
+        isFollowUp: true,
+        highestPopStage: 0,
+        primaryDoctorName: 'Dr. FollowUpOnly',
+        attendingDoctorNames: const ['Dr. FollowUpOnly'],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 11, 20),
+      );
+      final v2Init = ClinicalVisitModel(
+        id: 'vis-flt-2-init',
+        patientId: '00002',
+        campId: 'camp-flt-01',
+        visitDate: DateTime(2026, 11, 10),
+        highestPopStage: null,
+        diagnoses: const ['Rapid test negative'],
+        surgeryDone: true,
+        surgeryType: 'Vaginal route',
+        primaryDoctorName: 'Dr. Bikash',
+        attendingDoctorNames: const ['Dr. Bikash'],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 11, 10),
+      );
+      await testDb.insert(DatabaseTables.tableClinicalVisits, v1Init.toMap());
+      await testDb.insert(DatabaseTables.tableClinicalVisits, v1FollowUp.toMap());
+      await testDb.insert(DatabaseTables.tableClinicalVisits, v2Init.toMap());
+
+      // 1. Multi-day camp date filter on Day 2 (Nov 11) retains p1 + v1Init even though intakeDate was Nov 10
+      final day2Summary = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        startDate: DateTime(2026, 11, 11),
+        endDate: DateTime(2026, 11, 11),
+      );
+      expect(day2Summary.totalPatientsRegistered, 1);
+      expect(day2Summary.totalVisitsRecorded, 1);
+      expect(day2Summary.patients.single.patientId, '00001');
+
+      // 2. Follow-up doctor must not leak into initial camp screening filter
+      final fuDocSummary = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        doctorFilter: 'Dr. FollowUpOnly',
+      );
+      expect(fuDocSummary.totalPatientsRegistered, 0);
+      expect(fuDocSummary.totalVisitsRecorded, 0);
+
+      // 3. Word-boundary PID diagnosis matches "(PID)" on p1 without false-matching "Rapid" on p2
+      final pidSummary = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        diagnosisFilter: 'PID',
+      );
+      expect(pidSummary.totalPatientsRegistered, 1);
+      expect(pidSummary.patients.single.patientId, '00001');
+
+      // 4. POP 'unrecorded' filter finds p2 (whose highestPopStage is null)
+      final unrecordedPop = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        popStageFilter: 'unrecorded',
+      );
+      expect(unrecordedPop.totalPatientsRegistered, 1);
+      expect(unrecordedPop.patients.single.patientId, '00002');
+
+      // 5. 'surgery' (Surgical Referral) vs 'surgery_done' (Surgery History)
+      final referralOnly = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        treatmentFilter: 'surgery',
+      );
+      expect(referralOnly.totalPatientsRegistered, 1);
+      expect(referralOnly.totalSurgicalReferrals, 1);
+      expect(referralOnly.patients.single.patientId, '00001');
+
+      final historyOnly = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        treatmentFilter: 'surgery_done',
+      );
+      expect(historyOnly.totalPatientsRegistered, 1);
+      expect(historyOnly.patients.single.patientId, '00002');
+
+      // 6. Custom lookup code 'post_meno_bleed' resolves to stored label 'Postmenopausal Spotting'
+      final customReason = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        visitReasonFilter: 'post_meno_bleed',
+      );
+      expect(customReason.totalPatientsRegistered, 1);
+      expect(customReason.patients.single.patientId, '00001');
+
+      // 7. Back-pain visit reason matches 'Lower Backache'
+      final backReason = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        visitReasonFilter: 'lower_back_pain',
+      );
+      expect(backReason.totalPatientsRegistered, 1);
+      expect(backReason.patients.single.patientId, '00002');
+    });
   });
 }

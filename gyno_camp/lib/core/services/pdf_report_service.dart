@@ -1235,13 +1235,13 @@ class PdfReportService {
                       ? allMeds.join(', ')
                       : 'None';
 
-                  final pessaryStr =
-                      v?.pessaryType != null &&
-                          v!.pessaryType!.trim().isNotEmpty
-                      ? (v.pessarySize != null &&
-                                v.pessarySize!.trim().isNotEmpty
-                            ? '${v.pessaryType!.trim()} (${v.formattedPessarySize})'
-                            : v.pessaryType!.trim())
+                  final hasPessaryType = v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty;
+                  final hasPessarySize = v?.pessarySize != null && v!.pessarySize!.trim().isNotEmpty;
+                  final pessaryStr = (v != null && (hasPessaryType || hasPessarySize))
+                      ? () {
+                          final effectiveType = hasPessaryType ? v.pessaryType!.trim() : 'Ring';
+                          return hasPessarySize ? '$effectiveType (${v.formattedPessarySize})' : effectiveType;
+                        }()
                       : '-';
 
                   final docName = () {
@@ -1271,14 +1271,14 @@ class PdfReportService {
                       '${p.firstName} ${p.surname}',
                     ),
                     PdfReportService.sanitizeText(campCode),
-                    p.age.toString(),
+                    p.age > 0 ? p.age.toString() : '-',
                     PdfReportService.sanitizeText(p.mobile),
                     PdfReportService.sanitizeText(
                       p.ward.isNotEmpty
                           ? 'Ward ${p.ward}'
                           : (p.municipality.isNotEmpty ? p.municipality : '-'),
                     ),
-                    PdfReportService.sanitizeText(p.maritalStatus),
+                    PdfReportService.sanitizeText(p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : '-'),
                     PdfReportService.sanitizeText(p.spouseOrFatherName ?? '-'),
                     PdfReportService.sanitizeText(
                       p.reasonsForVisit.isNotEmpty

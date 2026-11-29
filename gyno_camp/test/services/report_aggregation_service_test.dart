@@ -272,5 +272,58 @@ void main() {
       expect(summary.medicationDispensedCounts['Calcium + Vit D3'], 1);
       expect(summary.totalPrescriptionsCount, 2);
     });
+
+    test('handles blank OCR age (0 -> Unspecified), blank POP visits without diluting %, and size-only pessary', () {
+      final patients = [
+        createPatient(id: 'p-valid', patientId: 'PID-VALID', age: 40, maritalStatus: 'married', ward: '01'),
+        createPatient(id: 'p-blank', patientId: 'PID-BLANK', age: 0, maritalStatus: '', ward: ''),
+      ];
+
+      final visits = [
+        // Staged POP = 2, size-only pessary (pessaryType left null)
+        ClinicalVisitModel(
+          id: 'v-staged',
+          patientId: 'PID-VALID',
+          campId: camp.id,
+          visitDate: DateTime(2026, 3, 11),
+          highestPopStage: 2,
+          pessarySize: '65mm',
+          createdByUserId: 'usr-1',
+          createdAt: DateTime.now(),
+        ),
+        // Counseling-only / blank Page 2 visit (highestPopStage == null)
+        ClinicalVisitModel(
+          id: 'v-unstaged',
+          patientId: 'PID-BLANK',
+          campId: camp.id,
+          visitDate: DateTime(2026, 3, 11),
+          highestPopStage: null,
+          treatmentLevel: 'counseling',
+          createdByUserId: 'usr-1',
+          createdAt: DateTime.now(),
+        ),
+      ];
+
+      final summary = aggregationService.aggregate(
+        camp: camp,
+        patients: patients,
+        visits: visits,
+      );
+
+      // Blank age (0) must NOT be counted in '<20'
+      expect(summary.ageGroups['<20'], 0);
+      expect(summary.ageGroups['36-50'], 1);
+      expect(summary.ageGroups['Unspecified'], 1);
+      expect(summary.maritalStatusCounts['unspecified'], 1);
+
+      // POP >= 2 prevalence is 1 of 1 POP-staged visit (100.0%), not diluted to 50% by blank POP
+      expect(summary.totalVisitsRecorded, 2);
+      expect(summary.significantPopCount, 1);
+      expect(summary.significantPopPercentage, 100.0);
+
+      // Size-only pessary is counted under Ring (65mm)
+      expect(summary.totalPessariesInserted, 1);
+      expect(summary.pessaryCounts['Ring (65mm)'], 1);
+    });
   });
 }

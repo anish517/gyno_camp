@@ -235,14 +235,18 @@ class ExcelReportService {
       TextCellValue('Intake Date'),
     ]);
 
-    // Build visit lookup by patientId
+    // Build initial-visit lookup by patientId / UUID (excluding follow-up visits)
     final visitByPatientId = <String, ClinicalVisitModel>{};
     for (final v in summary.visits) {
+      if (v.isFollowUp) continue;
       visitByPatientId[v.patientId] = v;
+      visitByPatientId[v.patientId.trim().toLowerCase()] = v;
     }
 
     for (final p in summary.patients) {
-      final v = visitByPatientId[p.patientId];
+      final v = visitByPatientId[p.patientId] ??
+          visitByPatientId[p.patientId.trim().toLowerCase()] ??
+          (p.id.trim().isNotEmpty ? visitByPatientId[p.id.trim().toLowerCase()] : null);
       final docName = (v?.attendingDoctorNames.where((d) => d.trim().isNotEmpty).length ?? 0) > 1
           ? v!.attendingDoctorNames.where((d) => d.trim().isNotEmpty).join(', ')
           : ((v?.primaryDoctorName != null && v!.primaryDoctorName!.trim().isNotEmpty)
@@ -281,10 +285,13 @@ class ExcelReportService {
       final allMeds = v != null ? v.uniqueAllMedications : const <String>[];
       final medsStr = allMeds.isNotEmpty ? allMeds.join(', ') : 'None';
 
-      final pessaryStr = v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty
-          ? (v.pessarySize != null && v.pessarySize!.trim().isNotEmpty
-              ? '${v.pessaryType!.trim()} (${v.formattedPessarySize})'
-              : v.pessaryType!.trim())
+      final hasPessaryType = v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty;
+      final hasPessarySize = v?.pessarySize != null && v!.pessarySize!.trim().isNotEmpty;
+      final pessaryStr = (v != null && (hasPessaryType || hasPessarySize))
+          ? () {
+              final effectiveType = hasPessaryType ? v.pessaryType!.trim() : 'Ring';
+              return hasPessarySize ? '$effectiveType (${v.formattedPessarySize})' : effectiveType;
+            }()
           : 'None';
 
       final complaintsStr = p.reasonsForVisit.isNotEmpty ? p.reasonsForVisit.join(', ') : 'None';
@@ -303,14 +310,14 @@ class ExcelReportService {
         TextCellValue(p.firstName),
         TextCellValue(p.surname),
         TextCellValue(campCode),
-        IntCellValue(p.age),
+        p.age > 0 ? IntCellValue(p.age) : TextCellValue('N/A'),
         TextCellValue(p.mobile),
         TextCellValue(p.ward.isNotEmpty ? 'Ward ${p.ward}' : (p.municipality.isNotEmpty ? p.municipality : '')),
-        TextCellValue(p.maritalStatus),
+        TextCellValue(p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : 'Unspecified'),
         TextCellValue(p.spouseOrFatherName ?? ''),
         TextCellValue(complaintsStr),
         TextCellValue(treatmentLevelLabel),
-        IntCellValue(v?.highestPopStage ?? 0),
+        v?.highestPopStage != null ? IntCellValue(v!.highestPopStage!) : TextCellValue('N/A'),
         TextCellValue(v?.diagnoses.join(', ') ?? 'None'),
         TextCellValue(medsStr),
         TextCellValue(pessaryStr),

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,19 +62,48 @@ class FakeCampRepoForReports implements ICampRepository {
   Future<CampModel?> getCampById(String id) async =>
       testCamps.firstWhere((c) => c.id == id, orElse: () => testCamps.first);
   @override
-  Future<CampModel> createCamp(CampModel camp, {required String createdByUserId, required String deviceId}) async => camp;
+  Future<CampModel> createCamp(
+    CampModel camp, {
+    required String createdByUserId,
+    required String deviceId,
+  }) async => camp;
   @override
-  Future<CampModel> updateCamp(CampModel camp, {required String adminUserId, required String deviceId}) async => camp;
+  Future<CampModel> updateCamp(
+    CampModel camp, {
+    required String adminUserId,
+    required String deviceId,
+  }) async => camp;
   @override
-  Future<bool> deleteCamp(String campId, {required String adminUserId, required String deviceId}) async => true;
+  Future<bool> deleteCamp(
+    String campId, {
+    required String adminUserId,
+    required String deviceId,
+  }) async => true;
   @override
-  Future<bool> archiveCamp(String campId, {required String adminUserId, required String deviceId}) async => true;
+  Future<bool> archiveCamp(
+    String campId, {
+    required String adminUserId,
+    required String deviceId,
+  }) async => true;
   @override
-  Future<bool> openCamp(String campId, {required String adminUserId, required String deviceId}) async => true;
+  Future<bool> openCamp(
+    String campId, {
+    required String adminUserId,
+    required String deviceId,
+  }) async => true;
   @override
-  Future<bool> closeCamp(String campId, {required String adminUserId, required String deviceId}) async => true;
+  Future<bool> closeCamp(
+    String campId, {
+    required String adminUserId,
+    required String deviceId,
+  }) async => true;
   @override
-  Future<bool> assignStaff(String campId, List<String> staffIds, {required String adminUserId, required String deviceId}) async => true;
+  Future<bool> assignStaff(
+    String campId,
+    List<String> staffIds, {
+    required String adminUserId,
+    required String deviceId,
+  }) async => true;
 }
 
 class FakeAuthRepoForReports implements IAuthRepository {
@@ -85,9 +115,16 @@ class FakeAuthRepoForReports implements IAuthRepository {
   @override
   void setCurrentUser(UserModel? u) {}
   @override
-  Future<UserModel?> login({required String email, String? password, required String deviceId}) async => user;
+  Future<UserModel?> login({
+    required String email,
+    String? password,
+    required String deviceId,
+  }) async => user;
   @override
-  Future<UserModel?> loginAsRole({required UserRole role, required String deviceId}) async => user;
+  Future<UserModel?> loginAsRole({
+    required UserRole role,
+    required String deviceId,
+  }) async => user;
   @override
   Future<void> logout({required String deviceId}) async {}
   @override
@@ -95,21 +132,47 @@ class FakeAuthRepoForReports implements IAuthRepository {
   @override
   Future<UserModel?> getUserById(String id) async => user;
   @override
-  Future<List<UserModel>> getAllUsers({bool includeInactive = false}) async => user != null ? [user!] : [];
+  Future<List<UserModel>> getAllUsers({bool includeInactive = false}) async =>
+      user != null ? [user!] : [];
   @override
-  Future<UserModel> createUser({required UserModel user, required String adminUserId, required String deviceId}) async => user;
+  Future<UserModel> createUser({
+    required UserModel user,
+    required String adminUserId,
+    required String deviceId,
+  }) async => user;
   @override
-  Future<UserModel> updateUser({required UserModel user, required String adminUserId, required String deviceId}) async => user;
+  Future<UserModel> updateUser({
+    required UserModel user,
+    required String adminUserId,
+    required String deviceId,
+  }) async => user;
   @override
-  Future<void> deleteUser({required String userId, required String adminUserId, required String deviceId}) async {}
+  Future<void> deleteUser({
+    required String userId,
+    required String adminUserId,
+    required String deviceId,
+  }) async {}
   @override
-  Future<List<String>> getValidCampsForUser(List<String> assignedCampIds) async => assignedCampIds;
+  Future<List<String>> getValidCampsForUser(
+    List<String> assignedCampIds,
+  ) async => assignedCampIds;
   @override
-  Future<Map<String, dynamic>> sendForgotPasswordOtp(String email) async => {'success': true};
+  Future<Map<String, dynamic>> sendForgotPasswordOtp(String email) async => {
+    'success': true,
+  };
   @override
-  Future<Map<String, dynamic>> verifyResetCode(String email, String code) async => {'success': true};
+  Future<Map<String, dynamic>> verifyResetCode(
+    String email,
+    String code,
+  ) async => {'success': true};
   @override
-  Future<Map<String, dynamic>> resetPasswordWithCode({required String email, required String code, required String newPassword, String? newPin, required String deviceId}) async => {'success': true};
+  Future<Map<String, dynamic>> resetPasswordWithCode({
+    required String email,
+    required String code,
+    required String newPassword,
+    String? newPin,
+    required String deviceId,
+  }) async => {'success': true};
 }
 
 class FakePatientRepoForReports implements IPatientRepository {
@@ -117,33 +180,93 @@ class FakePatientRepoForReports implements IPatientRepository {
   FakePatientRepoForReports(this.patients);
 
   @override
-  Future<PatientModel> registerPatient(PatientModel patient, {required String createdByUserId, required String createdByUserName, required String createdByUserRole, required String deviceId}) async => patient;
+  Future<PatientModel> registerPatient(
+    PatientModel patient, {
+    required String createdByUserId,
+    required String createdByUserName,
+    required String createdByUserRole,
+    required String deviceId,
+  }) async => patient;
   @override
-  Future<PatientModel> updatePatient(PatientModel patient, {required String updatedByUserId, required String updatedByUserName, required String updatedByUserRole, required String deviceId}) async => patient;
+  Future<PatientModel> updatePatient(
+    PatientModel patient, {
+    required String updatedByUserId,
+    required String updatedByUserName,
+    required String updatedByUserRole,
+    required String deviceId,
+  }) async => patient;
   @override
-  Future<List<PatientModel>> getPatientsByCamp([String? campId, List<String>? allowedCampIds]) async => patients;
+  Future<List<PatientModel>> getPatientsByCamp([
+    String? campId,
+    List<String>? allowedCampIds,
+  ]) async => patients;
   @override
   Future<PatientModel?> getPatientByPatientId(String patientId) async =>
-      patients.firstWhere((p) => p.patientId == patientId, orElse: () => patients.first);
+      patients.firstWhere(
+        (p) => p.patientId == patientId,
+        orElse: () => patients.first,
+      );
   @override
-  Future<List<PatientModel>> searchPatients({required String campId, required String query}) async => patients;
+  Future<List<PatientModel>> searchPatients({
+    required String campId,
+    required String query,
+  }) async => patients;
   @override
-  Future<DuplicateCheckResult> checkDuplicate({required String campId, required String firstName, required String surname, required int age, required String mobile, required String ward, String? spouseOrFatherName, String? maritalStatus, String? excludePatientUuid}) async =>
-      const DuplicateCheckResult.none();
+  Future<DuplicateCheckResult> checkDuplicate({
+    required String campId,
+    required String firstName,
+    required String surname,
+    required int age,
+    required String mobile,
+    required String ward,
+    String? spouseOrFatherName,
+    String? maritalStatus,
+    String? excludePatientUuid,
+  }) async => const DuplicateCheckResult.none();
   @override
-  Future<ClinicalVisitModel> saveClinicalVisit(ClinicalVisitModel visit, {required String createdByUserId, required String deviceId}) async => visit;
+  Future<ClinicalVisitModel> saveClinicalVisit(
+    ClinicalVisitModel visit, {
+    required String createdByUserId,
+    required String deviceId,
+  }) async => visit;
   @override
-  Future<List<ClinicalVisitModel>> getClinicalVisits(String patientId, {String? patientUuid}) async => [];
+  Future<List<ClinicalVisitModel>> getClinicalVisits(
+    String patientId, {
+    String? patientUuid,
+  }) async => [];
   @override
-  Future<ClinicalVisitModel?> getLatestClinicalVisit(String patientId, {String? patientUuid}) async => null;
+  Future<ClinicalVisitModel?> getLatestClinicalVisit(
+    String patientId, {
+    String? patientUuid,
+  }) async => null;
   @override
   Future<bool> isPatientIdTaken(String patientId) async => false;
   @override
-  Future<void> deletePatient(String patientIdOrUuid, {String deletedByUserId = 'usr-local', String deletedByUserName = 'Field Staff', String deletedByUserRole = 'DATA_TAKER', String deviceId = 'dev-local'}) async {}
+  Future<void> deletePatient(
+    String patientIdOrUuid, {
+    String deletedByUserId = 'usr-local',
+    String deletedByUserName = 'Field Staff',
+    String deletedByUserRole = 'DATA_TAKER',
+    String deviceId = 'dev-local',
+  }) async {}
   @override
-  Future<void> deleteClinicalVisit(String visitId, {String deletedByUserId = 'usr-local', String deletedByUserName = 'Field Staff', String deletedByUserRole = 'DATA_TAKER', String deviceId = 'dev-local'}) async {}
+  Future<void> deleteClinicalVisit(
+    String visitId, {
+    String deletedByUserId = 'usr-local',
+    String deletedByUserName = 'Field Staff',
+    String deletedByUserRole = 'DATA_TAKER',
+    String deviceId = 'dev-local',
+  }) async {}
   @override
-  Future<ClinicalVisitModel> recordNurseSeenQuickVisit({required PatientModel patient, required String nurseName, List<String> attendingNurses = const [], String? treatmentLevel, String? notes, required String userId, required String deviceId}) async => throw UnimplementedError();
+  Future<ClinicalVisitModel> recordNurseSeenQuickVisit({
+    required PatientModel patient,
+    required String nurseName,
+    List<String> attendingNurses = const [],
+    String? treatmentLevel,
+    String? notes,
+    required String userId,
+    required String deviceId,
+  }) async => throw UnimplementedError();
 }
 
 class FakeReportingRepo implements IReportingRepository {
@@ -165,8 +288,7 @@ class FakeReportingRepo implements IReportingRepository {
     String? treatmentLevelFilter,
     String? complaintFilter,
     String? visitReasonFilter,
-  }) async =>
-      summary;
+  }) async => summary;
 
   @override
   Future<Uint8List> generatePdfReport(CampReportSummaryModel summary) async =>
@@ -179,11 +301,11 @@ class FakeReportingRepo implements IReportingRepository {
     List<ClinicalVisitModel>? allVisits,
     CampModel? camp,
     String organizationName = 'Nepal Gyno Health Outreach Network',
-  }) async =>
-      Uint8List.fromList([37, 80, 68, 70, 45]);
+  }) async => Uint8List.fromList([37, 80, 68, 70, 45]);
 
   @override
-  Future<List<int>> generateExcelReport(CampReportSummaryModel summary) async => [80, 75, 3, 4];
+  Future<List<int>> generateExcelReport(CampReportSummaryModel summary) async =>
+      [80, 75, 3, 4];
 
   @override
   Future<String> saveReportToFile({
@@ -286,7 +408,10 @@ void main() {
     surgicalReferralCounts: {'Scheer Memorial': 5, 'Model Hospital': 2},
     totalSurgicalReferrals: 7,
     followUpDestinationCounts: {'Health Post': 20},
-    medicationDispensedCounts: {'Ciprofloxacin 500mg': 18, 'Metronidazole 400mg': 18},
+    medicationDispensedCounts: {
+      'Ciprofloxacin 500mg': 18,
+      'Metronidazole 400mg': 18,
+    },
     totalPrescriptionsCount: 36,
   );
 
@@ -316,156 +441,195 @@ void main() {
   }
 
   group('CampReportView Responsiveness & Seamless Camp Switching Tests', () {
-    testWidgets('renders cleanly on mobile viewport (360x640) with zero RenderFlex overflow and 2x2 KPI grid', (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+    testWidgets(
+      'renders cleanly on mobile viewport (360x640) with zero RenderFlex overflow and 2x2 KPI grid',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(buildTestApp());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
 
-      expect(tester.takeException(), isNull, reason: 'Must render with zero exceptions');
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Must render with zero exceptions',
+        );
 
-      // Verify Title & Camp Selector
-      expect(find.text('Camp Clinical Reports'), findsOneWidget);
-      expect(find.text('Select Camp Target:'), findsOneWidget);
+        // Verify Title & Camp Selector
+        expect(find.text('Camp Clinical Reports'), findsOneWidget);
+        expect(find.text('Select Camp Target:'), findsOneWidget);
 
-      // Verify Export buttons in mobile stacked layout
-      expect(find.text('Export PDF (पिडिएफ)'), findsOneWidget);
-      expect(find.text('Export Excel (एक्सेल)'), findsOneWidget);
+        // Verify Export buttons in mobile stacked layout
+        expect(find.text('Export PDF (पिडिएफ)'), findsOneWidget);
+        expect(find.text('Export Excel (एक्सेल)'), findsOneWidget);
 
-      // Verify 2x2 KPI cards
-      expect(find.text('Registered'), findsOneWidget);
-      expect(find.text('Examined'), findsOneWidget);
-      expect(find.text('POP Stage >= 2'), findsOneWidget);
-      expect(find.text('Referrals'), findsOneWidget);
-      expect(find.text('47.6%'), findsOneWidget);
+        // Verify 2x2 KPI cards
+        expect(find.text('Registered'), findsOneWidget);
+        expect(find.text('Examined'), findsOneWidget);
+        expect(find.text('POP Stage >= 2'), findsOneWidget);
+        expect(find.text('Referrals'), findsOneWidget);
+        expect(find.text('47.6%'), findsOneWidget);
 
-      // Verify Tabs exist
-      expect(find.text('Demographics'), findsOneWidget);
-      expect(find.text('POP Staging'), findsOneWidget);
-      expect(find.text('Diagnoses'), findsOneWidget);
-      expect(find.text('Treatment'), findsOneWidget);
-      expect(find.text('Patient Records'), findsOneWidget);
+        // Verify Tabs exist
+        expect(find.text('Demographics'), findsOneWidget);
+        expect(find.text('POP Staging'), findsOneWidget);
+        expect(find.text('Diagnoses'), findsOneWidget);
+        expect(find.text('Treatment'), findsOneWidget);
+        expect(find.text('Patient Records'), findsOneWidget);
 
-      // Tap POP Staging Tab
-      await tester.ensureVisible(find.text('POP Staging'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('POP Staging'));
-      await tester.pumpAndSettle();
-      expect(find.text('Highest POP Stage (Baden-Walker / POP-Q)'), findsOneWidget);
-      expect(find.textContaining('Clinically Significant Prolapse'), findsOneWidget);
-      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
-      await tester.pumpAndSettle();
-      expect(find.text('Middle (Uterine / Apex)'), findsOneWidget);
-      expect(find.text('Posterior (Rectocele)'), findsOneWidget);
+        // Tap POP Staging Tab
+        await tester.ensureVisible(find.text('POP Staging'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('POP Staging'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Highest POP Stage'), findsOneWidget);
+        expect(
+          find.textContaining('Clinically Significant Prolapse'),
+          findsOneWidget,
+        );
+        final tabScrollable = find.descendant(
+          of: find.byType(TabBarView),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        ).first;
+        await tester.scrollUntilVisible(
+          find.text('Posterior (Rectocele)'),
+          120,
+          scrollable: tabScrollable,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Apical (Uterine / Apex)'), findsOneWidget);
+        expect(find.text('Posterior (Rectocele)'), findsOneWidget);
 
-      // Tap Diagnoses Tab
-      await tester.ensureVisible(find.text('Diagnoses'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Diagnoses'));
-      await tester.pumpAndSettle();
-      expect(find.text('Ranked Pathologies Identified'), findsOneWidget);
+        // Tap Diagnoses Tab
+        await tester.ensureVisible(find.text('Diagnoses'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Diagnoses'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ranked Pathologies Identified'), findsOneWidget);
 
-      // Tap Treatment Tab
-      await tester.ensureVisible(find.text('Treatment'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Treatment'));
-      await tester.pumpAndSettle();
-      expect(find.text('Interventions & Referrals'), findsOneWidget);
+        // Tap Treatment Tab
+        await tester.ensureVisible(find.text('Treatment'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Treatment'));
+        await tester.pumpAndSettle();
+        expect(find.text('Interventions & Referrals'), findsOneWidget);
 
-      // Tap Patient Records Tab
-      await tester.ensureVisible(find.text('Patient Records'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Patient Records'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Search patients in this camp'), findsOneWidget);
-      expect(find.text('Maya Devi Shrestha'), findsOneWidget);
-      expect(find.text('GC-KTM-2026-0001'), findsOneWidget);
+        // Tap Patient Records Tab
+        await tester.ensureVisible(find.text('Patient Records'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Patient Records'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Search patients in this camp'),
+          findsOneWidget,
+        );
+        expect(find.text('Maya Devi Shrestha'), findsOneWidget);
+        expect(find.text('GC-KTM-2026-0001'), findsOneWidget);
 
-      expect(tester.takeException(), isNull, reason: 'Zero RenderFlex overflow across all tabs');
-    });
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Zero RenderFlex overflow across all tabs',
+        );
+      },
+    );
 
-    testWidgets('renders cleanly on desktop viewport (1280x1000) with wide 4-card KPI row', (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1280, 1000);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+    testWidgets(
+      'renders cleanly on desktop viewport (1280x1000) with wide 4-card KPI row',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 1000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(buildTestApp());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
 
-      expect(tester.takeException(), isNull);
-      expect(find.text('Camp Clinical Reports'), findsOneWidget);
-      expect(find.text('Registered'), findsOneWidget);
-      expect(find.text('Examined'), findsOneWidget);
-      expect(find.text('POP Stage >= 2'), findsOneWidget);
-      expect(find.text('Referrals'), findsOneWidget);
-      expect(find.text('Export PDF (पिडिएफ)'), findsOneWidget);
-      expect(find.text('Export Excel (एक्सेल)'), findsOneWidget);
-    });
+        expect(tester.takeException(), isNull);
+        expect(find.text('Camp Clinical Reports'), findsOneWidget);
+        expect(find.text('Registered'), findsOneWidget);
+        expect(find.text('Examined'), findsOneWidget);
+        expect(find.text('POP Stage >= 2'), findsOneWidget);
+        expect(find.text('Referrals'), findsOneWidget);
+        expect(find.text('Export PDF (पिडिएफ)'), findsOneWidget);
+        expect(find.text('Export Excel (एक्सेल)'), findsOneWidget);
+      },
+    );
 
-    testWidgets('non-destructive refresh maintains screen stability without unmounting body', (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+    testWidgets(
+      'non-destructive refresh maintains screen stability without unmounting body',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(buildTestApp());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
 
-      // Switch to Patient Records tab first
-      await tester.ensureVisible(find.text('Patient Records'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Patient Records'));
-      await tester.pumpAndSettle();
-      expect(find.text('Maya Devi Shrestha'), findsOneWidget);
+        // Switch to Patient Records tab first
+        await tester.ensureVisible(find.text('Patient Records'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Patient Records'));
+        await tester.pumpAndSettle();
+        expect(find.text('Maya Devi Shrestha'), findsOneWidget);
 
-      // Tap the Refresh Analytics button in AppBar
-      final refreshBtn = find.byTooltip('Refresh Analytics');
-      expect(refreshBtn, findsOneWidget);
-      await tester.tap(refreshBtn);
-      await tester.pump(); // frame where loading begins
+        // Tap the Refresh Analytics button in AppBar
+        final refreshBtn = find.byTooltip('Refresh Analytics');
+        expect(refreshBtn, findsOneWidget);
+        await tester.tap(refreshBtn);
+        await tester.pump(); // frame where loading begins
 
-      // Body must NOT be replaced with full-screen "Aggregating clinical camp records..."
-      expect(find.text('Aggregating clinical camp records...'), findsNothing);
-      // The tab view and active patient records must remain mounted and steady!
-      expect(find.text('Camp Clinical Reports'), findsOneWidget);
-      expect(find.text('Patient Records'), findsOneWidget);
+        // Body must NOT be replaced with full-screen "Aggregating clinical camp records..."
+        expect(find.text('Aggregating clinical camp records...'), findsNothing);
+        // The tab view and active patient records must remain mounted and steady!
+        expect(find.text('Camp Clinical Reports'), findsOneWidget);
+        expect(find.text('Patient Records'), findsOneWidget);
 
-      // Finish loading
-      await tester.pumpAndSettle();
-      expect(find.text('Maya Devi Shrestha'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        // Finish loading
+        await tester.pumpAndSettle();
+        expect(find.text('Maya Devi Shrestha'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets('export individual patient dossier triggers PDF generation and displays snackbar', (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+    testWidgets(
+      'export individual patient dossier triggers PDF generation and displays snackbar',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(buildTestApp());
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(buildTestApp());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
 
-      // Navigate to Patient Records tab
-      await tester.ensureVisible(find.text('Patient Records'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Patient Records'));
-      await tester.pumpAndSettle();
+        // Navigate to Patient Records tab
+        await tester.ensureVisible(find.text('Patient Records'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Patient Records'));
+        await tester.pumpAndSettle();
 
-      // Find first PDF Dossier button
-      final dossierBtn = find.text('PDF Dossier').first;
-      expect(dossierBtn, findsOneWidget);
-      await tester.ensureVisible(dossierBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(dossierBtn);
-      await tester.pumpAndSettle();
+        // Find first PDF Dossier button
+        final dossierBtn = find.text('PDF Dossier').first;
+        expect(dossierBtn, findsOneWidget);
+        await tester.ensureVisible(dossierBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(dossierBtn);
+        await tester.pumpAndSettle();
 
-      // Verify feedback snackbar
-      expect(find.textContaining('Patient dossier exported:'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        // Verify feedback banner / snackbar
+        expect(
+          find.textContaining('Patient summary generated:'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

@@ -2,13 +2,16 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/file_download_helper.dart';
+import '../../core/services/report_aggregation_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/nepali_date_helper.dart';
 import '../../models/camp_model.dart';
 import '../../models/camp_report_summary_model.dart';
 import '../../models/clinical_visit_model.dart';
 import '../../models/lookup_item_model.dart';
 import '../../models/patient_model.dart';
 import '../../models/user_model.dart';
+import '../../repositories/reporting_repository.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/camp_viewmodel.dart';
 import '../../viewmodels/device_security_viewmodel.dart';
@@ -229,6 +232,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     ref.read(patientListProvider.notifier).loadPatients(isAll ? null : currentCampId);
   }
 
+  String _formatShortBsAdDate(DateTime dt) {
+    final bs = NepaliDateHelper.toNepali(dt);
+    final bsStr = '${bs.year}-${bs.month.toString().padLeft(2, '0')}-${bs.day.toString().padLeft(2, '0')} BS';
+    final adStr = '${dt.day}/${dt.month}/${dt.year}';
+    return '$bsStr ($adStr)';
+  }
+
   Future<void> _pickStartDate(BuildContext context) async {
     final picked = await showDatePicker(
       context: context,
@@ -237,7 +247,10 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       lastDate: DateTime.now().add(const Duration(days: 365)),
       helpText: 'Select Start Date',
     );
-    if (picked != null) setState(() => _startDate = picked);
+    if (picked != null) {
+      setState(() => _startDate = picked);
+      _onRefresh();
+    }
   }
 
   Future<void> _pickEndDate(BuildContext context) async {
@@ -248,7 +261,10 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       lastDate: DateTime.now().add(const Duration(days: 365)),
       helpText: 'Select End Date',
     );
-    if (picked != null) setState(() => _endDate = picked);
+    if (picked != null) {
+      setState(() => _endDate = picked);
+      _onRefresh();
+    }
   }
 
   void _applyDateFilter() => _onRefresh();
@@ -273,46 +289,59 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   // ── Dynamic Filter Counts ───────────────────────────────────────────────
   int _getNurseCount(String nurse, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    // Decision 5: Visit-based only
-    final matchingVisits = summary.visits.where((v) =>
-        (v.primaryNurseName != null && NurseProfile.namesMatch(v.primaryNurseName!, nurse)) ||
-        v.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurse)));
-    final matchingPatientIds = matchingVisits.map((v) => v.patientId).toSet();
-    final matchingFromPatients = summary.patients.where((p) =>
-        (p.primaryNurseName != null && NurseProfile.namesMatch(p.primaryNurseName!, nurse)) ||
-        p.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurse))).map((p) => p.patientId);
-    matchingPatientIds.addAll(matchingFromPatients);
-    return matchingPatientIds.length;
+    // Decision 5: Visit-based only (exclude Follow-Up visits to match ReportingRepository)
+    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    if (initialVisits.isNotEmpty) {
+      return initialVisits
+          .where((v) =>
+              (v.primaryNurseName != null && NurseProfile.namesMatch(v.primaryNurseName!, nurse)) ||
+              v.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurse)))
+          .map((v) => v.patientId.trim().toLowerCase())
+          .toSet()
+          .length;
+    }
+    return summary.patients
+        .where((p) =>
+            (p.primaryNurseName != null && NurseProfile.namesMatch(p.primaryNurseName!, nurse)) ||
+            p.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurse)))
+        .map((p) => p.patientId.trim().toLowerCase())
+        .toSet()
+        .length;
   }
 
   // ── Dynamic Filter Counts ───────────────────────────────────────────────
   int _getDoctorCount(String doc, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final matchingVisits = summary.visits.where((v) =>
-        (v.primaryDoctorName != null && DoctorProfile.namesMatch(v.primaryDoctorName!, doc)) ||
-        v.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, doc)));
-    final matchingPatientIds = matchingVisits.map((v) => v.patientId).toSet();
-    final matchingFromPatients = summary.patients.where((p) =>
-        (p.primaryDoctorName != null && DoctorProfile.namesMatch(p.primaryDoctorName!, doc)) ||
-        p.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, doc))).map((p) => p.patientId);
-    matchingPatientIds.addAll(matchingFromPatients);
-    return matchingPatientIds.length;
+    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    if (initialVisits.isNotEmpty) {
+      return initialVisits
+          .where((v) =>
+              (v.primaryDoctorName != null && DoctorProfile.namesMatch(v.primaryDoctorName!, doc)) ||
+              v.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, doc)))
+          .map((v) => v.patientId.trim().toLowerCase())
+          .toSet()
+          .length;
+    }
+    return summary.patients
+        .where((p) =>
+            (p.primaryDoctorName != null && DoctorProfile.namesMatch(p.primaryDoctorName!, doc)) ||
+            p.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, doc)))
+        .map((p) => p.patientId.trim().toLowerCase())
+        .toSet()
+        .length;
   }
 
   int _getDiagnosisCount(String dx, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final dxLower = dx.trim().toLowerCase();
-    final matchingVisits = summary.visits.where((v) {
-      return v.diagnoses.any((d) {
-        final dLower = d.trim().toLowerCase();
-        return dLower == dxLower || dLower.contains(dxLower) || dxLower.contains(dLower);
+    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    if (initialVisits.isNotEmpty) {
+      final matchingVisits = initialVisits.where((v) {
+        return v.diagnoses.any((d) => ReportingRepository.diagnosisMatchesFilter(d, dx));
       });
-    });
-    final fromVisits = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet().length;
-    if (fromVisits > 0) return fromVisits;
+      return matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet().length;
+    }
     for (final entry in summary.diagnosisCounts.entries) {
-      final kLower = entry.key.trim().toLowerCase();
-      if (kLower == dxLower || kLower.contains(dxLower) || dxLower.contains(kLower)) {
+      if (ReportingRepository.diagnosisMatchesFilter(entry.key, dx)) {
         return entry.value;
       }
     }
@@ -321,28 +350,29 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
   int _getTreatmentCount(String txKey, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    if (summary.visits.isNotEmpty) {
-      final matchingVisits = summary.visits.where((v) {
+    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    if (initialVisits.isNotEmpty) {
+      final matchingVisits = initialVisits.where((v) {
         if (txKey == 'pessary') {
           return (v.pessaryType != null && v.pessaryType!.trim().isNotEmpty) ||
               (v.pessarySize != null && v.pessarySize!.trim().isNotEmpty);
         }
         if (txKey == 'surgery') {
-          return (v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty) ||
-              v.surgeryDone == true;
+          return v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty;
+        }
+        if (txKey == 'surgery_done') {
+          return v.surgeryDone == true ||
+              (v.surgeryType != null && v.surgeryType!.trim().isNotEmpty);
         }
         if (txKey == 'counseling') {
           return v.counseling.isNotEmpty;
         }
         if (txKey == 'medications') {
-          return v.medications.isNotEmpty ||
-              (v.customMedication != null && v.customMedication!.trim().isNotEmpty);
+          return v.uniqueAllMedications.any((m) => !ReportAggregationService.isDosageInstruction(m));
         }
         if (txKey.startsWith('med:')) {
           final targetMed = txKey.substring(4).toLowerCase().trim();
-          final hasStandard = v.medications.any((m) => m.toLowerCase().contains(targetMed));
-          final hasCustom = v.customMedication?.toLowerCase().contains(targetMed) ?? false;
-          return hasStandard || hasCustom;
+          return v.uniqueAllMedications.any((m) => m.toLowerCase().contains(targetMed));
         }
         if (txKey.startsWith('hosp:')) {
           final targetHosp = txKey.substring(5).toLowerCase().trim();
@@ -354,6 +384,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     }
     if (txKey == 'pessary') return summary.totalPessariesInserted;
     if (txKey == 'surgery') return summary.totalSurgicalReferrals;
+    if (txKey == 'surgery_done') return 0;
     if (txKey == 'counseling') return summary.pelvicFloorCounselingCount;
     if (txKey == 'medications') return summary.totalPrescriptionsCount;
     if (txKey.startsWith('med:')) {
@@ -402,8 +433,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       if (target == 'stool' || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
         return reasons.any((r) => r.contains('stool') || r.contains('bowel') || r.contains('constipation') || r.contains('दिसा'));
       }
+      if (target.contains('abdomen') || target.contains('abdominal') || (target.contains('तल्लो पेट') && !target.contains('कम्मर'))) {
+        return reasons.any((r) => r.contains('abdomen') || r.contains('abdominal') || r.contains('pain') || r.contains('तल्लो पेट') || r.contains('दुखाई') || r.contains('दुख्ने'));
+      }
+      if (target.contains('back') || target.contains('backache') || target.contains('कम्मर') || target.contains('ढाड')) {
+        return reasons.any((r) => r.contains('back') || r.contains('backache') || r.contains('कम्मर') || r.contains('ढाड') || r.contains('pain') || r.contains('दुखाई'));
+      }
       if (target == 'pain' || target.contains('दुखाई') || target.contains('दुख्ने') || target.contains('तल्लो पेट')) {
-        return reasons.any((r) => r.contains('pain') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट'));
+        return reasons.any((r) => r.contains('pain') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट') || r.contains('abdomen') || r.contains('back') || r.contains('कम्मर'));
       }
       if (target == 'menstrual' || target.contains('महिनावारी') || target.contains('bleeding')) {
         return reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी') || r.contains('bleeding'));
@@ -433,9 +470,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
           ]
         : <String>[];
 
-    final visitMap = {for (final v in summary.visits) v.patientId: v};
+    final visitMap = <String, ClinicalVisitModel>{};
+    for (final v in summary.visits) {
+      if (v.isFollowUp) continue;
+      visitMap[v.patientId.trim().toLowerCase()] = v;
+    }
     return summary.patients.where((p) {
-      final visit = visitMap[p.patientId];
+      final visit = visitMap[p.patientId.trim().toLowerCase()] ??
+          (p.id.trim().isNotEmpty ? visitMap[p.id.trim().toLowerCase()] : null);
       if (visit == null) return false;
       final anamnesis = visit.anamnesisComplaints.toString().toLowerCase();
       final clinicalComplaints = (visit.anamnesisComplaints['clinicalComplaints'] as List?)
@@ -602,6 +644,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     final docSummary = reportState.unfilteredSummary ?? reportState.summary;
     if (docSummary != null) {
       for (final v in docSummary.visits) {
+        if (v.isFollowUp) continue;
         if (v.primaryDoctorName != null && v.primaryDoctorName!.trim().isNotEmpty) {
           addDoctorRaw(v.primaryDoctorName!);
         }
@@ -609,12 +652,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
           addDoctorRaw(d);
         }
       }
-      for (final p in docSummary.patients) {
-        if (p.primaryDoctorName != null && p.primaryDoctorName!.trim().isNotEmpty) {
-          addDoctorRaw(p.primaryDoctorName!);
-        }
-        for (final d in p.attendingDoctorNames) {
-          addDoctorRaw(d);
+      if (docSummary.visits.where((v) => !v.isFollowUp).isEmpty) {
+        for (final p in docSummary.patients) {
+          if (p.primaryDoctorName != null && p.primaryDoctorName!.trim().isNotEmpty) {
+            addDoctorRaw(p.primaryDoctorName!);
+          }
+          for (final d in p.attendingDoctorNames) {
+            addDoctorRaw(d);
+          }
         }
       }
     }
@@ -659,6 +704,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     }
     if (docSummary != null) {
       for (final v in docSummary.visits) {
+        if (v.isFollowUp) continue;
         if (v.primaryNurseName != null && v.primaryNurseName!.trim().isNotEmpty) {
           addNurseRaw(v.primaryNurseName!);
         }
@@ -666,12 +712,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
           addNurseRaw(n);
         }
       }
-      for (final p in docSummary.patients) {
-        if (p.primaryNurseName != null && p.primaryNurseName!.trim().isNotEmpty) {
-          addNurseRaw(p.primaryNurseName!);
-        }
-        for (final n in p.attendingNurseNames) {
-          addNurseRaw(n);
+      if (docSummary.visits.where((v) => !v.isFollowUp).isEmpty) {
+        for (final p in docSummary.patients) {
+          if (p.primaryNurseName != null && p.primaryNurseName!.trim().isNotEmpty) {
+            addNurseRaw(p.primaryNurseName!);
+          }
+          for (final n in p.attendingNurseNames) {
+            addNurseRaw(n);
+          }
         }
       }
     }
@@ -708,6 +756,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         }
       }
       for (final v in docSummary.visits) {
+        if (v.isFollowUp) continue;
         for (final d in v.diagnoses) {
           final clean = d.trim();
           if (clean.isNotEmpty) {
@@ -736,7 +785,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     // 3. DYNAMIC TREATMENTS: Standard Interventions + Master Data + Actual Clinical Records
     final dynamicTreatments = <Map<String, String>>[
       {'key': 'pessary', 'label': 'Pessary Fitted (रिङ पेसरी)'},
-      {'key': 'surgery', 'label': 'Surgical Referral (शल्यक्रिया)'},
+      {'key': 'surgery', 'label': 'Surgical Referral (शल्यक्रिया प्रेषण)'},
+      if (_getTreatmentCount('surgery_done', docSummary) > 0 || _selectedTreatment == 'surgery_done')
+        {'key': 'surgery_done', 'label': 'Surgery History / Done (शल्यक्रिया भएको)'},
       {'key': 'counseling', 'label': 'Specific Counseling (विशेष परामर्श)'},
       {'key': 'medications', 'label': 'All Medications Dispensed (औषधि)'},
     ];
@@ -900,6 +951,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     }
     if (docSummary != null) {
       for (final v in docSummary.visits) {
+        if (v.isFollowUp) continue;
         final cList = (v.anamnesisComplaints['clinicalComplaints'] as List?)
                 ?.map((e) => e.toString().trim())
                 .where((e) => e.isNotEmpty)
@@ -1302,8 +1354,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
     if (_startDate != null || _endDate != null) {
       final dateText = (_startDate != null && _endDate != null)
-          ? '${_startDate!.day}/${_startDate!.month} - ${_endDate!.day}/${_endDate!.month}'
-          : (_startDate != null ? 'From ${_startDate!.day}/${_startDate!.month}' : 'To ${_endDate!.day}/${_endDate!.month}');
+          ? '${_formatShortBsAdDate(_startDate!)} - ${_formatShortBsAdDate(_endDate!)}'
+          : (_startDate != null ? 'From ${_formatShortBsAdDate(_startDate!)}' : 'To ${_formatShortBsAdDate(_endDate!)}');
       activeFilters.add(_buildFilterChip(
         label: 'Date: $dateText',
         icon: Icons.calendar_today_outlined,
@@ -1351,17 +1403,19 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     }
 
     if (_selectedPopStage != null) {
-      final stageLabel = _selectedPopStage == '0'
-          ? 'POP: Stage 0'
-          : (_selectedPopStage == '1'
-              ? 'POP: Stage 1'
-              : (_selectedPopStage == '2'
-                  ? 'POP: Stage 2'
-                  : (_selectedPopStage == '3'
-                      ? 'POP: Stage 3'
-                      : (_selectedPopStage == '4'
-                          ? 'POP: Stage 4'
-                          : (_selectedPopStage == '2+' ? 'POP: Stage >= 2' : 'POP: Stage 3-4')))));
+      final stageLabel = _selectedPopStage == 'unrecorded'
+          ? 'POP: Not Recorded'
+          : (_selectedPopStage == '0'
+              ? 'POP: Stage 0'
+              : (_selectedPopStage == '1'
+                  ? 'POP: Stage 1'
+                  : (_selectedPopStage == '2'
+                      ? 'POP: Stage 2'
+                      : (_selectedPopStage == '3'
+                          ? 'POP: Stage 3'
+                          : (_selectedPopStage == '4'
+                              ? 'POP: Stage 4'
+                              : (_selectedPopStage == '2+' ? 'POP: Stage >= 2' : 'POP: Stage 3-4'))))));
       activeFilters.add(_buildFilterChip(
         label: stageLabel,
         icon: Icons.straighten_outlined,
@@ -1376,6 +1430,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       final txMap = {
         'pessary': 'Pessary Fitted',
         'surgery': 'Surgical Referral',
+        'surgery_done': 'Surgery History / Done',
         'counseling': 'Counseled',
         'medications': 'Medications',
       };
@@ -1596,9 +1651,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                 Expanded(
                   child: Row(
                     children: [
-                      const Text(
-                        'Filters & Export',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.primaryDark),
+                      const Flexible(
+                        child: Text(
+                          'Filters & Export',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.primaryDark),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       if (hasActiveFilter) ...[
                         const SizedBox(width: 6),
@@ -1701,7 +1760,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                           const SizedBox(width: 4),
                           Expanded(
                             child: Text(
-                              _startDate != null ? '${_startDate!.day}/${_startDate!.month}/${_startDate!.year}' : 'From date',
+                              _startDate != null ? _formatShortBsAdDate(_startDate!) : 'From date',
                               style: TextStyle(
                                 fontSize: 11,
                                 color: _startDate != null ? AppTheme.primaryDark : Colors.grey,
@@ -1735,7 +1794,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                           const SizedBox(width: 4),
                           Expanded(
                             child: Text(
-                              _endDate != null ? '${_endDate!.day}/${_endDate!.month}/${_endDate!.year}' : 'To date',
+                              _endDate != null ? _formatShortBsAdDate(_endDate!) : 'To date',
                               style: TextStyle(
                                 fontSize: 11,
                                 color: _endDate != null ? AppTheme.primaryDark : Colors.grey,
@@ -1816,9 +1875,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedDoctor = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -1872,9 +1928,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedNurse = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -1924,9 +1977,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedDiagnosis = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -1970,6 +2020,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                       {'key': '4', 'label': 'Stage 4 (Complete Procidentia)'},
                       {'key': '2+', 'label': 'Stage >= 2 (Significant Prolapse)'},
                       {'key': '3+', 'label': 'Stage 3-4 (Severe / Procidentia)'},
+                      {'key': 'unrecorded', 'label': 'Not Recorded / Blank POP'},
                     ].map((item) {
                       return DropdownMenuItem<String?>(
                         value: item['key'],
@@ -1980,9 +2031,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedPopStage = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -2028,9 +2076,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedVisitReason = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -2076,9 +2121,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedTreatment = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -2124,9 +2166,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedComplaint = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -2182,9 +2221,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   onChanged: (val) {
                     setState(() => _selectedTreatmentLevel = val);
                     _onRefresh();
-                    if (val != null && _tabController.index != 4) {
-                      _tabController.animateTo(4);
-                    }
                   },
                 ),
               ),
@@ -2295,7 +2331,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   const Icon(Icons.calendar_today_outlined, size: 13, color: AppTheme.primaryTeal),
                   const SizedBox(width: 5),
                   Text(
-                    _startDate != null ? '${_startDate!.day}/${_startDate!.month}/${_startDate!.year}' : 'From date',
+                    _startDate != null ? _formatShortBsAdDate(_startDate!) : 'From date',
                     style: TextStyle(
                       fontSize: 12,
                       color: _startDate != null ? AppTheme.primaryDark : Colors.grey,
@@ -2319,7 +2355,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   const Icon(Icons.calendar_today_outlined, size: 13, color: AppTheme.primaryTeal),
                   const SizedBox(width: 5),
                   Text(
-                    _endDate != null ? '${_endDate!.day}/${_endDate!.month}/${_endDate!.year}' : 'To date',
+                    _endDate != null ? _formatShortBsAdDate(_endDate!) : 'To date',
                     style: TextStyle(
                       fontSize: 12,
                       color: _endDate != null ? AppTheme.primaryDark : Colors.grey,
@@ -2490,7 +2526,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String?>(
-                  value: ['0', '1', '2', '3', '4', '2+', '3+'].contains(_selectedPopStage) ? _selectedPopStage : null,
+                  value: ['0', '1', '2', '3', '4', '2+', '3+', 'unrecorded'].contains(_selectedPopStage) ? _selectedPopStage : null,
                   isDense: true,
                   isExpanded: true,
                   hint: const Text('All POP Stages (Highest)', style: TextStyle(fontSize: 12, color: Colors.grey)),
@@ -2511,6 +2547,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                       {'key': '4', 'label': 'Stage 4'},
                       {'key': '2+', 'label': 'Stage >= 2'},
                       {'key': '3+', 'label': 'Stage 3-4'},
+                      {'key': 'unrecorded', 'label': 'Not Recorded'},
                     ].map((item) {
                       return DropdownMenuItem<String?>(
                         value: item['key'],
@@ -3388,6 +3425,11 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   }
 
   Widget _buildPopStagingTab(CampReportSummaryModel summary) {
+    final stagedPopCount = summary.highestPopStages.values.fold<int>(0, (sum, c) => sum + c);
+    final popDenominator = stagedPopCount > 0 ? stagedPopCount : summary.totalVisitsRecorded;
+    final unrecordedPopCount = summary.totalVisitsRecorded > stagedPopCount
+        ? summary.totalVisitsRecorded - stagedPopCount
+        : 0;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -3404,9 +3446,21 @@ class _CampReportViewState extends ConsumerState<CampReportView>
               const Icon(Icons.info_outline, color: Colors.brown, size: 20),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  'Clinically Significant Prolapse (Stage >= 2): ${summary.significantPopCount} of ${summary.totalVisitsRecorded} patients (${summary.significantPopPercentage}%)',
-                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.brown, fontSize: 13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Clinically Significant Prolapse (Stage >= 2): ${summary.significantPopCount} of $popDenominator patients (${summary.significantPopPercentage}%)',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.brown, fontSize: 13),
+                    ),
+                    if (unrecordedPopCount > 0) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        'POP Stage Not Recorded / Blank: $unrecordedPopCount visit${unrecordedPopCount == 1 ? "" : "s"}',
+                        style: const TextStyle(fontSize: 11.5, color: Colors.brown),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -3420,7 +3474,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         const SizedBox(height: 8),
         ...summary.highestPopStages.entries.map((e) {
           final label = e.key == 0 ? 'Stage 0 (Normal / No Prolapse)' : 'Stage ${e.key}';
-          final pct = summary.totalVisitsRecorded > 0 ? (e.value / summary.totalVisitsRecorded) : 0.0;
+          final pct = popDenominator > 0 ? (e.value / popDenominator) : 0.0;
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
@@ -3730,6 +3784,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     final visitByPatientId = <String, ClinicalVisitModel>{};
     if (summary != null) {
       for (final v in summary.visits) {
+        if (v.isFollowUp) continue;
         visitByPatientId[v.patientId] = v;
         visitByPatientId[v.patientId.trim().toLowerCase()] = v;
       }
@@ -3737,9 +3792,15 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     final unfilt = ref.watch(reportingViewModelProvider).unfilteredSummary;
     if (unfilt != null) {
       for (final v in unfilt.visits) {
+        if (v.isFollowUp) continue;
         visitByPatientId.putIfAbsent(v.patientId, () => v);
         visitByPatientId.putIfAbsent(v.patientId.trim().toLowerCase(), () => v);
       }
+    }
+    ClinicalVisitModel? resolveInitialVisit(PatientModel p) {
+      return visitByPatientId[p.patientId] ??
+          visitByPatientId[p.patientId.trim().toLowerCase()] ??
+          (p.id.trim().isNotEmpty ? visitByPatientId[p.id.trim().toLowerCase()] : null);
     }
     final campById = {for (final c in campState.camps) c.id: c};
 
@@ -3870,7 +3931,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
                                     return _buildPatientCardItem(
                                       patient: patient,
-                                      visit: visitByPatientId[patient.patientId],
+                                      visit: resolveInitialVisit(patient),
                                       camp: campById[patient.campId],
                                       isSelected: isSelected,
                                       isExporting: isExporting,
@@ -4022,7 +4083,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
                             return _buildPatientCardItem(
                               patient: patient,
-                              visit: visitByPatientId[patient.patientId],
+                              visit: resolveInitialVisit(patient),
                               camp: campById[patient.campId],
                               isSelected: false,
                               isExporting: isExporting,
@@ -4191,7 +4252,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
               // Row 3: Demographics
               Text(
-                'Age: ${patient.age}y • Ward: ${patient.ward.isNotEmpty ? patient.ward : "-"} • 📞 ${patient.mobile.isNotEmpty ? patient.mobile : "N/A"}',
+                'Age: ${patient.age > 0 ? "${patient.age}y" : "N/A"} • Ward: ${patient.ward.isNotEmpty ? patient.ward : "-"} • 📞 ${patient.mobile.isNotEmpty ? patient.mobile : "N/A"}',
                 style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondaryLight),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -4210,7 +4271,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   if (visit != null) ...[
                     if (visit.highestPopStage != null)
                       _buildPopStageChip(visit.highestPopStage!),
-                    if (visit.pessaryType != null && visit.pessaryType!.isNotEmpty)
+                    if ((visit.pessaryType != null && visit.pessaryType!.trim().isNotEmpty) ||
+                        (visit.pessarySize != null && visit.pessarySize!.trim().isNotEmpty))
                       _buildSmallStatusChip('💍 Pessary', AppTheme.brandPurple, AppTheme.brandPurpleLight),
                     if (visit.surgicalReferral != null && visit.surgicalReferral!.isNotEmpty)
                       _buildSmallStatusChip('🏥 Surgery Ref', const Color(0xFF7C3AED), const Color(0xFFEDE9FE)),
@@ -4328,6 +4390,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       final pKey = patient.patientId.trim().toLowerCase();
       final pUuid = patient.id.trim().toLowerCase();
       for (final v in summary.visits) {
+        if (v.isFollowUp) continue;
         final vKey = v.patientId.trim().toLowerCase();
         if (vKey == pKey || (pUuid.isNotEmpty && vKey == pUuid)) {
           if (visit == null || !v.visitDate.isBefore(visit.visitDate)) {
@@ -4413,7 +4476,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                                       );
                                     }),
                                     Text(
-                                      'Age: ${patient.age}y • Marital: ${patient.maritalStatus.isNotEmpty ? patient.maritalStatus : "N/A"} • Parity: ${visit?.deliveries ?? "N/A"} • Ward: ${patient.ward}',
+                                      'Age: ${patient.age > 0 ? "${patient.age}y" : "N/A"} • Marital: ${patient.maritalStatus.isNotEmpty ? patient.maritalStatus : "N/A"} • Parity: ${visit?.deliveries ?? "N/A"} • Ward: ${patient.ward}',
                                       style: const TextStyle(fontSize: 12, color: AppTheme.textSecondaryLight),
                                     ),
                                     Text(
@@ -4504,7 +4567,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                                   );
                                 }),
                                 Text(
-                                  'Age: ${patient.age}y • Marital: ${patient.maritalStatus.isNotEmpty ? patient.maritalStatus : "N/A"} • Parity: ${visit?.deliveries ?? "N/A"} • Ward: ${patient.ward}',
+                                  'Age: ${patient.age > 0 ? "${patient.age}y" : "N/A"} • Marital: ${patient.maritalStatus.isNotEmpty ? patient.maritalStatus : "N/A"} • Parity: ${visit?.deliveries ?? "N/A"} • Ward: ${patient.ward}',
                                   style: const TextStyle(fontSize: 12, color: AppTheme.textSecondaryLight),
                                 ),
                                 Text(
@@ -4559,8 +4622,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                       Expanded(
                         child: _buildVitalTile(
                           'Blood Pressure',
-                          (visit.systolicBp != null && visit.diastolicBp != null)
-                              ? '${visit.systolicBp}/${visit.diastolicBp}'
+                          (visit.systolicBp != null || visit.diastolicBp != null)
+                              ? '${visit.systolicBp ?? "—"}/${visit.diastolicBp ?? "—"}'
                               : 'N/A',
                           'mmHg',
                           isAlert: (visit.systolicBp != null && visit.systolicBp! >= 140) ||
@@ -4606,8 +4669,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                       Expanded(
                         child: _buildVitalTile(
                           'Blood Pressure',
-                          (visit.systolicBp != null && visit.diastolicBp != null)
-                              ? '${visit.systolicBp}/${visit.diastolicBp}'
+                          (visit.systolicBp != null || visit.diastolicBp != null)
+                              ? '${visit.systolicBp ?? "—"}/${visit.diastolicBp ?? "—"}'
                               : 'N/A',
                           'mmHg',
                           isAlert: (visit.systolicBp != null && visit.systolicBp! >= 140) ||
@@ -4871,11 +4934,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
               ],
             ),
             const SizedBox(height: 8),
-            if (visit.pessaryType != null && visit.pessaryType!.isNotEmpty)
+            if ((visit.pessaryType != null && visit.pessaryType!.trim().isNotEmpty) ||
+                (visit.pessarySize != null && visit.pessarySize!.trim().isNotEmpty))
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
-                  '• Ring Pessary: ${visit.pessaryType} (Size: ${visit.formattedPessarySize})',
+                  '• Ring Pessary: ${(visit.pessaryType != null && visit.pessaryType!.trim().isNotEmpty) ? visit.pessaryType!.trim() : "Ring"}'
+                  '${(visit.pessarySize != null && visit.pessarySize!.trim().isNotEmpty) ? " (Size: ${visit.formattedPessarySize})" : ""}',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -4903,10 +4968,10 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   style: const TextStyle(fontSize: 12),
                 ),
               ),
-            if (visit.pessaryType == null &&
-                visit.surgicalReferral == null &&
-                visit.medications.isEmpty &&
-                (visit.customMedication == null || visit.customMedication!.trim().isEmpty) &&
+            if ((visit.pessaryType == null || visit.pessaryType!.trim().isEmpty) &&
+                (visit.pessarySize == null || visit.pessarySize!.trim().isEmpty) &&
+                (visit.surgicalReferral == null || visit.surgicalReferral!.trim().isEmpty) &&
+                visit.uniqueAllMedications.isEmpty &&
                 visit.counseling.isEmpty)
               const Text('No specific intervention recorded', style: TextStyle(fontSize: 12, color: Colors.grey)),
           ],

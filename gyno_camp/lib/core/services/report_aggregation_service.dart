@@ -24,14 +24,17 @@ class ReportAggregationService {
     final now = DateTime.now();
 
     // 1. Demographics
-    final ageGroups = {'<20': 0, '20-35': 0, '36-50': 0, '51-65': 0, '>65': 0};
+    final ageGroups = <String, int>{'<20': 0, '20-35': 0, '36-50': 0, '51-65': 0, '>65': 0};
+    int unspecifiedAgeCount = 0;
     final maritalStatusCounts = <String, int>{};
     final wardCounts = <String, int>{};
     final districtCounts = <String, int>{};
 
     for (final p in patients) {
-      // Age group
-      if (p.age < 20) {
+      // Age group (guard against blank/unrecorded OCR age == 0 polluting '<20')
+      if (p.age <= 0) {
+        unspecifiedAgeCount++;
+      } else if (p.age < 20) {
         ageGroups['<20'] = (ageGroups['<20'] ?? 0) + 1;
       } else if (p.age <= 35) {
         ageGroups['20-35'] = (ageGroups['20-35'] ?? 0) + 1;
@@ -158,12 +161,14 @@ class ReportAggregationService {
       if (v.urineTest?.trim().toLowerCase() == 'pos') urinePositiveCount++;
       if (v.pregnancyTest?.trim().toLowerCase() == 'pos') pregnancyPositiveCount++;
 
-      // Pessaries
-      if (v.pessaryType != null && v.pessaryType!.trim().isNotEmpty) {
-        final hasSize = v.pessarySize != null && v.pessarySize!.trim().isNotEmpty;
-        final label = hasSize
-            ? '${v.pessaryType!.trim()} (${v.formattedPessarySize})'
-            : v.pessaryType!.trim();
+      // Pessaries (count when either ring type OR size is recorded, defaulting type label to 'Ring')
+      final hasPessaryType = v.pessaryType != null && v.pessaryType!.trim().isNotEmpty;
+      final hasPessarySize = v.pessarySize != null && v.pessarySize!.trim().isNotEmpty;
+      if (hasPessaryType || hasPessarySize) {
+        final effectiveType = hasPessaryType ? v.pessaryType!.trim() : 'Ring';
+        final label = hasPessarySize
+            ? '$effectiveType (${v.formattedPessarySize})'
+            : effectiveType;
         pessaryCounts[label] = (pessaryCounts[label] ?? 0) + 1;
         totalPessaries++;
       }
@@ -194,9 +199,14 @@ class ReportAggregationService {
       }
     }
 
+    if (unspecifiedAgeCount > 0) {
+      ageGroups['Unspecified'] = unspecifiedAgeCount;
+    }
+
     final totalVisits = deduplicatedVisits.length;
-    final significantPopPct = totalVisits > 0
-        ? double.parse(((significantPopCount / totalVisits) * 100).toStringAsFixed(1))
+    final stagedPopCount = highestPopStages.values.fold<int>(0, (sum, count) => sum + count);
+    final significantPopPct = stagedPopCount > 0
+        ? double.parse(((significantPopCount / stagedPopCount) * 100).toStringAsFixed(1))
         : 0.0;
 
     // Sort diagnoses by frequency descending

@@ -222,5 +222,127 @@ void main() {
 
       expect(find.textContaining('PDF report generated:'), findsOneWidget);
     });
+
+    testWidgets('selecting desktop POP filter keeps active chart tab open and dossier prefers Initial Visit over Follow-Up', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final p1 = PatientModel(
+        id: 'pat-ui-1',
+        patientId: '00010',
+        campId: 'camp-ui-01',
+        campCode: 'KTM01',
+        intakeDate: DateTime(2026, 3, 2),
+        firstName: 'Kamala',
+        surname: 'Rai',
+        age: 0,
+        maritalStatus: '',
+        ward: '02',
+        mobile: '9841000010',
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 3, 2),
+      );
+      final initialVisit = ClinicalVisitModel(
+        id: 'vis-ui-init',
+        patientId: '00010',
+        campId: 'camp-ui-01',
+        visitDate: DateTime(2026, 3, 2),
+        highestPopStage: 3,
+        systolicBp: 148,
+        diastolicBp: null,
+        pessarySize: '70mm',
+        diagnoses: const ['PID'],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 3, 2),
+      );
+      final followUpVisit = ClinicalVisitModel(
+        id: 'vis-ui-fu',
+        patientId: '00010',
+        campId: 'camp-ui-01',
+        visitDate: DateTime(2026, 3, 20),
+        isFollowUp: true,
+        highestPopStage: null,
+        diagnoses: const [],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 3, 20),
+      );
+
+      fakeRepo.summary = CampReportSummaryModel(
+        campId: 'camp-ui-01',
+        campCode: 'KTM01',
+        campName: 'Kathmandu Health Camp',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 3, 1),
+        endDate: DateTime(2026, 3, 5),
+        generatedAt: DateTime.now(),
+        generatedBy: 'Data Analyst',
+        totalPatientsRegistered: 1,
+        totalVisitsRecorded: 1,
+        ageGroups: const {'<20': 0, '20-35': 0, '36-50': 0, '51-65': 0, '>65': 0, 'Unspecified': 1},
+        maritalStatusCounts: const {'unspecified': 1},
+        wardCounts: const {'02': 1},
+        anteriorStages: const {0: 0, 1: 0, 2: 0, 3: 1},
+        middleStages: const {0: 0, 1: 0, 2: 0, 3: 1, 4: 0},
+        posteriorStages: const {0: 1, 1: 0, 2: 0, 3: 0},
+        highestPopStages: const {0: 0, 1: 0, 2: 0, 3: 1, 4: 0},
+        significantPopCount: 1,
+        significantPopPercentage: 100.0,
+        diagnosisCounts: const {'PID': 1},
+        hypertensionCount: 1,
+        hyperglycemiaCount: 0,
+        urinePositiveCount: 0,
+        pregnancyPositiveCount: 0,
+        pessaryCounts: const {'Ring (70mm)': 1},
+        totalPessariesInserted: 1,
+        pelvicFloorCounselingCount: 0,
+        surgicalReferralCounts: const {},
+        totalSurgicalReferrals: 0,
+        followUpDestinationCounts: const {},
+        medicationDispensedCounts: const {},
+        totalPrescriptionsCount: 0,
+        patients: [p1],
+        visits: [initialVisit, followUpVisit],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            reportingRepositoryProvider.overrideWithValue(fakeRepo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const CampReportView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open POP Staging tab and select a POP Stage filter — must stay on POP Staging tab!
+      await tester.tap(find.text('POP Staging'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Highest POP Stage'), findsOneWidget);
+
+      await tester.tap(find.text('All POP Stages (Highest)').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stage 3 (Severe Prolapse)').last);
+      await tester.pumpAndSettle();
+
+      // Still on POP Staging tab (not force-jumped to Patient Records)
+      expect(find.textContaining('Highest POP Stage'), findsOneWidget);
+
+      // Switch to Patient Records and verify blank age ("N/A"), partial BP ("148/—"),
+      // size-only pessary, and Initial Visit Stage 3 (not overwritten by Follow-Up!)
+      await tester.tap(find.text('Patient Records'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Age: N/A'), findsWidgets);
+      expect(find.text('148/—'), findsOneWidget);
+      expect(find.textContaining('Ring (Size: 70mm)'), findsOneWidget);
+      expect(find.text('Stage 3'), findsOneWidget);
+    });
   });
 }

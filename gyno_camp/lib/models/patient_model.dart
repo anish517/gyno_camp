@@ -516,7 +516,7 @@ class PatientModel {
       ward: map['ward'] as String? ?? '',
       contactPerson: map['contact_person'] as String?,
       contactMobile: map['contact_mobile'] as String?,
-      maritalStatus: map['marital_status'] as String? ?? 'married',
+      maritalStatus: map['marital_status'] as String? ?? '',
       maritalAge: map['marital_age'] as int?,
       reasonsForVisit: map['reasons_for_visit'] != null && (map['reasons_for_visit'] as String).isNotEmpty
           ? (map['reasons_for_visit'] as String).split(',')

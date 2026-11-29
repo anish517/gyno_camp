@@ -73,6 +73,27 @@ class ReportingRepository implements IReportingRepository {
         _excelReportService = excelReportService ?? ExcelReportService(),
         _auditRepository = auditRepository ?? AuditRepository();
 
+  /// Canonical / word-boundary diagnosis matcher shared by ReportingRepository and CampReportView
+  /// so short acronyms like "PID" or "UTI" match "Pelvic Inflammatory Disease (PID)" without
+  /// false-matching unrelated substrings (such as "rapid" or "epididymitis").
+  static bool diagnosisMatchesFilter(String recordedDiagnosis, String filterDiagnosis) {
+    final dClean = recordedDiagnosis.trim().toLowerCase();
+    final fClean = filterDiagnosis.trim().toLowerCase();
+    if (dClean.isEmpty || fClean.isEmpty) return false;
+    if (dClean == fClean) return true;
+    String stripParens(String s) => s.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+    final dBase = stripParens(dClean);
+    final fBase = stripParens(fClean);
+    if (dBase.isNotEmpty && fBase.isNotEmpty && dBase == fBase) return true;
+    final escapedF = RegExp.escape(fClean);
+    if (RegExp('(^|[^a-z0-9])$escapedF(\$|[^a-z0-9])').hasMatch(dClean)) return true;
+    if (fBase.length >= 4) {
+      final escapedBase = RegExp.escape(fBase);
+      if (RegExp('(^|[^a-z0-9])$escapedBase(\$|[^a-z0-9])').hasMatch(dClean)) return true;
+    }
+    return false;
+  }
+
   @override
   Future<CampReportSummaryModel> getCampSummary({
     String? campId,
@@ -107,100 +128,62 @@ class ReportingRepository implements IReportingRepository {
       return CampReportSummaryModel.empty(generatedBy: generatedBy);
     }
 
-    // Build date range WHERE clause using clinical encounter dates (intake_date / visit_date)
-    // with fallback to created_at
-    String? patientDateWhere;
-    String? visitDateWhere;
-    final List<dynamic> dateArgs = [];
-    final startIso = startDate != null
-        ? DateTime(startDate.year, startDate.month, startDate.day).toIso8601String()
-        : null;
-    final endIso = endDate != null
-        ? DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59).toIso8601String()
-        : null;
-    if (startIso != null && endIso != null) {
-      patientDateWhere = 'COALESCE(intake_date, created_at) >= ? AND COALESCE(intake_date, created_at) <= ?';
-      visitDateWhere = 'COALESCE(visit_date, created_at) >= ? AND COALESCE(visit_date, created_at) <= ?';
-      dateArgs.addAll([startIso, endIso]);
-    } else if (startIso != null) {
-      patientDateWhere = 'COALESCE(intake_date, created_at) >= ?';
-      visitDateWhere = 'COALESCE(visit_date, created_at) >= ?';
-      dateArgs.add(startIso);
-    } else if (endIso != null) {
-      patientDateWhere = 'COALESCE(intake_date, created_at) <= ?';
-      visitDateWhere = 'COALESCE(visit_date, created_at) <= ?';
-      dateArgs.add(endIso);
-    }
-
-    // Fetch Patients (with optional camp + date filter)
+    // Fetch Patients scoped by camp / allowedCampIds
     final List<Map<String, dynamic>> patientRows;
     if (campId != null && campId != 'all') {
-      final campFilter = patientDateWhere != null ? 'camp_id = ? AND $patientDateWhere' : 'camp_id = ?';
-      final campArgs = [campId, ...dateArgs];
       patientRows = await db.query(
         DatabaseTables.tablePatients,
-        where: campFilter,
-        whereArgs: campArgs,
+        where: 'camp_id = ?',
+        whereArgs: [campId],
         orderBy: 'created_at ASC',
       );
     } else if (allowedCampIds != null) {
       final placeholders = List.filled(allowedCampIds.length, '?').join(', ');
-      final campFilter = patientDateWhere != null
-          ? 'camp_id IN ($placeholders) AND $patientDateWhere'
-          : 'camp_id IN ($placeholders)';
-      final campArgs = [...allowedCampIds, ...dateArgs];
       patientRows = await db.query(
         DatabaseTables.tablePatients,
-        where: campFilter,
-        whereArgs: campArgs,
+        where: 'camp_id IN ($placeholders)',
+        whereArgs: allowedCampIds,
         orderBy: 'created_at ASC',
       );
     } else {
-      final baseFilter = 'camp_id IN (SELECT id FROM ${DatabaseTables.tableCamps})';
-      final fullFilter = patientDateWhere != null ? '$baseFilter AND $patientDateWhere' : baseFilter;
       patientRows = await db.query(
         DatabaseTables.tablePatients,
-        where: fullFilter,
-        whereArgs: dateArgs.isNotEmpty ? dateArgs : null,
+        where: 'camp_id IN (SELECT id FROM ${DatabaseTables.tableCamps})',
         orderBy: 'created_at ASC',
       );
     }
     List<PatientModel> patients = patientRows.map((r) => PatientModel.fromMap(r)).toList();
 
-    // Fetch Clinical Visits
+    // Fetch Clinical Visits scoped by camp / allowedCampIds
     final List<Map<String, dynamic>> visitRows;
     if (campId != null && campId != 'all') {
-      final visitFilter = visitDateWhere != null ? 'camp_id = ? AND $visitDateWhere' : 'camp_id = ?';
-      final visitArgs = [campId, ...dateArgs];
       visitRows = await db.query(
         DatabaseTables.tableClinicalVisits,
-        where: visitFilter,
-        whereArgs: visitArgs,
+        where: 'camp_id = ?',
+        whereArgs: [campId],
         orderBy: 'created_at ASC',
       );
     } else if (allowedCampIds != null) {
       final placeholders = List.filled(allowedCampIds.length, '?').join(', ');
-      final visitFilter = visitDateWhere != null
-          ? 'camp_id IN ($placeholders) AND $visitDateWhere'
-          : 'camp_id IN ($placeholders)';
-      final visitArgs = [...allowedCampIds, ...dateArgs];
       visitRows = await db.query(
         DatabaseTables.tableClinicalVisits,
-        where: visitFilter,
-        whereArgs: visitArgs,
+        where: 'camp_id IN ($placeholders)',
+        whereArgs: allowedCampIds,
         orderBy: 'created_at ASC',
       );
     } else {
-      final baseFilter = 'camp_id IN (SELECT id FROM ${DatabaseTables.tableCamps})';
-      final fullFilter = visitDateWhere != null ? '$baseFilter AND $visitDateWhere' : baseFilter;
       visitRows = await db.query(
         DatabaseTables.tableClinicalVisits,
-        where: fullFilter,
-        whereArgs: dateArgs.isNotEmpty ? dateArgs : null,
+        where: 'camp_id IN (SELECT id FROM ${DatabaseTables.tableCamps})',
         orderBy: 'created_at ASC',
       );
     }
-    List<ClinicalVisitModel> visits = visitRows.map((r) => ClinicalVisitModel.fromMap(r)).toList();
+    // Strictly evaluate Initial Camp Screening visits (exclude Follow-Up encounters so
+    // follow-ups never leak into primary screening filters or get dropped post-filter).
+    List<ClinicalVisitModel> visits = visitRows
+        .map((r) => ClinicalVisitModel.fromMap(r))
+        .where((v) => !v.isFollowUp)
+        .toList();
 
     bool patientMatchesVisitIds(PatientModel p, Set<String> visitPatientKeys) {
       return visitPatientKeys.contains(p.patientId.trim().toLowerCase()) ||
@@ -226,8 +209,32 @@ class ReportingRepository implements IReportingRepository {
       return latest;
     }
 
-    // If a date filter was applied, keep visits whose patient matched intake_date or vice versa
-    if (startIso != null || endIso != null) {
+    // Apply Date Range Filter: retain a patient + her initial visit when EITHER her
+    // registration intakeDate OR her clinical visitDate falls inside [startDate, endDate]
+    // (supporting multi-day camps where registration is Day 1 and examination is Day 2).
+    if (startDate != null || endDate != null) {
+      final startBound = startDate != null
+          ? DateTime(startDate.year, startDate.month, startDate.day)
+          : null;
+      final endBound = endDate != null
+          ? DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59, 999)
+          : null;
+      bool inRange(DateTime dt) {
+        final dayOnly = DateTime(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second);
+        if (startBound != null && dayOnly.isBefore(startBound)) return false;
+        if (endBound != null && dayOnly.isAfter(endBound)) return false;
+        return true;
+      }
+
+      final matchingVisitPatientKeys = visits
+          .where((v) => inRange(v.visitDate))
+          .map((v) => v.patientId.trim().toLowerCase())
+          .toSet();
+
+      patients = patients.where((p) {
+        return inRange(p.intakeDate) || patientMatchesVisitIds(p, matchingVisitPatientKeys);
+      }).toList();
+
       final pKeys = <String>{
         for (final p in patients) ...[
           p.patientId.trim().toLowerCase(),
@@ -263,14 +270,11 @@ class ReportingRepository implements IReportingRepository {
       patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
     }
 
-    // Apply Diagnosis Filter if requested (dynamic substring match)
+    // Apply Diagnosis Filter if requested (canonical & word-boundary match)
     if (diagnosisFilter != null && diagnosisFilter.trim().isNotEmpty && diagnosisFilter != 'all') {
-      final dxLower = diagnosisFilter.trim().toLowerCase();
+      final dxTarget = diagnosisFilter.trim();
       final matchingVisits = visits.where((v) {
-        return v.diagnoses.any((d) {
-          final dLower = d.trim().toLowerCase();
-          return dLower == dxLower || dLower.contains(dxLower) || dxLower.contains(dLower);
-        });
+        return v.diagnoses.any((d) => diagnosisMatchesFilter(d, dxTarget));
       }).toList();
       final matchingPatientKeys = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet();
       visits = matchingVisits;
@@ -279,21 +283,35 @@ class ReportingRepository implements IReportingRepository {
 
     // Apply POP Staging Filter if requested
     if (popStageFilter != null && popStageFilter.trim().isNotEmpty && popStageFilter != 'all') {
-      final matchingVisits = visits.where((v) {
-        final hs = v.highestPopStage;
-        if (hs == null) return false;
-        if (popStageFilter == '0') return hs == 0;
-        if (popStageFilter == '1') return hs == 1;
-        if (popStageFilter == '2') return hs == 2;
-        if (popStageFilter == '3') return hs == 3;
-        if (popStageFilter == '4') return hs == 4;
-        if (popStageFilter == '2+' || popStageFilter == 'significant') return hs >= 2;
-        if (popStageFilter == '3+') return hs >= 3;
-        return true;
-      }).toList();
-      final matchingPatientKeys = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet();
-      visits = matchingVisits;
-      patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
+      if (popStageFilter == 'unrecorded') {
+        patients = patients.where((p) {
+          final v = findLatestVisitForPatient(p, visits);
+          return v == null || v.highestPopStage == null;
+        }).toList();
+        final matchingPatientKeys = <String>{
+          for (final p in patients) ...[
+            p.patientId.trim().toLowerCase(),
+            if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
+          ]
+        };
+        visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
+      } else {
+        final matchingVisits = visits.where((v) {
+          final hs = v.highestPopStage;
+          if (hs == null) return false;
+          if (popStageFilter == '0') return hs == 0;
+          if (popStageFilter == '1') return hs == 1;
+          if (popStageFilter == '2') return hs == 2;
+          if (popStageFilter == '3') return hs == 3;
+          if (popStageFilter == '4') return hs == 4;
+          if (popStageFilter == '2+' || popStageFilter == 'significant') return hs >= 2;
+          if (popStageFilter == '3+') return hs >= 3;
+          return true;
+        }).toList();
+        final matchingPatientKeys = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet();
+        visits = matchingVisits;
+        patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
+      }
     }
 
     // Apply Treatment Filter if requested
@@ -304,20 +322,21 @@ class ReportingRepository implements IReportingRepository {
               (v.pessarySize != null && v.pessarySize!.trim().isNotEmpty);
         }
         if (treatmentFilter == 'surgery') {
-          return (v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty) ||
-              v.surgeryDone == true;
+          return v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty;
+        }
+        if (treatmentFilter == 'surgery_done') {
+          return v.surgeryDone == true ||
+              (v.surgeryType != null && v.surgeryType!.trim().isNotEmpty);
         }
         if (treatmentFilter == 'counseling') {
           return v.counseling.isNotEmpty;
         }
         if (treatmentFilter == 'medications') {
-          return v.medications.isNotEmpty || (v.customMedication != null && v.customMedication!.trim().isNotEmpty);
+          return v.uniqueAllMedications.any((m) => !ReportAggregationService.isDosageInstruction(m));
         }
         if (treatmentFilter.startsWith('med:')) {
           final targetMed = treatmentFilter.substring(4).toLowerCase().trim();
-          final hasStandard = v.medications.any((m) => m.toLowerCase().contains(targetMed));
-          final hasCustom = v.customMedication?.toLowerCase().contains(targetMed) ?? false;
-          return hasStandard || hasCustom;
+          return v.uniqueAllMedications.any((m) => m.toLowerCase().contains(targetMed));
         }
         if (treatmentFilter.startsWith('hosp:')) {
           final targetHosp = treatmentFilter.substring(5).toLowerCase().trim();
@@ -330,12 +349,43 @@ class ReportingRepository implements IReportingRepository {
       patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
     }
 
+    // Load active Master Lookup aliases when Visit Reason or Chief Complaint filter is active
+    Future<List<String>> resolveLookupAliases(String category, String rawTarget) async {
+      final t = rawTarget.trim().toLowerCase();
+      if (t.isEmpty) return const <String>[];
+      try {
+        final rows = await db.query(
+          DatabaseTables.tableLookupItems,
+          where: 'category = ? AND is_deleted = 0',
+          whereArgs: [category],
+        );
+        final aliases = <String>{};
+        for (final row in rows) {
+          final code = (row['code'] as String? ?? '').trim().toLowerCase();
+          final en = (row['label_en'] as String? ?? '').trim().toLowerCase();
+          final ne = (row['label_ne'] as String? ?? '').trim().toLowerCase();
+          if (code == t || en == t || (ne.isNotEmpty && ne == t)) {
+            if (code.isNotEmpty) aliases.add(code);
+            if (en.isNotEmpty) aliases.add(en);
+            if (ne.isNotEmpty) aliases.add(ne);
+          }
+        }
+        return aliases.toList();
+      } catch (_) {
+        return const <String>[];
+      }
+    }
+
     // Apply Visit Reason Filter if requested (Station 1 intake reason)
     if (visitReasonFilter != null && visitReasonFilter.trim().isNotEmpty && visitReasonFilter != 'all') {
       final target = visitReasonFilter.trim().toLowerCase();
+      final lookupAliases = await resolveLookupAliases('visit_reason', target);
       patients = patients.where((p) {
         final reasons = p.reasonsForVisit.map((r) => r.toLowerCase().trim()).toList();
         if (reasons.any((r) => r == target || r.contains(target) || target.contains(r))) return true;
+        if (lookupAliases.any((alias) => reasons.any((r) => r == alias || r.contains(alias) || alias.contains(r)))) {
+          return true;
+        }
         if (target == 'prolapse' || target.contains('hanging') || target.contains('खस्ने') || target.contains('खसेको')) {
           return reasons.any((r) => r.contains('hanging') || r.contains('prolapse') || r.contains('खस्ने') || r.contains('खसेको'));
         }
@@ -348,8 +398,14 @@ class ReportingRepository implements IReportingRepository {
         if (target == 'stool' || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
           return reasons.any((r) => r.contains('stool') || r.contains('bowel') || r.contains('constipation') || r.contains('दिसा'));
         }
+        if (target.contains('abdomen') || target.contains('abdominal') || (target.contains('तल्लो पेट') && !target.contains('कम्मर'))) {
+          return reasons.any((r) => r.contains('abdomen') || r.contains('abdominal') || r.contains('pain') || r.contains('तल्लो पेट') || r.contains('दुखाई') || r.contains('दुख्ने'));
+        }
+        if (target.contains('back') || target.contains('backache') || target.contains('कम्मर') || target.contains('ढाड')) {
+          return reasons.any((r) => r.contains('back') || r.contains('backache') || r.contains('कम्मर') || r.contains('ढाड') || r.contains('pain') || r.contains('दुखाई'));
+        }
         if (target == 'pain' || target.contains('दुखाई') || target.contains('दुख्ने') || target.contains('तल्लो पेट')) {
-          return reasons.any((r) => r.contains('pain') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट'));
+          return reasons.any((r) => r.contains('pain') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट') || r.contains('abdomen') || r.contains('back') || r.contains('कम्मर'));
         }
         if (target == 'menstrual' || target.contains('महिनावारी') || target.contains('bleeding')) {
           return reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी') || r.contains('bleeding'));
@@ -375,6 +431,7 @@ class ReportingRepository implements IReportingRepository {
     // Apply Chief Complaint Filter if requested (Clinical Anamnesis / Exam Symptoms)
     if (complaintFilter != null && complaintFilter.trim().isNotEmpty && complaintFilter != 'all') {
       final target = complaintFilter.trim().toLowerCase();
+      final lookupAliases = await resolveLookupAliases('chief_complaint', target);
 
       final matchingPatients = patients.where((p) {
         final visit = findLatestVisitForPatient(p, visits);
@@ -385,6 +442,11 @@ class ReportingRepository implements IReportingRepository {
             .toList() ?? [];
 
         if (clinicalComplaints.any((c) => c == target || c.contains(target) || target.contains(c))) {
+          return true;
+        }
+        if (lookupAliases.any((alias) =>
+            clinicalComplaints.any((c) => c == alias || c.contains(alias) || alias.contains(c)) ||
+            anamnesis.contains(alias))) {
           return true;
         }
 
