@@ -24,6 +24,20 @@ class HttpCentralApiService implements ICentralApiService {
   static int _inFlightRequests = 0;
   static const Duration _offlineCooldown = Duration(seconds: 30);
 
+  /// Production sync server, used by release builds that were built without
+  /// `--dart-define=CENTRAL_SERVER_URL=...` (e.g. a plain `flutter build apk`).
+  static const String productionServerUrl = 'http://213.163.200.92';
+
+  /// The URL compiled in with `--dart-define=CENTRAL_SERVER_URL=...`.
+  /// Without the define, release builds fall back to [productionServerUrl];
+  /// debug/profile builds and `flutter test` get '' (local dev resolution), so
+  /// tests and `flutter run` never write to production by accident.
+  static String get _compiledServerUrl {
+    const envUrl = String.fromEnvironment('CENTRAL_SERVER_URL', defaultValue: '');
+    if (envUrl.isNotEmpty) return envUrl;
+    return kReleaseMode ? productionServerUrl : '';
+  }
+
   /// Obsolete hardcoded LAN/hotspot IPs from legacy dev builds that may still
   /// be persisted in SharedPreferences / browser localStorage.
   static const Set<String> _legacyObsoleteHosts = {
@@ -58,17 +72,15 @@ class HttpCentralApiService implements ICentralApiService {
 
   /// Platform- and deployment-aware single default Central Server URL.
   ///
-  /// - Production builds (`--dart-define=CENTRAL_SERVER_URL=...`): uses that exact URL.
+  /// - Builds with `--dart-define=CENTRAL_SERVER_URL=...`: uses that exact URL.
+  /// - Release builds without it: [productionServerUrl].
   /// - Web (`kIsWeb`):
   ///   - Local dev (`localhost` / `127.0.0.1`): `http://localhost:8080`.
   ///   - Reverse-proxied deployment (HTTPS or ports 80/443): same origin (`Uri.base.origin`).
   ///   - LAN dev host (`http://<lan-ip>:<dev-port>`): `http://<lan-ip>:8080`.
   /// - Native (Desktop / Android via `adb reverse`): `http://localhost:8080`.
   static String get defaultServerUrl {
-    const envUrl = String.fromEnvironment(
-      'CENTRAL_SERVER_URL',
-      defaultValue: 'http://213.163.200.92',
-    );
+    final envUrl = _compiledServerUrl;
     if (envUrl.isNotEmpty) {
       return _normalizeUrl(envUrl);
     }
@@ -86,7 +98,7 @@ class HttpCentralApiService implements ICentralApiService {
       return '${Uri.base.scheme}://$host:8080';
     }
 
-    return 'http://213.163.200.92';
+    return 'http://localhost:8080';
   }
 
   /// True while an active API or Cloud OCR request is communicating with the server.
@@ -172,10 +184,7 @@ class HttpCentralApiService implements ICentralApiService {
 
     // 1. Explicit compile-time deployment flag (--dart-define=CENTRAL_SERVER_URL=...)
     //    is ALWAYS the single authoritative endpoint in deployed builds.
-    const envUrl = String.fromEnvironment(
-      'CENTRAL_SERVER_URL',
-      defaultValue: 'http://213.163.200.92',
-    );
+    final envUrl = _compiledServerUrl;
     if (envUrl.isNotEmpty) {
       return _normalizeUrl(envUrl);
     }
