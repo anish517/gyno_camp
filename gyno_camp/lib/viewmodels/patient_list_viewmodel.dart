@@ -3,37 +3,42 @@ import '../models/doctor_profile.dart';
 import '../models/nurse_profile.dart';
 import '../models/patient_model.dart';
 import '../repositories/patient_repository.dart';
+import '../repositories/reporting_repository.dart';
 import 'patient_registration_viewmodel.dart';
 
 class PatientFilterCriteria {
   final String? campId; // null or 'all'
   final int? minAge;
   final int? maxAge;
+  final bool onlyUnspecifiedAge; // true when filtering blank/0 OCR ages
   final String? district;
   final String? province;
   final String? municipality;
-  final String? maritalStatus; // 'all', 'married', 'unmarried', 'widow', 'divorced'
-  final String? disease; // diagnosis substring
+  final String? maritalStatus; // 'all', 'married', 'unmarried', 'widow', 'divorced', 'unspecified'
+  final String? disease; // diagnosis label/code or 'unrecorded'
   final String? surgeryDone; // 'all', 'yes', 'no'
+  final String? surgicalReferral; // 'all', 'any', 'none', or specific referral hospital
   final String? surgeryType; // 'Open surgery', 'Laparoscopy', 'Vaginal route'
-  final String? popStage; // 'all', '0', '1', '2', '3', '4'
-  final String? chiefComplaint; // reason for visit key e.g. 'something hanging out'
+  final String? popStage; // 'all', '0', '1', '2', '3', '4', '2+', 'unrecorded'
+  final String? chiefComplaint; // reason for visit / clinical complaint key
   final String? clinicalIntake; // 'all', 'completed', 'pending', 'followup'
-  final String? treatmentLevel; // 'all', 'council_level', 'full_check_up'
-  final String? doctor; // 'all' or specific doctor name
-  final String? nurse; // 'all' or specific nurse name
+  final String? treatmentLevel; // 'all', 'counseling', 'gyno_checkup', 'unassigned'
+  final String? doctor; // 'all', 'unassigned', or specific doctor name
+  final String? nurse; // 'all', 'unassigned', or specific nurse name
   final Map<String, List<String>> campDoctorsMap; // campId -> doctorNames list
 
   const PatientFilterCriteria({
     this.campId,
     this.minAge,
     this.maxAge,
+    this.onlyUnspecifiedAge = false,
     this.district,
     this.province,
     this.municipality,
     this.maritalStatus,
     this.disease,
     this.surgeryDone,
+    this.surgicalReferral,
     this.surgeryType,
     this.popStage,
     this.chiefComplaint,
@@ -47,15 +52,17 @@ class PatientFilterCriteria {
   bool get hasActiveFilters =>
       minAge != null ||
       maxAge != null ||
-      (district != null && district!.trim().isNotEmpty) ||
+      onlyUnspecifiedAge ||
+      (district != null && district!.trim().isNotEmpty && district != 'all') ||
       (province != null && province!.trim().isNotEmpty && province != 'all') ||
-      (municipality != null && municipality!.trim().isNotEmpty) ||
+      (municipality != null && municipality!.trim().isNotEmpty && municipality != 'all') ||
       (maritalStatus != null && maritalStatus != 'all') ||
-      (disease != null && disease!.trim().isNotEmpty) ||
+      (disease != null && disease!.trim().isNotEmpty && disease != 'all') ||
       (surgeryDone != null && surgeryDone != 'all') ||
-      (surgeryType != null && surgeryType!.trim().isNotEmpty) ||
+      (surgicalReferral != null && surgicalReferral!.trim().isNotEmpty && surgicalReferral != 'all') ||
+      (surgeryType != null && surgeryType!.trim().isNotEmpty && surgeryType != 'all') ||
       (popStage != null && popStage != 'all') ||
-      (chiefComplaint != null && chiefComplaint!.trim().isNotEmpty) ||
+      (chiefComplaint != null && chiefComplaint!.trim().isNotEmpty && chiefComplaint != 'all') ||
       (clinicalIntake != null && clinicalIntake != 'all') ||
       (treatmentLevel != null && treatmentLevel != 'all' && treatmentLevel!.trim().isNotEmpty) ||
       (doctor != null && doctor != 'all' && doctor!.trim().isNotEmpty) ||
@@ -63,16 +70,17 @@ class PatientFilterCriteria {
 
   int get activeFilterCount {
     int count = 0;
-    if (minAge != null || maxAge != null) count++;
-    if (district != null && district!.trim().isNotEmpty) count++;
+    if (minAge != null || maxAge != null || onlyUnspecifiedAge) count++;
+    if (district != null && district!.trim().isNotEmpty && district != 'all') count++;
     if (province != null && province!.trim().isNotEmpty && province != 'all') count++;
-    if (municipality != null && municipality!.trim().isNotEmpty) count++;
+    if (municipality != null && municipality!.trim().isNotEmpty && municipality != 'all') count++;
     if (maritalStatus != null && maritalStatus != 'all') count++;
-    if (disease != null && disease!.trim().isNotEmpty) count++;
+    if (disease != null && disease!.trim().isNotEmpty && disease != 'all') count++;
     if (surgeryDone != null && surgeryDone != 'all') count++;
-    if (surgeryType != null && surgeryType!.trim().isNotEmpty) count++;
+    if (surgicalReferral != null && surgicalReferral!.trim().isNotEmpty && surgicalReferral != 'all') count++;
+    if (surgeryType != null && surgeryType!.trim().isNotEmpty && surgeryType != 'all') count++;
     if (popStage != null && popStage != 'all') count++;
-    if (chiefComplaint != null && chiefComplaint!.trim().isNotEmpty) count++;
+    if (chiefComplaint != null && chiefComplaint!.trim().isNotEmpty && chiefComplaint != 'all') count++;
     if (clinicalIntake != null && clinicalIntake != 'all') count++;
     if (treatmentLevel != null && treatmentLevel != 'all' && treatmentLevel!.trim().isNotEmpty) count++;
     if (doctor != null && doctor != 'all' && doctor!.trim().isNotEmpty) count++;
@@ -84,12 +92,14 @@ class PatientFilterCriteria {
     String? campId,
     int? minAge,
     int? maxAge,
+    bool? onlyUnspecifiedAge,
     String? district,
     String? province,
     String? municipality,
     String? maritalStatus,
     String? disease,
     String? surgeryDone,
+    String? surgicalReferral,
     String? surgeryType,
     String? popStage,
     String? chiefComplaint,
@@ -100,12 +110,14 @@ class PatientFilterCriteria {
     Map<String, List<String>>? campDoctorsMap,
     bool clearMinAge = false,
     bool clearMaxAge = false,
+    bool clearOnlyUnspecifiedAge = false,
     bool clearDistrict = false,
     bool clearProvince = false,
     bool clearMunicipality = false,
     bool clearMaritalStatus = false,
     bool clearDisease = false,
     bool clearSurgeryDone = false,
+    bool clearSurgicalReferral = false,
     bool clearSurgeryType = false,
     bool clearPopStage = false,
     bool clearChiefComplaint = false,
@@ -118,12 +130,14 @@ class PatientFilterCriteria {
       campId: campId ?? this.campId,
       minAge: clearMinAge ? null : (minAge ?? this.minAge),
       maxAge: clearMaxAge ? null : (maxAge ?? this.maxAge),
+      onlyUnspecifiedAge: clearOnlyUnspecifiedAge ? false : (onlyUnspecifiedAge ?? this.onlyUnspecifiedAge),
       district: clearDistrict ? null : (district ?? this.district),
       province: clearProvince ? null : (province ?? this.province),
       municipality: clearMunicipality ? null : (municipality ?? this.municipality),
       maritalStatus: clearMaritalStatus ? null : (maritalStatus ?? this.maritalStatus),
       disease: clearDisease ? null : (disease ?? this.disease),
       surgeryDone: clearSurgeryDone ? null : (surgeryDone ?? this.surgeryDone),
+      surgicalReferral: clearSurgicalReferral ? null : (surgicalReferral ?? this.surgicalReferral),
       surgeryType: clearSurgeryType ? null : (surgeryType ?? this.surgeryType),
       popStage: clearPopStage ? null : (popStage ?? this.popStage),
       chiefComplaint: clearChiefComplaint ? null : (chiefComplaint ?? this.chiefComplaint),
@@ -186,8 +200,61 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
   int _loadRequestId = 0;
   bool _isFetching = false;
   String? _inFlightCampId;
+  List<String>? _allowedCampIds;
 
   PatientListViewModel(this._patientRepository) : super(const PatientListState());
+
+  static const Map<String, List<String>> _diagnosisAcronymSynonyms = {
+    'uti': ['urinary tract infection', 'urine infection', 'पिसाबको संक्रमण'],
+    'pid': ['pelvic inflammatory disease', 'पाठेघरको संक्रमण'],
+    'bv': ['bacterial vaginosis'],
+    'sti': ['sexually transmitted infection', 'यौन रोग'],
+    'pcos': ['polycystic ovary syndrome', 'polycystic ovarian syndrome'],
+    'sui': ['stress urinary incontinence', 'stress incontinence'],
+    'uui': ['urge urinary incontinence', 'urge incontinence'],
+    'pop': ['pelvic organ prolapse', 'uterine prolapse', 'आङ खस्ने'],
+  };
+
+  /// Canonical & word-boundary diagnosis matcher shared across Camp Patient Roll filters.
+  /// Matches English/Nepali bilingual labels, short codes (e.g. 'candid', 'uti', 'pid'),
+  /// and custom diagnoses without substring false positives (such as 'pid' matching 'rapid').
+  static bool matchesDiagnosisFilter(String recordedDiagnosis, String filterDiagnosis) {
+    final recNorm = recordedDiagnosis.trim().replaceAll('_', ' ');
+    final filNorm = filterDiagnosis.trim().replaceAll('_', ' ');
+    if (recNorm.isEmpty || filNorm.isEmpty) return false;
+    if (ReportingRepository.diagnosisMatchesFilter(recNorm, filNorm)) return true;
+
+    String stripParens(String s) => s.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+    final dBase = stripParens(recNorm);
+    final fBase = stripParens(filNorm);
+    if (dBase.isEmpty || fBase.isEmpty) return false;
+    if (dBase == fBase) return true;
+
+    // Reverse whole-word match when recorded diagnosis is a >=4-char canonical root (e.g. 'candid' vs 'Candid Infection (कन्डिडा)')
+    if (dBase.length >= 4) {
+      final escapedD = RegExp.escape(dBase);
+      if (RegExp('(^|[^a-z0-9])$escapedD(\$|[^a-z0-9])').hasMatch(fBase)) return true;
+    }
+
+    // Clinical acronym <-> expanded diagnosis synonym check
+    for (final entry in _diagnosisAcronymSynonyms.entries) {
+      final acronym = entry.key;
+      final phrases = entry.value;
+      final dIsAcronym = RegExp('(^|[^a-z0-9])${RegExp.escape(acronym)}(\$|[^a-z0-9])').hasMatch(dBase);
+      final fIsAcronym = RegExp('(^|[^a-z0-9])${RegExp.escape(acronym)}(\$|[^a-z0-9])').hasMatch(fBase);
+      final dIsPhrase = phrases.any((ph) => dBase.contains(ph) || recNorm.toLowerCase().contains(ph));
+      final fIsPhrase = phrases.any((ph) => fBase.contains(ph) || filNorm.toLowerCase().contains(ph));
+      if ((dIsAcronym && fIsPhrase) || (fIsAcronym && dIsPhrase)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Updates the active user's allowed camp scope (`null` for SuperAdmin; assigned camp IDs for Data Takers).
+  void setAllowedCampIds(List<String>? allowedCampIds) {
+    _allowedCampIds = allowedCampIds == null ? null : List<String>.unmodifiable(allowedCampIds);
+  }
 
   /// Resets in-memory patient list, camp scope, search query, and filters
   /// (used on sign-out / account switch so stale cross-user camp data never leaks).
@@ -195,24 +262,32 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
     _loadRequestId++;
     _isFetching = false;
     _inFlightCampId = null;
+    _allowedCampIds = null;
     state = const PatientListState();
   }
 
   /// Ensures patients for [campId] are loaded without firing duplicate concurrent
   /// SQLite queries if a load for the exact same camp is already in flight.
-  Future<void> ensureCampLoaded(String campId) async {
+  Future<void> ensureCampLoaded(String campId, {List<String>? allowedCampIds}) async {
+    if (allowedCampIds != null) {
+      setAllowedCampIds(allowedCampIds);
+    }
     final clean = campId.trim();
     if (clean.isEmpty) return;
     if (state.hasLoaded && state.loadedCampId == clean) return;
     if (_isFetching && _inFlightCampId == clean) return;
-    await loadPatients(clean, true);
+    await loadPatients(clean, true, false, allowedCampIds);
   }
 
   Future<void> loadPatients([
     String? campId,
     bool silent = false,
     bool clearSearch = false,
+    List<String>? allowedCampIds,
   ]) async {
+    if (allowedCampIds != null) {
+      setAllowedCampIds(allowedCampIds);
+    }
     final cleanCampId = (campId == null || campId == 'all' || campId.trim().isEmpty) ? null : campId.trim();
     final isDifferentCamp = cleanCampId != state.loadedCampId;
     final requestId = ++_loadRequestId;
@@ -240,7 +315,12 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
       state = state.copyWith(searchQuery: '');
     }
     try {
-      final list = await _patientRepository.getPatientsByCamp(cleanCampId);
+      final List<PatientModel> list;
+      if (cleanCampId != null && _allowedCampIds != null && !_allowedCampIds!.contains(cleanCampId)) {
+        list = const <PatientModel>[];
+      } else {
+        list = await _patientRepository.getPatientsByCamp(cleanCampId, _allowedCampIds);
+      }
       if (!mounted || requestId != _loadRequestId) return;
       final latestQuery = clearSearch ? '' : state.searchQuery;
       final filtered = _filterList(list, latestQuery, updatedFilters);
@@ -271,7 +351,10 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
     }
   }
 
-  Future<void> search(String? campId, String query) async {
+  Future<void> search(String? campId, String query, {List<String>? allowedCampIds}) async {
+    if (allowedCampIds != null) {
+      setAllowedCampIds(allowedCampIds);
+    }
     final cleanCampId = (campId == null || campId == 'all' || campId.trim().isEmpty) ? null : campId.trim();
     final needsLoad = !state.hasLoaded || cleanCampId != state.loadedCampId;
 
@@ -284,7 +367,7 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
     );
 
     if (needsLoad) {
-      await loadPatients(campId);
+      await loadPatients(campId, false, false, _allowedCampIds);
       if (!mounted) return;
       final filtered = _filterList(state.rawPatients, state.searchQuery, state.filters);
       state = state.copyWith(patients: filtered);
@@ -324,6 +407,11 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
     final q = query.trim().toLowerCase();
 
     return list.where((p) {
+      // Camp assignment guard for Data Takers
+      if (_allowedCampIds != null && !_allowedCampIds!.contains(p.campId)) {
+        return false;
+      }
+
       // 1. Search query
       if (q.isNotEmpty) {
         final matchesQuery = p.fullName.toLowerCase().contains(q) ||
@@ -342,111 +430,171 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         if (p.campId != filters.campId) return false;
       }
 
-      // Age
-      if (filters.minAge != null && p.age < filters.minAge!) return false;
-      if (filters.maxAge != null && p.age > filters.maxAge!) return false;
+      // Age (never let blank OCR age `0` leak into numeric brackets like `< 20`)
+      if (filters.onlyUnspecifiedAge) {
+        if (p.age > 0) return false;
+      } else if (filters.minAge != null || filters.maxAge != null) {
+        if (p.age <= 0) return false;
+        if (filters.minAge != null && p.age < filters.minAge!) return false;
+        if (filters.maxAge != null && p.age > filters.maxAge!) return false;
+      }
 
       // Province
       if (filters.province != null && filters.province!.isNotEmpty && filters.province != 'all') {
         if (p.province.toLowerCase() != filters.province!.toLowerCase()) return false;
       }
 
-      // District
-      if (filters.district != null && filters.district!.trim().isNotEmpty) {
+      // District (ignore 'all' sentinel)
+      if (filters.district != null &&
+          filters.district!.trim().isNotEmpty &&
+          filters.district!.trim().toLowerCase() != 'all') {
         if (!p.district.toLowerCase().contains(filters.district!.trim().toLowerCase())) return false;
       }
 
-      // Municipality
-      if (filters.municipality != null && filters.municipality!.trim().isNotEmpty) {
+      // Municipality (ignore 'all' sentinel)
+      if (filters.municipality != null &&
+          filters.municipality!.trim().isNotEmpty &&
+          filters.municipality!.trim().toLowerCase() != 'all') {
         if (!p.municipality.toLowerCase().contains(filters.municipality!.trim().toLowerCase())) return false;
       }
 
-      // Marital status
+      // Marital status (supports 'unspecified' for blank OCR records)
       if (filters.maritalStatus != null && filters.maritalStatus != 'all') {
-        if (p.maritalStatus.toLowerCase() != filters.maritalStatus!.toLowerCase()) return false;
+        final pMarital = p.maritalStatus.trim().toLowerCase();
+        if (filters.maritalStatus == 'unspecified') {
+          if (pMarital.isNotEmpty &&
+              pMarital != 'n/a' &&
+              pMarital != 'na' &&
+              pMarital != 'unspecified' &&
+              pMarital != 'unknown' &&
+              pMarital != 'null') {
+            return false;
+          }
+        } else if (pMarital != filters.maritalStatus!.trim().toLowerCase()) {
+          return false;
+        }
       }
 
-      // Disease / Diagnosis
+      // Disease / Diagnosis (canonical + word-boundary matching + 'unrecorded')
       if (filters.disease != null && filters.disease!.trim().isNotEmpty && filters.disease != 'all') {
-        final dLower = filters.disease!.trim().toLowerCase().replaceAll('_', ' ');
-        final matchesDisease = p.diagnoses.any((d) {
-          final cleanD = d.toLowerCase().trim().replaceAll('_', ' ');
-          return cleanD == dLower || cleanD.contains(dLower) || dLower.contains(cleanD);
-        });
-        if (!matchesDisease) return false;
+        if (filters.disease == 'unrecorded') {
+          if (p.diagnoses.any((d) => d.trim().isNotEmpty)) return false;
+        } else {
+          final matchesDisease = p.diagnoses.any((d) => matchesDiagnosisFilter(d, filters.disease!));
+          if (!matchesDisease) return false;
+        }
       }
 
-      // Surgical Referral (Yellow Form Station 5: referral surgery)
+      // Surgery Performed (strictly p.surgeryDone, decoupled from hospital referral)
       if (filters.surgeryDone != null && filters.surgeryDone != 'all') {
-        final refHosp = (p.surgicalReferral?.trim() ?? '').toLowerCase();
-        if (filters.surgeryDone == 'yes' || filters.surgeryDone == 'referral') {
-          if (refHosp.isEmpty && p.surgeryDone != true) return false;
-        } else if (filters.surgeryDone == 'scheer') {
-          if (!refHosp.contains('scheer')) return false;
-        } else if (filters.surgeryDone == 'model') {
-          if (!refHosp.contains('model')) return false;
-        } else if (filters.surgeryDone == 'government') {
-          if (!refHosp.contains('gov') && !refHosp.contains('loc')) return false;
+        if (filters.surgeryDone == 'yes') {
+          if (p.surgeryDone != true) return false;
         } else if (filters.surgeryDone == 'no') {
-          if (refHosp.isNotEmpty || p.surgeryDone == true) return false;
+          if (p.surgeryDone == true) return false;
+        }
+      }
+
+      // Surgical Referral (strictly p.surgicalReferral, supporting dynamic hospitals)
+      if (filters.surgicalReferral != null &&
+          filters.surgicalReferral!.trim().isNotEmpty &&
+          filters.surgicalReferral != 'all') {
+        final refFilter = filters.surgicalReferral!.trim();
+        final refFilterLower = refFilter.toLowerCase();
+        final refHosp = (p.surgicalReferral?.trim() ?? '');
+        final refHospLower = refHosp.toLowerCase();
+        if (refFilterLower == 'any' || refFilterLower == 'yes' || refFilterLower == 'referral') {
+          if (refHosp.isEmpty) return false;
+        } else if (refFilterLower == 'none' || refFilterLower == 'no') {
+          if (refHosp.isNotEmpty) return false;
+        } else if (refFilterLower == 'scheer') {
+          if (!refHospLower.contains('scheer')) return false;
+        } else if (refFilterLower == 'model') {
+          if (!refHospLower.contains('model')) return false;
+        } else if (refFilterLower == 'government') {
+          if (!refHospLower.contains('gov') && !refHospLower.contains('loc')) return false;
+        } else {
+          final fBase = refFilter.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+          final hBase = refHosp.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+          if (refHospLower.isEmpty) return false;
+          final matched = refHospLower == refFilterLower ||
+              (fBase.isNotEmpty && hBase == fBase) ||
+              (fBase.isNotEmpty && refHospLower.contains(fBase)) ||
+              (hBase.isNotEmpty && refFilterLower.contains(hBase));
+          if (!matched) return false;
         }
       }
 
       // Surgery Type
-      if (filters.surgeryType != null && filters.surgeryType!.trim().isNotEmpty) {
+      if (filters.surgeryType != null &&
+          filters.surgeryType!.trim().isNotEmpty &&
+          filters.surgeryType != 'all') {
         if (p.surgeryType != filters.surgeryType) return false;
       }
 
       // 3. Clinical & Staging Filters
-      // POP Stage
+      // POP Stage (supports 0..4, '2+' significant prolapse, and 'unrecorded')
       if (filters.popStage != null && filters.popStage != 'all') {
-        if (p.highestPopStage?.toString() != filters.popStage) return false;
+        if (filters.popStage == '2+') {
+          if ((p.highestPopStage ?? -1) < 2) return false;
+        } else if (filters.popStage == 'unrecorded') {
+          if (p.highestPopStage != null) return false;
+        } else if (p.highestPopStage?.toString() != filters.popStage) {
+          return false;
+        }
       }
 
       // Chief complaint / Visit Reason (checks both Page 1 reasonsForVisit and Station 1 clinicalComplaints)
       if (filters.chiefComplaint != null && filters.chiefComplaint!.trim().isNotEmpty && filters.chiefComplaint != 'all') {
-        final cLower = filters.chiefComplaint!.trim().toLowerCase().replaceAll('_', ' ');
-        final allReasonsAndComplaints = <String>[
-          ...p.reasonsForVisit,
-          ...p.clinicalComplaints,
-        ];
-        final matchesComplaint = allReasonsAndComplaints.any((r) {
-          final rLower = r.trim().toLowerCase().replaceAll('_', ' ');
-          if (rLower == cLower) return true;
-          if (rLower.contains(cLower) || cLower.contains(rLower)) return true;
-          if (cLower.contains('hanging') || cLower.contains('prolapse') || cLower.contains('खस्ने')) {
-            return rLower.contains('hanging') || rLower.contains('prolapse') || rLower.contains('खस्ने');
-          }
-          if (cLower.contains('discharge') || cLower.contains('itching') || cLower.contains('स्राव') || cLower.contains('चिलाउने')) {
-            return rLower.contains('discharge') || rLower.contains('itching') || rLower.contains('सेतो') || rLower.contains('चिलाउने') || rLower.contains('स्राव');
-          }
-          if (cLower.contains('urine') || cLower.contains('पिसाब')) {
-            return rLower.contains('urine') || rLower.contains('dysuria') || rLower.contains('पिसाब');
-          }
-          if (cLower.contains('stool') || cLower.contains('bowel') || cLower.contains('दिसा')) {
-            return rLower.contains('stool') || rLower.contains('bowel') || rLower.contains('constipation') || rLower.contains('दिसा');
-          }
-          if (cLower.contains('abdomen') || cLower.contains('abdominal') || (cLower.contains('तल्लो पेट') && !cLower.contains('कम्मर'))) {
-            return rLower.contains('abdomen') || rLower.contains('abdominal') || rLower.contains('तल्लो पेट');
-          }
-          if (cLower.contains('back') || cLower.contains('backache') || (cLower.contains('कम्मर') && !cLower.contains('तल्लो पेट'))) {
-            return rLower.contains('back') || rLower.contains('backache') || rLower.contains('कम्मर') || rLower.contains('ढाड');
-          }
-          if (cLower.contains('pain') || cLower.contains('दुखाई') || cLower.contains('दुख्ने')) {
-            return rLower.contains('pain') || rLower.contains('दुख्ने') || rLower.contains('दुखाई') || rLower.contains('तल्लो पेट') || rLower.contains('कम्मर');
-          }
-          if (cLower.contains('menstrual') || cLower.contains('महिनावारी') || cLower.contains('bleeding')) {
-            return rLower.contains('menstrual') || rLower.contains('महिनावारी') || rLower.contains('bleeding');
-          }
-          if (cLower.contains('infertility') || cLower.contains('बाँझोपन') || cLower.contains('निःसन्तान')) {
-            return rLower.contains('infertility') || rLower.contains('निःसन्तान') || rLower.contains('बाँझोपन');
-          }
-          if (cLower.contains('checkup') || cLower.contains('routine') || cLower.contains('जाँच')) {
-            return rLower.contains('checkup') || rLower.contains('routine') || rLower.contains('जाँच');
-          }
-          return false;
-        });
-        if (!matchesComplaint) return false;
+        if (filters.chiefComplaint == 'unrecorded') {
+          final hasAny = p.reasonsForVisit.any((r) => r.trim().isNotEmpty) ||
+              p.clinicalComplaints.any((c) => c.trim().isNotEmpty);
+          if (hasAny) return false;
+        } else {
+          final cLower = filters.chiefComplaint!.trim().toLowerCase().replaceAll('_', ' ');
+          final cBase = cLower.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+          final allReasonsAndComplaints = <String>[
+            ...p.reasonsForVisit,
+            ...p.clinicalComplaints,
+          ];
+          final matchesComplaint = allReasonsAndComplaints.any((r) {
+            final rLower = r.trim().toLowerCase().replaceAll('_', ' ');
+            if (rLower.isEmpty) return false;
+            if (rLower == cLower || (cBase.isNotEmpty && rLower == cBase)) return true;
+            if (cBase.length >= 4 && (rLower.contains(cBase) || cBase.contains(rLower))) return true;
+            if (cLower.contains('hanging') || cLower.contains('prolapse') || cLower.contains('खस्ने')) {
+              return rLower.contains('hanging') || rLower.contains('prolapse') || rLower.contains('खस्ने');
+            }
+            if (cLower.contains('discharge') || cLower.contains('itching') || cLower.contains('स्राव') || cLower.contains('चिलाउने')) {
+              return rLower.contains('discharge') || rLower.contains('itching') || rLower.contains('सेतो') || rLower.contains('चिलाउने') || rLower.contains('स्राव');
+            }
+            if (cLower.contains('urine') || cLower.contains('पिसाब')) {
+              return rLower.contains('urine') || rLower.contains('dysuria') || rLower.contains('पिसाब');
+            }
+            if (cLower.contains('stool') || cLower.contains('bowel') || cLower.contains('दिसा')) {
+              return rLower.contains('stool') || rLower.contains('bowel') || rLower.contains('constipation') || rLower.contains('दिसा');
+            }
+            if (cLower.contains('abdomen') || cLower.contains('abdominal') || (cLower.contains('तल्लो पेट') && !cLower.contains('कम्मर'))) {
+              return rLower.contains('abdomen') || rLower.contains('abdominal') || rLower.contains('तल्लो पेट');
+            }
+            if (cLower.contains('back') || cLower.contains('backache') || (cLower.contains('कम्मर') && !cLower.contains('तल्लो पेट'))) {
+              return rLower.contains('back') || rLower.contains('backache') || rLower.contains('कम्मर') || rLower.contains('ढाड');
+            }
+            if (cLower.contains('pain') || cLower.contains('दुखाई') || cLower.contains('दुख्ने')) {
+              return rLower.contains('pain') || rLower.contains('दुख्ने') || rLower.contains('दुखाई') || rLower.contains('तल्लो पेट') || rLower.contains('कम्मर');
+            }
+            if (cLower.contains('menstrual') || cLower.contains('महिनावारी') || cLower.contains('bleeding')) {
+              return rLower.contains('menstrual') || rLower.contains('महिनावारी') || rLower.contains('bleeding');
+            }
+            if (cLower.contains('infertility') || cLower.contains('बाँझोपन') || cLower.contains('निःसन्तान')) {
+              return rLower.contains('infertility') || rLower.contains('निःसन्तान') || rLower.contains('बाँझोपन');
+            }
+            if (cLower.contains('checkup') || cLower.contains('routine') || cLower.contains('जाँच')) {
+              return rLower.contains('checkup') || rLower.contains('routine') || rLower.contains('जाँच');
+            }
+            return false;
+          });
+          if (!matchesComplaint) return false;
+        }
       }
 
       // Clinical Intake
@@ -456,12 +604,14 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         if (filters.clinicalIntake == 'followup' && !p.isFollowUp) return false;
       }
 
-      // Consultation / Treatment Level
+      // Consultation / Treatment Level (supports 'unassigned')
       if (filters.treatmentLevel != null &&
           filters.treatmentLevel != 'all' &&
           filters.treatmentLevel!.trim().isNotEmpty) {
         final fLevel = filters.treatmentLevel!.trim();
-        if (fLevel == 'counseling' || fLevel == 'council_level') {
+        if (fLevel == 'unassigned') {
+          if (!p.isUnassigned) return false;
+        } else if (fLevel == 'counseling' || fLevel == 'council_level') {
           if (!p.isCounseling) return false;
         } else if (fLevel == 'gyno_checkup' || fLevel == 'full_check_up') {
           if (!p.isGynocheckup) return false;
@@ -470,22 +620,34 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         }
       }
 
-      // 4. Doctor Filter — match strictly by attending/primary doctor when visit exists
+      // 4. Doctor Filter — match strictly by attending/primary doctor or 'unassigned'
       if (filters.doctor != null && filters.doctor != 'all' && filters.doctor!.trim().isNotEmpty) {
-        final docFilter = filters.doctor!;
-        final primaryMatch = p.primaryDoctorName != null && DoctorProfile.namesMatch(p.primaryDoctorName!, docFilter);
-        final attendingMatch = p.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, docFilter));
+        final docFilter = filters.doctor!.trim();
+        if (docFilter == 'unassigned') {
+          final hasAnyDoc = (p.primaryDoctorName?.trim().isNotEmpty ?? false) ||
+              p.attendingDoctorNames.any((d) => d.trim().isNotEmpty);
+          if (hasAnyDoc) return false;
+        } else {
+          final primaryMatch = p.primaryDoctorName != null && DoctorProfile.namesMatch(p.primaryDoctorName!, docFilter);
+          final attendingMatch = p.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, docFilter));
 
-        if (!primaryMatch && !attendingMatch) return false;
+          if (!primaryMatch && !attendingMatch) return false;
+        }
       }
 
-      // 5. Nurse Filter — visit-based only (no solo-doctor-queue fallback)
+      // 5. Nurse Filter — visit-based only or 'unassigned'
       if (filters.nurse != null && filters.nurse != 'all' && filters.nurse!.trim().isNotEmpty) {
-        final nurseFilter = filters.nurse!;
-        final primaryMatch = p.primaryNurseName != null && NurseProfile.namesMatch(p.primaryNurseName!, nurseFilter);
-        final attendingMatch = p.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurseFilter));
+        final nurseFilter = filters.nurse!.trim();
+        if (nurseFilter == 'unassigned') {
+          final hasAnyNurse = (p.primaryNurseName?.trim().isNotEmpty ?? false) ||
+              p.attendingNurseNames.any((n) => n.trim().isNotEmpty);
+          if (hasAnyNurse) return false;
+        } else {
+          final primaryMatch = p.primaryNurseName != null && NurseProfile.namesMatch(p.primaryNurseName!, nurseFilter);
+          final attendingMatch = p.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurseFilter));
 
-        if (!primaryMatch && !attendingMatch) return false;
+          if (!primaryMatch && !attendingMatch) return false;
+        }
       }
 
       return true;

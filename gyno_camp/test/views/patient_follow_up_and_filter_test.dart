@@ -391,6 +391,133 @@ void main() {
 
       // Now Surgical Route dropdown is visible
       expect(find.textContaining('Surgical Route (शल्यक्रियाको प्रकार/मार्ग)'), findsOneWidget);
+
+      // Dedicated Surgical Referral dropdown is also visible and independent
+      expect(find.textContaining('Surgical Referral (शल्यक्रिया सिफारिस)'), findsOneWidget);
+    });
+
+    testWidgets('Live keystroke search, District pill removal, and blank OCR age/ward/married-husband labels render accurately', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final patientRepo = _FakePatientRepository();
+      final lookupRepo = _FakeLookupRepository();
+
+      patientRepo.storedPatients.addAll([
+        PatientModel(
+          id: 'p-married-blank-age',
+          patientId: '00099',
+          campId: 'camp-bagmati-1',
+          campCode: 'CAMP-SIN-01',
+          intakeDate: DateTime(2026, 3, 15),
+          firstName: 'Sunita',
+          surname: 'Tamang',
+          age: 0, // Blank OCR age
+          spouseOrFatherName: 'Dawa Tamang',
+          mobile: '',
+          district: 'Kathmandu',
+          province: 'Bagmati',
+          municipality: 'Budhanilkantha',
+          ward: '', // Blank OCR ward
+          maritalStatus: 'married',
+          hasClinicalVisit: true,
+          hasStation1: true,
+          hasStation2: false,
+          hasStation3To6: true,
+          createdAt: DateTime(2026, 3, 15),
+          createdByUserId: 'user-nurse-1',
+          createdByDeviceId: 'dev-1',
+        ),
+        PatientModel(
+          id: 'p-other',
+          patientId: '00100',
+          campId: 'camp-bagmati-1',
+          campCode: 'CAMP-SIN-01',
+          intakeDate: DateTime(2026, 3, 15),
+          firstName: 'Kamala',
+          surname: 'Gurung',
+          age: 29,
+          spouseOrFatherName: 'Hari Gurung',
+          mobile: '9841000100',
+          district: 'Sindhupalchok',
+          province: 'Bagmati',
+          municipality: 'Chautara',
+          ward: '04',
+          maritalStatus: 'married',
+          createdAt: DateTime(2026, 3, 15),
+          createdByUserId: 'user-nurse-1',
+          createdByDeviceId: 'dev-1',
+        ),
+      ]);
+
+      await tester.pumpWidget(createTestWidget(
+        child: const PatientListView(),
+        patientRepo: patientRepo,
+        lookupRepo: lookupRepo,
+      ));
+      await tester.pumpAndSettle();
+
+      // Blank OCR age (0) renders 'Age N/A' instead of 'Age 0y'
+      expect(find.text('Age N/A'), findsOneWidget);
+      expect(find.text('Age 0y'), findsNothing);
+
+      // Blank OCR ward renders 'Ward N/A' instead of 'Ward '
+      expect(find.text('Ward N/A'), findsOneWidget);
+
+      // Married woman with blank OCR age (0) still labels guardian as HUSBAND'S NAME, NOT FATHER'S NAME
+      expect(find.text("HUSBAND'S NAME"), findsNWidgets(2));
+      expect(find.text("FATHER'S NAME"), findsNothing);
+
+      // Live keystroke search filters immediately WITHOUT pressing Enter
+      final searchField = find.byKey(const ValueKey('patient_list_search_field'));
+      await tester.enterText(searchField, 'Kamala');
+      await tester.pumpAndSettle();
+      expect(find.text('Kamala Gurung'), findsOneWidget);
+      expect(find.text('Sunita Tamang'), findsNothing);
+
+      // Clear search restores both rows
+      await tester.enterText(searchField, '');
+      await tester.pumpAndSettle();
+      expect(find.text('Sunita Tamang'), findsOneWidget);
+      expect(find.text('Kamala Gurung'), findsOneWidget);
+
+      // Open filter sidebar, select Province = Bagmati -> District = Kathmandu, then remove 'Dist: Kathmandu' chip via ✕
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Filters'));
+      await tester.pumpAndSettle();
+
+      final provinceDropdown = find.byKey(const ValueKey('province_dropdown_null'));
+      await tester.ensureVisible(provinceDropdown);
+      await tester.tap(provinceDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bagmati').last);
+      await tester.pumpAndSettle();
+
+      final districtDropdown = find.byKey(const ValueKey('district_filter_null'));
+      await tester.ensureVisible(districtDropdown);
+      await tester.tap(districtDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kathmandu').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sunita Tamang'), findsOneWidget);
+      expect(find.text('Kamala Gurung'), findsNothing);
+      expect(find.text('Dist: Kathmandu'), findsOneWidget);
+
+      // Tapping close icon on 'Dist: Kathmandu' chip must restore all 2 patients (not 0!)
+      final distPillRow = find.ancestor(
+        of: find.text('Dist: Kathmandu'),
+        matching: find.byType(Row),
+      ).first;
+      await tester.tap(find.descendant(of: distPillRow, matching: find.byIcon(Icons.close_rounded)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Dist: Kathmandu'), findsNothing);
+      expect(find.text('Sunita Tamang'), findsOneWidget);
+      expect(find.text('Kamala Gurung'), findsOneWidget);
     });
   });
 

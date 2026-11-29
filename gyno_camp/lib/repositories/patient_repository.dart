@@ -420,6 +420,53 @@ class PatientRepository implements IPatientRepository {
     }
   }
 
+  static String get _stationCompletionProjection => '''
+             CASE WHEN (
+               (p.reasons_for_visit IS NOT NULL AND TRIM(p.reasons_for_visit) != '') OR
+               cv.anamnesis_date IS NOT NULL OR
+               cv.deliveries IS NOT NULL OR
+               cv.living_children IS NOT NULL OR
+               cv.abortions IS NOT NULL OR
+               (cv.anamnesis_json IS NOT NULL AND TRIM(cv.anamnesis_json) NOT IN ('', '{}', '[]'))
+             ) THEN 1 ELSE 0 END AS has_station_1,
+             CASE WHEN (
+               cv.exam_date IS NOT NULL OR
+               cv.uterus_inside IS NOT NULL OR
+               (cv.vulva_remarks IS NOT NULL AND TRIM(cv.vulva_remarks) != '') OR
+               (cv.vagina_remarks IS NOT NULL AND TRIM(cv.vagina_remarks) != '') OR
+               (cv.cervix_remarks IS NOT NULL AND TRIM(cv.cervix_remarks) != '') OR
+               (cv.uterus_remarks IS NOT NULL AND TRIM(cv.uterus_remarks) != '') OR
+               (cv.pelvic_floor_tone IS NOT NULL AND TRIM(cv.pelvic_floor_tone) != '') OR
+               cv.pop_anterior_stage IS NOT NULL OR
+               cv.pop_middle_stage IS NOT NULL OR
+               cv.pop_posterior_stage IS NOT NULL OR
+               cv.highest_pop_stage IS NOT NULL
+             ) THEN 1 ELSE 0 END AS has_station_2,
+             CASE WHEN (
+               cv.lab_test_date IS NOT NULL OR
+               cv.conclusion_date IS NOT NULL OR
+               cv.treatment_date IS NOT NULL OR
+               cv.outtake_date IS NOT NULL OR
+               (cv.urine_test IS NOT NULL AND TRIM(cv.urine_test) != '') OR
+               (cv.pregnancy_test IS NOT NULL AND TRIM(cv.pregnancy_test) != '') OR
+               cv.systolic_bp IS NOT NULL OR
+               cv.diastolic_bp IS NOT NULL OR
+               cv.pulse IS NOT NULL OR
+               cv.spo2 IS NOT NULL OR
+               cv.glucose IS NOT NULL OR
+               (cv.ecg_notes IS NOT NULL AND TRIM(cv.ecg_notes) != '') OR
+               (cv.diagnoses IS NOT NULL AND TRIM(cv.diagnoses) NOT IN ('', '[]')) OR
+               (cv.counseling IS NOT NULL AND TRIM(cv.counseling) NOT IN ('', '[]')) OR
+               (cv.pessary_type IS NOT NULL AND TRIM(cv.pessary_type) != '') OR
+               (cv.pessary_size IS NOT NULL AND TRIM(cv.pessary_size) != '') OR
+               (cv.surgical_referral IS NOT NULL AND TRIM(cv.surgical_referral) != '') OR
+               (cv.medications IS NOT NULL AND TRIM(cv.medications) NOT IN ('', '[]')) OR
+               (cv.custom_medication IS NOT NULL AND TRIM(cv.custom_medication) != '') OR
+               COALESCE(cv.follow_up_needed, 0) = 1 OR
+               (cv.outtake_notes IS NOT NULL AND TRIM(cv.outtake_notes) != '') OR
+               COALESCE(cv.surgery_done, 0) = 1
+             ) THEN 1 ELSE 0 END AS has_station_3_to_6,''';
+
   @override
   Future<List<PatientModel>> getPatientsByCamp([String? campId, List<String>? allowedCampIds]) async {
     final db = await _databaseService.database;
@@ -445,6 +492,7 @@ class PatientRepository implements IPatientRepository {
     final query = '''
       SELECT p.*,
              CASE WHEN cv.patient_id IS NOT NULL THEN 1 ELSE 0 END AS has_clinical_visit,
+             $_stationCompletionProjection
              cv.highest_pop_stage,
              cv.diagnoses,
              cv.surgery_done,
@@ -503,6 +551,7 @@ class PatientRepository implements IPatientRepository {
     final maps = await db.rawQuery('''
       SELECT p.*,
              CASE WHEN cv.patient_id IS NOT NULL THEN 1 ELSE 0 END AS has_clinical_visit,
+             $_stationCompletionProjection
              cv.highest_pop_stage,
              cv.diagnoses,
              cv.surgery_done,
@@ -558,6 +607,7 @@ class PatientRepository implements IPatientRepository {
     final maps = await db.rawQuery('''
       SELECT p.*,
              CASE WHEN cv.patient_id IS NOT NULL THEN 1 ELSE 0 END AS has_clinical_visit,
+             $_stationCompletionProjection
              cv.highest_pop_stage,
              cv.diagnoses,
              cv.surgery_done,

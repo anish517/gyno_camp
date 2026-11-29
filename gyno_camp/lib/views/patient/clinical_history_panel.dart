@@ -447,14 +447,33 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
         'Intake Date',
         NepaliLocalizationService.formatDualCalendarDate(p.intakeDate),
       ),
-      _infoRow(Icons.cake_rounded, 'Age', '${p.age} yrs'),
-      _infoRow(Icons.favorite_rounded, 'Marital', p.maritalStatus),
-      _infoRow(Icons.location_on_rounded, 'Address', 'Ward ${p.ward}, ${p.municipality}'),
-      _infoRow(Icons.map_rounded, 'District', p.district),
-      if (p.province.isNotEmpty) _infoRow(Icons.flag_outlined, 'Province', p.province),
-      _infoRow(Icons.phone_rounded, 'Mobile', p.mobile.isNotEmpty ? p.mobile : 'N/A'),
-      if (p.spouseOrFatherName?.isNotEmpty == true)
-        _infoRow(Icons.person_rounded, p.age < 20 ? 'Father' : 'Husband', p.spouseOrFatherName!),
+      _infoRow(Icons.cake_rounded, 'Age', p.age > 0 ? '${p.age} yrs' : 'Not recorded'),
+      _infoRow(
+        Icons.favorite_rounded,
+        'Marital',
+        p.maritalStatus.trim().isNotEmpty ? p.maritalStatus.trim() : 'Not recorded',
+      ),
+      _infoRow(
+        Icons.location_on_rounded,
+        'Address',
+        () {
+          final parts = <String>[
+            if (p.ward.trim().isNotEmpty) 'Ward ${p.ward.trim()}',
+            if (p.municipality.trim().isNotEmpty) p.municipality.trim(),
+          ];
+          return parts.isNotEmpty ? parts.join(', ') : 'Not recorded';
+        }(),
+      ),
+      _infoRow(
+        Icons.map_rounded,
+        'District',
+        p.district.trim().isNotEmpty ? p.district.trim() : 'Not recorded',
+      ),
+      if (p.province.trim().isNotEmpty) _infoRow(Icons.flag_outlined, 'Province', p.province.trim()),
+      _infoRow(Icons.phone_rounded, 'Mobile', p.mobile.trim().isNotEmpty ? p.mobile.trim() : 'N/A'),
+      if (p.spouseOrFatherName?.trim().isNotEmpty == true &&
+          p.spouseOrFatherName!.trim().toLowerCase() != 'null')
+        _infoRow(Icons.person_rounded, p.guardianShortRoleLabel, p.spouseOrFatherName!.trim()),
       if (p.contactPerson?.isNotEmpty == true)
         _infoRow(Icons.contact_phone_outlined, 'Contact', p.contactPerson!),
       if (p.contactMobile?.isNotEmpty == true)
@@ -486,15 +505,23 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
         ],
       ),
       const SizedBox(height: 5),
-      // Obstetrics from most recent visit if available
+      // Obstetrics from initial (chronologically earliest non-follow-up) visit; getClinicalVisits returns DESC order
       FutureBuilder<List<ClinicalVisitModel>>(
         future: _visitsFuture,
         builder: (ctx, snap) {
           if (!snap.hasData || snap.data!.isEmpty) {
             return const Text('No obstetric data', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)));
           }
-          // Use initial visit (first) for obstetric history
-          final v = snap.data!.first;
+          final nonFollowUps = snap.data!.where((vis) => !vis.isFollowUp).toList();
+          final v = nonFollowUps.isNotEmpty
+              ? nonFollowUps.firstWhere(
+                  (vis) => vis.deliveries != null || vis.livingChildren != null || vis.abortions != null,
+                  orElse: () => nonFollowUps.last,
+                )
+              : snap.data!.firstWhere(
+                  (vis) => vis.deliveries != null || vis.livingChildren != null || vis.abortions != null,
+                  orElse: () => snap.data!.last,
+                );
           if (v.deliveries == null && v.livingChildren == null && v.abortions == null) {
             return const Text('Not recorded', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)));
           }
@@ -531,7 +558,10 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
           if (visits.isNotEmpty)
             Flexible(
               child: () {
-                final firstVisit = visits.first;
+                final nonFu = visits.where((v) => !v.isFollowUp).toList();
+                final firstVisit = nonFu.isNotEmpty
+                    ? nonFu.reduce((a, b) => a.visitDate.isBefore(b.visitDate) ? a : b)
+                    : visits.reduce((a, b) => a.visitDate.isBefore(b.visitDate) ? a : b);
                 final src = firstVisit.visitDateSourceLabel(intakeDate: p.intakeDate);
                 final shortSrc = src?.replaceFirst(' Date', '');
                 final label = shortSrc != null
@@ -1433,12 +1463,13 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                       setState(() => _dlDossier = true);
                       try {
                         final bytes = await PdfReportService().generateIndividualPatientPdf(
-                          patient: widget.patient,
+                          patient: _patient,
                           visit: initialIntakeVisit,
+                          allVisits: visits,
                           camp: widget.camp,
                           organizationName: widget.orgName,
                         );
-                        final filename = ReportFilenameHelper.patientDossier(widget.patient.patientId);
+                        final filename = ReportFilenameHelper.patientDossier(_patient.patientId);
                         final result = await FileDownloadHelper.saveAndDownloadFile(
                           bytes: bytes,
                           filename: filename,

@@ -74,16 +74,30 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
   bool _showFilterPanel = false;
   String? _downloadingSlipPatientId;
 
+  List<String>? _resolveAllowedCampIds() {
+    final currentUser = ref.read(authStateProvider).currentUser;
+    if (currentUser == null || currentUser.isSuperAdmin) return null;
+    final camps = ref.read(campStateProvider).camps;
+    final allowed = <String>{
+      ...currentUser.assignedCampIds.map((id) => id.trim()).where((id) => id.isNotEmpty),
+      ...camps.where((c) => c.isStaffAssigned(currentUser.id)).map((c) => c.id),
+    };
+    return allowed.toList();
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final allowedIds = _resolveAllowedCampIds();
+      final allCamps = ref.read(campStateProvider).camps;
+      final scopedCamps = allowedIds == null
+          ? allCamps
+          : allCamps.where((c) => allowedIds.contains(c.id)).toList();
       final targetCampId = widget.campId ??
           ref.read(userActiveCampProvider)?.id ??
-          ref.read(campStateProvider).activeCamp?.id ??
-          (ref.read(campStateProvider).camps.isNotEmpty
-              ? ref.read(campStateProvider).camps.first.id
-              : null);
+          (allowedIds == null ? ref.read(campStateProvider).activeCamp?.id : null) ??
+          (scopedCamps.isNotEmpty ? scopedCamps.first.id : null);
       ref.read(masterLookupProvider.notifier).setCampScope(targetCampId);
       if (widget.initialQuery != null &&
           widget.initialQuery!.trim().isNotEmpty) {
@@ -91,12 +105,12 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         _searchController.text = q;
         ref
             .read(patientListProvider.notifier)
-            .search(targetCampId, q);
+            .search(targetCampId, q, allowedCampIds: allowedIds);
       } else {
         _searchController.clear();
         ref
             .read(patientListProvider.notifier)
-            .loadPatients(targetCampId, false, true);
+            .loadPatients(targetCampId, false, true, allowedIds);
       }
     });
   }
@@ -111,21 +125,25 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
   }
 
   void _reloadCurrentList(PatientListViewModel vm, {bool silent = false}) {
+    final allowedIds = _resolveAllowedCampIds();
+    vm.setAllowedCampIds(allowedIds);
     final currentFilter = ref.read(patientListProvider).filters.campId;
     if (currentFilter == 'all') {
-      vm.loadPatients('all', silent);
+      vm.loadPatients('all', silent, false, allowedIds);
     } else if (currentFilter != null && currentFilter.isNotEmpty) {
-      vm.loadPatients(currentFilter, silent);
+      vm.loadPatients(currentFilter, silent, false, allowedIds);
     } else {
+      final allCamps = ref.read(campStateProvider).camps;
+      final scopedCamps = allowedIds == null
+          ? allCamps
+          : allCamps.where((c) => allowedIds.contains(c.id)).toList();
       final active = ref.read(userActiveCampProvider) ??
-          ref.read(campStateProvider).activeCamp ??
-          (ref.read(campStateProvider).camps.isNotEmpty
-              ? ref.read(campStateProvider).camps.first
-              : null);
+          (allowedIds == null ? ref.read(campStateProvider).activeCamp : null) ??
+          (scopedCamps.isNotEmpty ? scopedCamps.first : null);
       if (active != null) {
-        vm.loadPatients(active.id, silent);
+        vm.loadPatients(active.id, silent, false, allowedIds);
       } else {
-        vm.loadPatients('all', silent);
+        vm.loadPatients('all', silent, false, allowedIds);
       }
     }
   }
@@ -164,12 +182,13 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
 
         if (next != null &&
             (previous?.id != next.id || !patientState.hasLoaded)) {
+          final allowedIds = _resolveAllowedCampIds();
           if (_searchController.text.trim().isNotEmpty) {
             ref
                 .read(patientListProvider.notifier)
-                .search(next.id, _searchController.text.trim());
+                .search(next.id, _searchController.text.trim(), allowedCampIds: allowedIds);
           } else {
-            ref.read(patientListProvider.notifier).loadPatients(next.id);
+            ref.read(patientListProvider.notifier).loadPatients(next.id, false, false, allowedIds);
           }
         }
       });
@@ -480,7 +499,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       controller: _searchController,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
-        hintText: 'Search by Patient ID, Name, Phone, Ward… (press Enter)',
+        hintText: 'Search by Patient ID, Name, Phone, Guardian, Ward…',
         hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
         prefixIcon: const Padding(
           padding: EdgeInsets.only(left: 14, right: 10),
@@ -494,7 +513,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                 onPressed: () {
                   _searchController.clear();
                   setState(() {});
-                  vm.search(isAllCamps ? 'all' : effectiveCampId, '');
+                  vm.search(
+                    isAllCamps ? 'all' : effectiveCampId,
+                    '',
+                    allowedCampIds: _resolveAllowedCampIds(),
+                  );
                 },
               )
             : null,
@@ -516,9 +539,18 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       ),
       onChanged: (val) {
         setState(() {}); // keeps clear (✕) button visibility reactive
+        vm.search(
+          isAllCamps ? 'all' : effectiveCampId,
+          val,
+          allowedCampIds: _resolveAllowedCampIds(),
+        );
       },
       onSubmitted: (val) {
-        vm.search(isAllCamps ? 'all' : effectiveCampId, val.trim());
+        vm.search(
+          isAllCamps ? 'all' : effectiveCampId,
+          val.trim(),
+          allowedCampIds: _resolveAllowedCampIds(),
+        );
         FocusScope.of(context).unfocus();
       },
     );
@@ -902,12 +934,26 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     final pills = <Widget>[];
 
     // Age
-    if (filters.minAge != null || filters.maxAge != null) {
-      final label = 'Age: ${filters.minAge ?? 0}-${filters.maxAge ?? "∞"}y';
+    if (filters.onlyUnspecifiedAge) {
+      pills.add(_buildFilterPill('Age: Unspecified', () {
+        _minAgeController.clear();
+        _maxAgeController.clear();
+        vm.updateFilters(filters.copyWith(
+          clearMinAge: true,
+          clearMaxAge: true,
+          clearOnlyUnspecifiedAge: true,
+        ));
+      }));
+    } else if (filters.minAge != null || filters.maxAge != null) {
+      final label = 'Age: ${filters.minAge ?? 1}-${filters.maxAge ?? "∞"}y';
       pills.add(_buildFilterPill(label, () {
         _minAgeController.clear();
         _maxAgeController.clear();
-        vm.updateFilters(filters.copyWith(clearMinAge: true, clearMaxAge: true));
+        vm.updateFilters(filters.copyWith(
+          clearMinAge: true,
+          clearMaxAge: true,
+          clearOnlyUnspecifiedAge: true,
+        ));
       }));
     }
 
@@ -915,7 +961,10 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     if (filters.chiefComplaint != null &&
         filters.chiefComplaint!.isNotEmpty &&
         filters.chiefComplaint != 'all') {
-      pills.add(_buildFilterPill('Complaint: ${filters.chiefComplaint}', () {
+      final cLabel = filters.chiefComplaint == 'unrecorded'
+          ? 'Complaint: Blank'
+          : 'Complaint: ${filters.chiefComplaint}';
+      pills.add(_buildFilterPill(cLabel, () {
         vm.updateFilters(filters.copyWith(clearChiefComplaint: true));
       }));
     }
@@ -924,30 +973,41 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     if (filters.disease != null &&
         filters.disease!.isNotEmpty &&
         filters.disease != 'all') {
-      pills.add(_buildFilterPill('Dx: ${filters.disease}', () {
+      final dLabel = filters.disease == 'unrecorded'
+          ? 'Dx: Blank'
+          : 'Dx: ${filters.disease}';
+      pills.add(_buildFilterPill(dLabel, () {
         vm.updateFilters(filters.copyWith(clearDisease: true));
       }));
     }
 
     // POP Stage
     if (filters.popStage != null && filters.popStage != 'all') {
-      pills.add(_buildFilterPill('Stage: ${filters.popStage}', () {
+      final sLabel = filters.popStage == '2+'
+          ? 'POP: Stage >= 2'
+          : (filters.popStage == 'unrecorded' ? 'POP: Blank' : 'Stage: ${filters.popStage}');
+      pills.add(_buildFilterPill(sLabel, () {
         vm.updateFilters(filters.copyWith(popStage: 'all'));
       }));
     }
 
     // Doctor
     if (filters.doctor != null && filters.doctor != 'all' && filters.doctor!.isNotEmpty) {
-      final docLabel = filters.doctor!.startsWith('Dr') ? filters.doctor! : 'Dr. ${filters.doctor}';
+      final docLabel = filters.doctor == 'unassigned'
+          ? 'Doctor: Blank'
+          : (filters.doctor!.startsWith('Dr') ? filters.doctor! : 'Dr. ${filters.doctor}');
       pills.add(_buildFilterPill(docLabel, () {
-        vm.updateFilters(filters.copyWith(doctor: 'all'));
+        vm.updateFilters(filters.copyWith(clearDoctor: true));
       }));
     }
 
     // Nurse
     if (filters.nurse != null && filters.nurse != 'all' && filters.nurse!.isNotEmpty) {
-      pills.add(_buildFilterPill('Nurse: ${filters.nurse}', () {
-        vm.updateFilters(filters.copyWith(nurse: 'all'));
+      final nurseLabel = filters.nurse == 'unassigned'
+          ? 'Nurse: Blank'
+          : 'Nurse: ${filters.nurse}';
+      pills.add(_buildFilterPill(nurseLabel, () {
+        vm.updateFilters(filters.copyWith(clearNurse: true));
       }));
     }
 
@@ -966,32 +1026,52 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
           ? 'Consult: Counseling'
           : ((filters.treatmentLevel == 'gyno_checkup' || filters.treatmentLevel == 'full_check_up')
               ? 'Consult: Gynocheckup'
-              : 'Consult: ${filters.treatmentLevel}');
+              : (filters.treatmentLevel == 'unassigned'
+                  ? 'Consult: Blank'
+                  : 'Consult: ${filters.treatmentLevel}'));
       pills.add(_buildFilterPill(label, () {
         vm.setTreatmentLevelFilter(null);
       }));
     }
 
-    // Surgical Referral
+    // Surgery Performed
     if (filters.surgeryDone != null && filters.surgeryDone != 'all') {
-      String refLabel = 'Referral: Yes';
-      if (filters.surgeryDone == 'scheer') {
-        refLabel = 'Referral: Scheer';
-      } else if (filters.surgeryDone == 'model') {
-        refLabel = 'Referral: Model';
-      } else if (filters.surgeryDone == 'government') {
-        refLabel = 'Referral: Loc Gov';
-      } else if (filters.surgeryDone == 'no') {
+      final surgLabel = filters.surgeryDone == 'yes' ? 'Surgery: Done' : 'Surgery: None';
+      pills.add(_buildFilterPill(surgLabel, () {
+        vm.updateFilters(filters.copyWith(surgeryDone: 'all', clearSurgeryType: true));
+      }));
+    }
+
+    // Surgical Route
+    if (filters.surgeryType != null &&
+        filters.surgeryType!.trim().isNotEmpty &&
+        filters.surgeryType != 'all') {
+      pills.add(_buildFilterPill('Route: ${filters.surgeryType}', () {
+        vm.updateFilters(filters.copyWith(clearSurgeryType: true));
+      }));
+    }
+
+    // Surgical Referral
+    if (filters.surgicalReferral != null &&
+        filters.surgicalReferral!.trim().isNotEmpty &&
+        filters.surgicalReferral != 'all') {
+      String refLabel = 'Referral: ${filters.surgicalReferral}';
+      if (filters.surgicalReferral == 'any' || filters.surgicalReferral == 'yes') {
+        refLabel = 'Referral: Any';
+      } else if (filters.surgicalReferral == 'none' || filters.surgicalReferral == 'no') {
         refLabel = 'No Referral';
       }
       pills.add(_buildFilterPill(refLabel, () {
-        vm.updateFilters(filters.copyWith(surgeryDone: 'all', clearSurgeryType: true));
+        vm.updateFilters(filters.copyWith(clearSurgicalReferral: true));
       }));
     }
 
     // Marital Status
     if (filters.maritalStatus != null && filters.maritalStatus != 'all') {
-      pills.add(_buildFilterPill('Status: ${filters.maritalStatus}', () {
+      final mLabel = filters.maritalStatus == 'unspecified'
+          ? 'Status: Blank'
+          : 'Status: ${filters.maritalStatus}';
+      pills.add(_buildFilterPill(mLabel, () {
         vm.updateFilters(filters.copyWith(maritalStatus: 'all'));
       }));
     }
@@ -999,12 +1079,15 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     // District
     if (filters.district != null && filters.district != 'all' && filters.district!.isNotEmpty) {
       pills.add(_buildFilterPill('Dist: ${filters.district}', () {
-        vm.updateFilters(filters.copyWith(district: 'all'));
+        _municipalityFilterController.clear();
+        vm.updateFilters(filters.copyWith(clearDistrict: true, clearMunicipality: true));
       }));
     }
 
     // Municipality
-    if (filters.municipality != null && filters.municipality!.isNotEmpty) {
+    if (filters.municipality != null &&
+        filters.municipality != 'all' &&
+        filters.municipality!.isNotEmpty) {
       pills.add(_buildFilterPill('Palika: ${filters.municipality}', () {
         _municipalityFilterController.clear();
         vm.updateFilters(filters.copyWith(clearMunicipality: true));
@@ -1014,7 +1097,12 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     // Province
     if (filters.province != null && filters.province != 'all' && filters.province!.isNotEmpty) {
       pills.add(_buildFilterPill('Province: ${filters.province}', () {
-        vm.updateFilters(filters.copyWith(clearProvince: true));
+        _municipalityFilterController.clear();
+        vm.updateFilters(filters.copyWith(
+          clearProvince: true,
+          clearDistrict: true,
+          clearMunicipality: true,
+        ));
       }));
     }
 
@@ -1093,7 +1181,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       final maxVal = int.tryParse(_maxAgeController.text.trim());
       if (minVal == null && maxVal == null) {
         // Both empty → clear age filter
-        vm.updateFilters(filters.copyWith(clearMinAge: true, clearMaxAge: true));
+        vm.updateFilters(filters.copyWith(
+          clearMinAge: true,
+          clearMaxAge: true,
+          clearOnlyUnspecifiedAge: true,
+        ));
         return;
       }
       if (minVal != null && maxVal != null && minVal > maxVal) {
@@ -1110,6 +1202,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         maxAge: maxVal,
         clearMinAge: minVal == null,
         clearMaxAge: maxVal == null,
+        clearOnlyUnspecifiedAge: true,
       ));
     }
 
@@ -1545,7 +1638,10 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         }
       }
     }
-    if (filters.doctor != null && filters.doctor != 'all' && filters.doctor!.trim().isNotEmpty) {
+    if (filters.doctor != null &&
+        filters.doctor != 'all' &&
+        filters.doctor != 'unassigned' &&
+        filters.doctor!.trim().isNotEmpty) {
       addDoctorRaw(filters.doctor!);
     }
     final sortedDoctorProfiles = doctorMap.values.toList()
@@ -1572,35 +1668,91 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         if (nurse.trim().isNotEmpty) addNurseRaw(nurse);
       }
     }
-    if (filters.nurse != null && filters.nurse != 'all' && filters.nurse!.trim().isNotEmpty) {
+    if (filters.nurse != null &&
+        filters.nurse != 'all' &&
+        filters.nurse != 'unassigned' &&
+        filters.nurse!.trim().isNotEmpty) {
       addNurseRaw(filters.nurse!);
     }
     final sortedNurses = nurseMap.values.map((n) => n.formattedLabel).toList()
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
 
-    // Dynamic Diagnoses: active camp lookups + patient records + current filter (NO hardcoded static defaults)
+    // Dynamic Diagnoses: Master Data lookups + custom patient-recorded diagnoses + current filter
     final activeDiagnoses = ref.watch(activeDiagnosesProvider);
     final allDiagnoses = <String>{};
     for (final d in activeDiagnoses) {
       if (d.labelEn.trim().isNotEmpty) {
-        allDiagnoses.add(d.labelNe.isNotEmpty ? '${d.labelEn} (${d.labelNe})' : d.labelEn);
+        allDiagnoses.add(d.labelNe.isNotEmpty ? '${d.labelEn.trim()} (${d.labelNe.trim()})' : d.labelEn.trim());
       }
     }
-    // Only if 0 diagnoses exist in Master Data, fallback to any active patient records
-    if (allDiagnoses.isEmpty) {
-      for (final p in patientState.rawPatients) {
-        allDiagnoses.addAll(p.diagnoses.map((d) => d.trim()).where((d) => d.isNotEmpty));
-      }
-      for (final p in patientState.patients) {
-        allDiagnoses.addAll(p.diagnoses.map((d) => d.trim()).where((d) => d.isNotEmpty));
+    for (final p in patientState.rawPatients) {
+      for (final rawD in p.diagnoses) {
+        final cleanD = rawD.trim();
+        if (cleanD.isEmpty || cleanD.toLowerCase() == 'unrecorded' || cleanD.toLowerCase() == 'all') continue;
+        final alreadyCovered = allDiagnoses.any(
+          (existing) => PatientListViewModel.matchesDiagnosisFilter(cleanD, existing),
+        );
+        if (!alreadyCovered) {
+          allDiagnoses.add(cleanD);
+        }
       }
     }
-    if (filters.disease != null && filters.disease!.trim().isNotEmpty && filters.disease != 'all') {
+    if (filters.disease != null &&
+        filters.disease!.trim().isNotEmpty &&
+        filters.disease != 'all' &&
+        filters.disease != 'unrecorded') {
       allDiagnoses.add(filters.disease!.trim());
     }
     final sortedDiagnoses = allDiagnoses.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
 
-    // Dynamic Complaints & Visit Reasons: active master lookups (NO hardcoded static defaults or unconfigured patient scraping)
+    // Dynamic Referral Hospitals: Master Data lookups + patient-recorded custom referral hospitals
+    final lookupState = ref.watch(masterLookupProvider);
+    final activeReferrals = lookupState.activeReferralHospitals;
+    final referralHospitalsList = <String>[];
+    void addReferralHospitalOption(String candidate) {
+      final clean = candidate.trim();
+      if (clean.isEmpty) return;
+      final lower = clean.toLowerCase();
+      if (const {'all', 'any', 'none', 'yes', 'no', 'referral'}.contains(lower)) return;
+      final base = clean.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+      final exists = referralHospitalsList.any((h) {
+        final hLower = h.toLowerCase();
+        final hBase = h.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+        return hLower == lower || (base.isNotEmpty && hBase == base);
+      });
+      if (!exists) {
+        referralHospitalsList.add(clean);
+      }
+    }
+
+    if (activeReferrals.isNotEmpty) {
+      for (final h in activeReferrals) {
+        if (h.labelEn.trim().isNotEmpty) {
+          addReferralHospitalOption(
+            h.labelNe.trim().isNotEmpty
+                ? '${h.labelEn.trim()} (${h.labelNe.trim()})'
+                : h.labelEn.trim(),
+          );
+        }
+      }
+    } else {
+      addReferralHospitalOption('Scheer Memorial');
+      addReferralHospitalOption('Model Hospital');
+      addReferralHospitalOption('Local Government');
+    }
+    for (final p in patientState.rawPatients) {
+      if (p.surgicalReferral != null && p.surgicalReferral!.trim().isNotEmpty) {
+        addReferralHospitalOption(p.surgicalReferral!);
+      }
+    }
+    if (filters.surgicalReferral != null &&
+        filters.surgicalReferral!.trim().isNotEmpty &&
+        !const {'all', 'any', 'none', 'yes', 'no', 'referral'}
+            .contains(filters.surgicalReferral!.trim().toLowerCase())) {
+      addReferralHospitalOption(filters.surgicalReferral!);
+    }
+
+    // Dynamic Complaints & Visit Reasons: active master lookups + custom patient-recorded complaints
     final activeChiefComplaints = ref.watch(activeChiefComplaintsProvider);
     final activeVisitReasons = ref.watch(activeVisitReasonsProvider);
     final dynamicComplaintsMap = <String, String>{};
@@ -1623,24 +1775,41 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       final label = item.labelNe.isNotEmpty
           ? '$titleEn (${item.labelNe})'
           : titleEn;
-      if (key.isNotEmpty && !dynamicComplaintsMap.containsKey(key)) {
+      if (key.isNotEmpty &&
+          key.toLowerCase() != 'unrecorded' &&
+          key.toLowerCase() != 'all' &&
+          !dynamicComplaintsMap.containsKey(key)) {
         dynamicComplaintsMap[key] = label;
       }
     }
 
-    // Only if 0 complaints exist in master data, fallback to any active patient records
-    if (dynamicComplaintsMap.isEmpty) {
-      for (final p in patientState.rawPatients) {
-        for (final r in p.reasonsForVisit) {
-          final cleanR = r.trim();
-          if (cleanR.isNotEmpty && !dynamicComplaintsMap.keys.any((k) => k.toLowerCase() == cleanR.toLowerCase())) {
-            final normR = cleanR.toLowerCase().replaceAll('_', ' ');
-            final label = _clinicalLabelMap[normR] ??
-                _clinicalLabelMap[cleanR] ??
-                _clinicalLabelMap[normR.replaceAll(' ', '_')] ??
-                formatTitle(normR);
-            dynamicComplaintsMap[cleanR] = label;
-          }
+    bool complaintAlreadyRepresented(String candidate) {
+      final normCand = candidate.trim().toLowerCase().replaceAll('_', ' ');
+      if (normCand.isEmpty) return true;
+      return dynamicComplaintsMap.entries.any((e) {
+        final kLower = e.key.toLowerCase().replaceAll('_', ' ');
+        final vBase = e.value.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+        if (kLower == normCand || vBase == normCand) return true;
+        if (normCand.length >= 4 && (kLower.contains(normCand) || vBase.contains(normCand))) return true;
+        return false;
+      });
+    }
+
+    for (final p in patientState.rawPatients) {
+      for (final r in [...p.reasonsForVisit, ...p.clinicalComplaints]) {
+        final cleanR = r.trim();
+        if (cleanR.isEmpty ||
+            cleanR.toLowerCase() == 'unrecorded' ||
+            cleanR.toLowerCase() == 'all') {
+          continue;
+        }
+        if (!complaintAlreadyRepresented(cleanR)) {
+          final normR = cleanR.toLowerCase().replaceAll('_', ' ');
+          final label = _clinicalLabelMap[normR] ??
+              _clinicalLabelMap[cleanR] ??
+              _clinicalLabelMap[normR.replaceAll(' ', '_')] ??
+              formatTitle(normR);
+          dynamicComplaintsMap[cleanR] = label;
         }
       }
     }
@@ -1649,6 +1818,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     if (filters.chiefComplaint != null &&
         filters.chiefComplaint!.isNotEmpty &&
         filters.chiefComplaint != 'all' &&
+        filters.chiefComplaint != 'unrecorded' &&
         !dynamicComplaintsMap.containsKey(filters.chiefComplaint)) {
       final normC = filters.chiefComplaint!.toLowerCase().replaceAll('_', ' ');
       final label = _clinicalLabelMap[normC] ??
@@ -1847,13 +2017,14 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             ),
                           ],
                           onChanged: (val) {
+                            final allowedIds = _resolveAllowedCampIds();
                             vm.updateFilters(filters.copyWith(campId: val));
                             final campScope = (val != null && val != 'all') ? val : null;
                             ref.read(masterLookupProvider.notifier).setCampScope(campScope);
                             if (val != null && val != 'all') {
-                              vm.loadPatients(val);
+                              vm.loadPatients(val, false, false, allowedIds);
                             } else {
-                              vm.loadPatients('all');
+                              vm.loadPatients('all', false, false, allowedIds);
                             }
                           },
                         );
@@ -1886,9 +2057,16 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                                   ),
                                 ),
                               ],
-                              onChanged: (val) => vm.updateFilters(
-                                filters.copyWith(province: val),
-                              ),
+                              onChanged: (val) {
+                                _municipalityFilterController.clear();
+                                vm.updateFilters(
+                                  filters.copyWith(
+                                    province: val,
+                                    clearDistrict: true,
+                                    clearMunicipality: true,
+                                  ),
+                                );
+                              },
                             );
 
                         if (isWide) {
@@ -1937,9 +2115,16 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             const DropdownMenuItem(value: null, child: Text('All Districts', style: TextStyle(fontSize: 13, color: Colors.grey))),
                             ...availableDistricts.map((d) => DropdownMenuItem(value: d, child: Text(d, style: const TextStyle(fontSize: 13)))),
                           ],
-                          onChanged: (val) => vm.updateFilters(
-                            filters.copyWith(district: val, clearDistrict: val == null),
-                          ),
+                          onChanged: (val) {
+                            _municipalityFilterController.clear();
+                            vm.updateFilters(
+                              filters.copyWith(
+                                district: val,
+                                clearDistrict: val == null,
+                                clearMunicipality: true,
+                              ),
+                            );
+                          },
                         );
 
                         final availablePalikas = NepalGeodata.palikasFor(
@@ -1997,7 +2182,9 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                       builder: (context, constraints) {
                         final isNarrow = constraints.maxWidth < 450;
                         String currentAgeBracket = 'all';
-                        if (filters.minAge == null && filters.maxAge == 19) {
+                        if (filters.onlyUnspecifiedAge) {
+                          currentAgeBracket = 'unspecified';
+                        } else if (filters.minAge == null && filters.maxAge == 19) {
                           currentAgeBracket = '<20';
                         } else if (filters.minAge == 20 && filters.maxAge == 35) {
                           currentAgeBracket = '20-35';
@@ -2029,40 +2216,73 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             const DropdownMenuItem(value: '36-50', child: Text('36 - 50 Years (36 देखि 50 सम्म)', style: TextStyle(fontSize: 13))),
                             const DropdownMenuItem(value: '51-65', child: Text('51 - 65 Years (51 देखि 65 सम्म)', style: TextStyle(fontSize: 13))),
                             const DropdownMenuItem(value: '>65', child: Text('Above 65 Years (> 65 भन्दा माथि)', style: TextStyle(fontSize: 13))),
+                            const DropdownMenuItem(value: 'unspecified', child: Text('Unspecified / Blank Age (उमेर उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
                             if (currentAgeBracket == 'custom')
                               DropdownMenuItem(
                                 value: 'custom',
                                 child: Text(
-                                  'Custom (${filters.minAge ?? 0} - ${filters.maxAge ?? "∞"} yrs)',
+                                  'Custom (${filters.minAge ?? 1} - ${filters.maxAge ?? "∞"} yrs)',
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.primaryTeal),
                                 ),
                               ),
                           ],
                           onChanged: (val) {
-                            if (val == '<20') {
+                            if (val == 'unspecified') {
+                              _minAgeController.clear();
+                              _maxAgeController.clear();
+                              vm.updateFilters(filters.copyWith(
+                                onlyUnspecifiedAge: true,
+                                clearMinAge: true,
+                                clearMaxAge: true,
+                              ));
+                            } else if (val == '<20') {
                               _minAgeController.text = '';
                               _maxAgeController.text = '19';
-                              vm.updateFilters(filters.copyWith(maxAge: 19, clearMinAge: true));
+                              vm.updateFilters(filters.copyWith(
+                                maxAge: 19,
+                                clearMinAge: true,
+                                clearOnlyUnspecifiedAge: true,
+                              ));
                             } else if (val == '20-35') {
                               _minAgeController.text = '20';
                               _maxAgeController.text = '35';
-                              vm.updateFilters(filters.copyWith(minAge: 20, maxAge: 35));
+                              vm.updateFilters(filters.copyWith(
+                                minAge: 20,
+                                maxAge: 35,
+                                clearOnlyUnspecifiedAge: true,
+                              ));
                             } else if (val == '36-50') {
                               _minAgeController.text = '36';
                               _maxAgeController.text = '50';
-                              vm.updateFilters(filters.copyWith(minAge: 36, maxAge: 50));
+                              vm.updateFilters(filters.copyWith(
+                                minAge: 36,
+                                maxAge: 50,
+                                clearOnlyUnspecifiedAge: true,
+                              ));
                             } else if (val == '51-65') {
                               _minAgeController.text = '51';
                               _maxAgeController.text = '65';
-                              vm.updateFilters(filters.copyWith(minAge: 51, maxAge: 65));
+                              vm.updateFilters(filters.copyWith(
+                                minAge: 51,
+                                maxAge: 65,
+                                clearOnlyUnspecifiedAge: true,
+                              ));
                             } else if (val == '>65') {
                               _minAgeController.text = '66';
                               _maxAgeController.text = '';
-                              vm.updateFilters(filters.copyWith(minAge: 66, clearMaxAge: true));
+                              vm.updateFilters(filters.copyWith(
+                                minAge: 66,
+                                clearMaxAge: true,
+                                clearOnlyUnspecifiedAge: true,
+                              ));
                             } else if (val == 'all') {
                               _minAgeController.clear();
                               _maxAgeController.clear();
-                              vm.updateFilters(filters.copyWith(clearMinAge: true, clearMaxAge: true));
+                              vm.updateFilters(filters.copyWith(
+                                clearMinAge: true,
+                                clearMaxAge: true,
+                                clearOnlyUnspecifiedAge: true,
+                              ));
                             }
                           },
                         );
@@ -2084,6 +2304,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             DropdownMenuItem(value: 'unmarried', child: Text('Unmarried (अविवाहित)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: 'widow', child: Text('Widow (एकल/विधवा)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: 'divorced', child: Text('Divorced (सम्बन्धविच्छेद)', style: TextStyle(fontSize: 13))),
+                            DropdownMenuItem(value: 'unspecified', child: Text('Unspecified / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
                           ],
                           onChanged: (val) => vm.updateFilters(filters.copyWith(maritalStatus: val)),
                         );
@@ -2175,12 +2396,14 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           onChanged: (val) => vm.updateFilters(filters.copyWith(clinicalIntake: val)),
                         );
 
-                        final selectedDoc = (filters.doctor != null && filters.doctor != 'all' && filters.doctor!.trim().isNotEmpty)
-                            ? sortedDoctors.where((d) {
-                                if (d == filters.doctor) return true;
-                                return DoctorProfile.namesMatch(d, filters.doctor!);
-                              }).firstOrNull
-                            : null;
+                        final selectedDoc = filters.doctor == 'unassigned'
+                            ? 'unassigned'
+                            : ((filters.doctor != null && filters.doctor != 'all' && filters.doctor!.trim().isNotEmpty)
+                                ? sortedDoctors.where((d) {
+                                    if (d == filters.doctor) return true;
+                                    return DoctorProfile.namesMatch(d, filters.doctor!);
+                                  }).firstOrNull
+                                : null);
 
                         final doctorDropdown = DropdownButtonFormField<String?>(
                           key: ValueKey('doctor_filter_$selectedDoc'),
@@ -2195,6 +2418,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           isExpanded: true,
                           items: [
                             const DropdownMenuItem(value: null, child: Text('All Doctors (सबै डाक्टर)', style: TextStyle(fontSize: 13, color: Colors.grey))),
+                            const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
                             ...sortedDoctors.map((doc) => DropdownMenuItem(
                               value: doc,
                               child: Text(doc, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis),
@@ -2232,13 +2456,18 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                     // Row 1b: Attending Nurse Dropdown
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final currentNurseClean = (filters.nurse != null && filters.nurse != 'all' && filters.nurse!.trim().isNotEmpty)
-                            ? NurseProfile.stripPrefixes(filters.nurse!).trim()
-                            : null;
+                        final selectedNurse = filters.nurse == 'unassigned'
+                            ? 'unassigned'
+                            : ((filters.nurse != null && filters.nurse != 'all' && filters.nurse!.trim().isNotEmpty)
+                                ? sortedNurses.where((n) {
+                                    if (n == filters.nurse) return true;
+                                    return NurseProfile.namesMatch(n, filters.nurse!);
+                                  }).firstOrNull
+                                : null);
 
                         return DropdownButtonFormField<String?>(
-                          key: ValueKey('nurse_filter_$currentNurseClean'),
-                          initialValue: sortedNurses.contains(currentNurseClean) ? currentNurseClean : null,
+                          key: ValueKey('nurse_filter_$selectedNurse'),
+                          initialValue: selectedNurse,
                           decoration: const InputDecoration(
                             labelText: 'Attending Nurse (सेवा दिने नर्स)',
                             prefixIcon: Icon(Icons.person_pin_circle_outlined, size: 18),
@@ -2249,6 +2478,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           isExpanded: true,
                           items: [
                             const DropdownMenuItem(value: null, child: Text('All Nurses (सबै नर्स)', style: TextStyle(fontSize: 13, color: Colors.grey))),
+                            const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
                             ...sortedNurses.map((nurse) => DropdownMenuItem(
                               value: nurse,
                               child: Text(nurse, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis),
@@ -2270,10 +2500,12 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                       builder: (context, constraints) {
                         final isNarrow = constraints.maxWidth < 450;
 
-                        final currentDisease = (filters.disease?.isNotEmpty == true &&
-                                sortedDiagnoses.contains(filters.disease))
-                            ? filters.disease
-                            : null;
+                        final currentDisease = filters.disease == 'unrecorded'
+                            ? 'unrecorded'
+                            : ((filters.disease?.isNotEmpty == true &&
+                                    sortedDiagnoses.contains(filters.disease))
+                                ? filters.disease
+                                : null);
 
                         final diseaseDropdown = DropdownButtonFormField<String?>(
                           key: ValueKey('disease_filter_${filters.disease}'),
@@ -2287,14 +2519,16 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           ),
                           isExpanded: true,
                           items: [
-                            DropdownMenuItem(
+                            const DropdownMenuItem(
                               value: null,
                               child: Text(
-                                sortedDiagnoses.isEmpty
-                                    ? 'No Diagnoses Defined (कुनै निदान छैन)'
-                                    : 'All Diagnoses (सबै निदान)',
-                                style: const TextStyle(fontSize: 13, color: Colors.grey),
+                                'All Diagnoses (सबै निदान)',
+                                style: TextStyle(fontSize: 13, color: Colors.grey),
                               ),
+                            ),
+                            const DropdownMenuItem(
+                              value: 'unrecorded',
+                              child: Text('Not Recorded / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13)),
                             ),
                             ...sortedDiagnoses.map((d) =>
                               DropdownMenuItem(value: d, child: Text(d, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis))),
@@ -2308,7 +2542,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           key: const ValueKey('pop_stage_dropdown'),
                           initialValue: filters.popStage ?? 'all',
                           decoration: const InputDecoration(
-                            labelText: 'POP Staging (आङ खस्ने अवस्था · Highest)',
+                            labelText: 'POP Staging (आङ खस्ने अवस्था) · Highest',
                             prefixIcon: Icon(Icons.straighten_outlined, size: 18),
                             border: OutlineInputBorder(),
                             contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -2317,11 +2551,13 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           isExpanded: true,
                           items: const [
                             DropdownMenuItem(value: 'all', child: Text('All Stages (सबै स्टेज)', style: TextStyle(fontSize: 13))),
+                            DropdownMenuItem(value: '2+', child: Text('Stage >= 2 - Significant (गम्भीर २+)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: '0', child: Text('Stage 0 - Normal (सामान्य)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: '1', child: Text('Stage I - Mild (हल्का)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: '2', child: Text('Stage II - Moderate (मध्यम)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: '3', child: Text('Stage III - Severe (गम्भीर)', style: TextStyle(fontSize: 13))),
                             DropdownMenuItem(value: '4', child: Text('Stage IV - Complete Procidentia (पूर्ण खसेको)', style: TextStyle(fontSize: 13))),
+                            DropdownMenuItem(value: 'unrecorded', child: Text('Not Recorded / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
                           ],
                           onChanged: (val) => vm.updateFilters(filters.copyWith(popStage: val)),
                         );
@@ -2351,12 +2587,15 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                       builder: (context, constraints) {
                         final isNarrow = constraints.maxWidth < 450;
 
+                        final surgeryDoneVal = (filters.surgeryDone == 'yes' || filters.surgeryDone == 'no')
+                            ? filters.surgeryDone!
+                            : 'all';
                         final surgeryDoneDropdown = DropdownButtonFormField<String>(
                           key: const ValueKey('surgery_done_dropdown'),
-                          initialValue: filters.surgeryDone ?? 'all',
+                          initialValue: surgeryDoneVal,
                           decoration: const InputDecoration(
-                            labelText: 'Surgical Referral (शल्यक्रिया सिफारिस)',
-                            prefixIcon: Icon(Icons.local_hospital_outlined, size: 18),
+                            labelText: 'Surgery Performed (शल्यक्रिया भएको)',
+                            prefixIcon: Icon(Icons.medical_services_outlined, size: 18),
                             border: OutlineInputBorder(),
                             contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             isDense: true,
@@ -2364,11 +2603,8 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           isExpanded: true,
                           items: const [
                             DropdownMenuItem(value: 'all', child: Text('All / Any (सबै)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'yes', child: Text('Referred for Surgery (सिफारिस)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'scheer', child: Text('Scheer Memorial', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'model', child: Text('Model Hospital', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'government', child: Text('Local Government', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'no', child: Text('No Referral (सिफारिस नभएको)', style: TextStyle(fontSize: 13))),
+                            DropdownMenuItem(value: 'yes', child: Text('Surgery Done (शल्यक्रिया भएको)', style: TextStyle(fontSize: 13))),
+                            DropdownMenuItem(value: 'no', child: Text('No Surgery (शल्यक्रिया नभएको)', style: TextStyle(fontSize: 13))),
                           ],
                           onChanged: (val) => vm.updateFilters(
                             filters.copyWith(
@@ -2378,10 +2614,12 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           ),
                         );
 
-                        final selectedComplaint = (filters.chiefComplaint?.isNotEmpty == true &&
-                                dynamicComplaintsMap.containsKey(filters.chiefComplaint))
-                            ? filters.chiefComplaint!
-                            : 'all';
+                        final selectedComplaint = filters.chiefComplaint == 'unrecorded'
+                            ? 'unrecorded'
+                            : ((filters.chiefComplaint?.isNotEmpty == true &&
+                                    dynamicComplaintsMap.containsKey(filters.chiefComplaint))
+                                ? filters.chiefComplaint!
+                                : 'all');
 
                         final chiefComplaintDropdown = DropdownButtonFormField<String>(
                           key: ValueKey('chief_complaint_$selectedComplaint'),
@@ -2395,16 +2633,18 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           ),
                           isExpanded: true,
                           items: [
-                            DropdownMenuItem(
+                            const DropdownMenuItem(
                               value: 'all',
                               child: Text(
-                                dynamicComplaintsMap.isEmpty
-                                    ? 'No Complaints Defined (कुनै समस्या छैन)'
-                                    : 'All Complaints (सबै मुख्य समस्या)',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: dynamicComplaintsMap.isEmpty ? Colors.grey : null,
-                                ),
+                                'All Complaints (सबै मुख्य समस्या)',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            const DropdownMenuItem(
+                              value: 'unrecorded',
+                              child: Text(
+                                'Not Recorded / Blank (उल्लेख नभएको)',
+                                style: TextStyle(fontSize: 13),
                               ),
                             ),
                             ...dynamicComplaintsMap.entries.map((e) => DropdownMenuItem(
@@ -2474,38 +2714,123 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                       ),
                     ],
 
-                    // Row 4: Consultation Filter
+                    // Row 4: Surgical Referral & Consultation Filter
                     const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('treatment_level_dropdown_${filters.treatmentLevel}'),
-                      initialValue: (filters.treatmentLevel == 'council_level' || filters.treatmentLevel == 'counseling')
-                          ? 'counseling'
-                          : ((filters.treatmentLevel == 'full_check_up' || filters.treatmentLevel == 'gyno_checkup')
-                              ? 'gyno_checkup'
-                              : (filters.treatmentLevel ?? 'all')),
-                      decoration: const InputDecoration(
-                        labelText: 'Consultation (परामर्श)',
-                        prefixIcon: Icon(Icons.medical_information_outlined, size: 18),
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        isDense: true,
-                      ),
-                      isExpanded: true,
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'all',
-                          child: Text('All Consultations (सबै परामर्श)', style: TextStyle(fontSize: 13)),
-                        ),
-                        DropdownMenuItem(
-                          value: 'counseling',
-                          child: Text('Counseling (काउन्सिलिङ)', style: TextStyle(fontSize: 13)),
-                        ),
-                        DropdownMenuItem(
-                          value: 'gyno_checkup',
-                          child: Text('Gynocheckup (गाइनो जाँच)', style: TextStyle(fontSize: 13)),
-                        ),
-                      ],
-                      onChanged: (val) => vm.setTreatmentLevelFilter(val),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isNarrow = constraints.maxWidth < 450;
+
+                        String selectedReferral = 'all';
+                        if (filters.surgicalReferral != null &&
+                            filters.surgicalReferral!.trim().isNotEmpty &&
+                            filters.surgicalReferral != 'all') {
+                          final rawRef = filters.surgicalReferral!.trim();
+                          final lowerRef = rawRef.toLowerCase();
+                          if (lowerRef == 'any' || lowerRef == 'yes' || lowerRef == 'referral') {
+                            selectedReferral = 'any';
+                          } else if (lowerRef == 'none' || lowerRef == 'no') {
+                            selectedReferral = 'none';
+                          } else {
+                            final matchedOption = referralHospitalsList.where((h) =>
+                                h.toLowerCase() == lowerRef).firstOrNull;
+                            selectedReferral = matchedOption ?? 'all';
+                          }
+                        }
+
+                        final surgicalReferralDropdown = DropdownButtonFormField<String>(
+                          key: ValueKey('surgical_referral_dropdown_$selectedReferral'),
+                          initialValue: selectedReferral,
+                          decoration: const InputDecoration(
+                            labelText: 'Surgical Referral (शल्यक्रिया सिफारिस)',
+                            prefixIcon: Icon(Icons.local_hospital_outlined, size: 18),
+                            border: OutlineInputBorder(),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            isDense: true,
+                          ),
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text('All Referrals (सबै सिफारिस)', style: TextStyle(fontSize: 13)),
+                            ),
+                            const DropdownMenuItem(
+                              value: 'any',
+                              child: Text('Referred for Surgery (सिफारिस भएको)', style: TextStyle(fontSize: 13)),
+                            ),
+                            ...referralHospitalsList.map(
+                              (hosp) => DropdownMenuItem(
+                                value: hosp,
+                                child: Text(hosp, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                            const DropdownMenuItem(
+                              value: 'none',
+                              child: Text('No Referral (सिफारिस नभएको)', style: TextStyle(fontSize: 13)),
+                            ),
+                          ],
+                          onChanged: (val) => vm.updateFilters(
+                            filters.copyWith(
+                              surgicalReferral: val,
+                              clearSurgicalReferral: val == null || val == 'all',
+                            ),
+                          ),
+                        );
+
+                        final consultationDropdown = DropdownButtonFormField<String>(
+                          key: ValueKey('treatment_level_dropdown_${filters.treatmentLevel}'),
+                          initialValue: (filters.treatmentLevel == 'council_level' || filters.treatmentLevel == 'counseling')
+                              ? 'counseling'
+                              : ((filters.treatmentLevel == 'full_check_up' || filters.treatmentLevel == 'gyno_checkup')
+                                  ? 'gyno_checkup'
+                                  : (filters.treatmentLevel == 'unassigned'
+                                      ? 'unassigned'
+                                      : (filters.treatmentLevel ?? 'all'))),
+                          decoration: const InputDecoration(
+                            labelText: 'Consultation (परामर्श)',
+                            prefixIcon: Icon(Icons.medical_information_outlined, size: 18),
+                            border: OutlineInputBorder(),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            isDense: true,
+                          ),
+                          isExpanded: true,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'all',
+                              child: Text('All Consultations (सबै परामर्श)', style: TextStyle(fontSize: 13)),
+                            ),
+                            DropdownMenuItem(
+                              value: 'counseling',
+                              child: Text('Counseling (काउन्सिलिङ)', style: TextStyle(fontSize: 13)),
+                            ),
+                            DropdownMenuItem(
+                              value: 'gyno_checkup',
+                              child: Text('Gynocheckup (गाइनो जाँच)', style: TextStyle(fontSize: 13)),
+                            ),
+                            DropdownMenuItem(
+                              value: 'unassigned',
+                              child: Text('Unassigned / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13)),
+                            ),
+                          ],
+                          onChanged: (val) => vm.setTreatmentLevelFilter(val),
+                        );
+
+                        if (isNarrow) {
+                          return Column(
+                            children: [
+                              surgicalReferralDropdown,
+                              const SizedBox(height: 8),
+                              consultationDropdown,
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: surgicalReferralDropdown),
+                            const SizedBox(width: 8),
+                            Expanded(child: consultationDropdown),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -2801,19 +3126,25 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
             ? AppTheme.brandPurple
             : const Color(0xFFF59E0B);
 
-    // Format guardian info gracefully — never print empty "Father: "
+    // Format guardian info gracefully — never print empty "Father: " or mislabel blank OCR age (`0`) as Father
     final guardianName = patient.spouseOrFatherName?.trim() ?? '';
     final hasGuardian = guardianName.isNotEmpty && guardianName.toLowerCase() != 'null';
-    final isFather = patient.maritalStatus == 'unmarried' || patient.age < 20;
-    final familyLabel = isFather ? "Father's Name" : "Husband's Name";
+    final isFather = patient.isFatherGuardian;
+    final familyLabel = patient.guardianRoleLabel;
     final relType = patient.relationshipType?.trim() ?? 'Guardian';
+    final ageBadgeText = patient.age > 0 ? 'Age ${patient.age}y' : 'Age N/A';
 
-    final maritalStr = patient.maritalStatus.isNotEmpty ? patient.maritalStatus : 'N/A';
+    final cleanMarital = patient.maritalStatus.trim();
+    final maritalStr = (cleanMarital.isNotEmpty &&
+            !const {'n/a', 'na', 'unspecified', 'unknown', 'null'}
+                .contains(cleanMarital.toLowerCase()))
+        ? cleanMarital
+        : 'N/A';
 
     // Resolve location
     final locationParts = <String>[];
-    if (patient.municipality.isNotEmpty) locationParts.add(patient.municipality);
-    if (patient.district.isNotEmpty) locationParts.add(patient.district);
+    if (patient.municipality.trim().isNotEmpty) locationParts.add(patient.municipality.trim());
+    if (patient.district.trim().isNotEmpty) locationParts.add(patient.district.trim());
     final locationStr = locationParts.isNotEmpty ? locationParts.join(', ') : 'Nepal';
 
     // ── Column 1: Patient ID Badge ──
@@ -2889,6 +3220,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       ),
     );
 
+    final hasWard = patient.ward.trim().isNotEmpty;
     final wardBadge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
       decoration: BoxDecoration(
@@ -2897,11 +3229,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
       child: Text(
-        'Ward ${patient.ward}',
-        style: const TextStyle(
+        hasWard ? 'Ward ${patient.ward.trim()}' : 'Ward N/A',
+        style: TextStyle(
           fontSize: 10.5,
-          color: Color(0xFF334155),
-          fontWeight: FontWeight.w700,
+          color: hasWard ? const Color(0xFF334155) : const Color(0xFF94A3B8),
+          fontWeight: hasWard ? FontWeight.w700 : FontWeight.w600,
         ),
       ),
     );
@@ -3363,8 +3695,12 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          'Age ${patient.age}y',
-                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                          ageBadgeText,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: patient.age > 0 ? const Color(0xFF475569) : const Color(0xFF94A3B8),
+                          ),
                         ),
                       ),
                       if (maritalStr != 'N/A')
@@ -3566,8 +3902,12 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
-                            'Age ${patient.age}y',
-                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                            ageBadgeText,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: patient.age > 0 ? const Color(0xFF475569) : const Color(0xFF94A3B8),
+                            ),
                           ),
                         ),
                         if (maritalStr != 'N/A')
@@ -3774,15 +4114,35 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildCompactStageDot('S1', done: true),
-                            _buildCompactStageLine(done: hasClinical),
-                            _buildCompactStageDot('S2', done: hasClinical),
-                            _buildCompactStageLine(done: hasClinical),
-                            _buildCompactStageDot('S3-6', done: hasClinical),
-                          ],
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildCompactStageDot(
+                                'S1',
+                                done: patient.hasStation1Completed,
+                                tooltip: 'Station 1: Intake & Anamnesis',
+                              ),
+                              _buildCompactStageLine(
+                                done: patient.hasStation1Completed && patient.hasStation2Completed,
+                              ),
+                              _buildCompactStageDot(
+                                'S2',
+                                done: patient.hasStation2Completed,
+                                tooltip: 'Station 2: Pelvic Exam & POP Staging',
+                              ),
+                              _buildCompactStageLine(
+                                done: patient.hasStation2Completed && patient.hasStation3To6Completed,
+                              ),
+                              _buildCompactStageDot(
+                                'S3-6',
+                                done: patient.hasStation3To6Completed,
+                                tooltip: 'Stations 3–6: Labs, Diagnosis & Treatment',
+                              ),
+                            ],
+                          ),
                         ),
                         chartCue,
                       ],
@@ -3817,9 +4177,9 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     );
   }
 
-  Widget _buildCompactStageDot(String label, {required bool done}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
+  Widget _buildCompactStageDot(String label, {required bool done, String? tooltip}) {
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 1.5),
       decoration: BoxDecoration(
         color: done ? const Color(0xFF10B981).withValues(alpha: 0.12) : const Color(0xFFF1F5F9),
         borderRadius: BorderRadius.circular(4),
@@ -3837,11 +4197,16 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         ),
       ),
     );
+    if (tooltip == null || tooltip.isEmpty) return pill;
+    return Tooltip(
+      message: '$tooltip (${done ? "Recorded" : "Pending / Blank"})',
+      child: pill,
+    );
   }
 
   Widget _buildCompactStageLine({required bool done}) {
     return Container(
-      width: 8,
+      width: 5,
       height: 1.5,
       color: done ? const Color(0xFF10B981) : const Color(0xFFCBD5E1),
     );
@@ -3979,7 +4344,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           const SizedBox(height: 6),
                           Text(
                             matchedPatient != null
-                                ? '${matchedPatient!.fullName} • Age: ${matchedPatient!.age} • Ward ${matchedPatient!.ward}'
+                                ? '${matchedPatient!.fullName} • Age: ${matchedPatient!.age > 0 ? "${matchedPatient!.age}y" : "N/A"} • ${matchedPatient!.ward.trim().isNotEmpty ? "Ward ${matchedPatient!.ward.trim()}" : "Ward N/A"}'
                                 : 'Trigger your physical handheld scanner gun at the patient slip, or tap a token below',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -4176,7 +4541,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                                         ),
                                       ),
                                       Text(
-                                        'Age: ${matchedPatient!.age}y • Ward ${matchedPatient!.ward} • ${matchedPatient!.mobile.isNotEmpty ? matchedPatient!.mobile : "No Phone"}',
+                                        'Age: ${matchedPatient!.age > 0 ? "${matchedPatient!.age}y" : "N/A"} • ${matchedPatient!.ward.trim().isNotEmpty ? "Ward ${matchedPatient!.ward.trim()}" : "Ward N/A"} • ${matchedPatient!.mobile.isNotEmpty ? matchedPatient!.mobile : "No Phone"}',
                                         style: const TextStyle(
                                           fontSize: 11.5,
                                           color: AppTheme.textSecondaryLight,
@@ -4211,17 +4576,21 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    onPressed: () {
+                                    onPressed: () async {
+                                      final selected = matchedPatient!;
                                       Navigator.of(ctx).pop();
-                                      Navigator.push(
+                                      await Navigator.push(
                                         context,
                                         MaterialPageRoute(
                                           builder: (_) =>
                                               ClinicalAssessmentView(
-                                                patient: matchedPatient!,
+                                                patient: selected,
                                               ),
                                         ),
                                       );
+                                      if (mounted) {
+                                        _reloadCurrentList(vm);
+                                      }
                                     },
                                   ),
                                 ),

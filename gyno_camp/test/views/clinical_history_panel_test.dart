@@ -284,6 +284,101 @@ void main() {
     expect(find.text('Scanned Yellow Form Photos'), findsNothing);
     expect(find.text('Page 1 & Page 2'), findsNothing);
   });
+
+  testWidgets('ClinicalHistoryPanel preserves initial Obstetric History & 1st Visit date when Follow-Up exists (DESC order) and formats blank OCR fields cleanly', (tester) async {
+    final camp = CampModel(
+      id: 'camp-fu',
+      campCode: '0122',
+      name: 'Dudhauli Camp',
+      district: 'Sindhuli',
+      municipality: 'Dudhauli',
+      ward: '04',
+      venue: 'Dudhauli Hospital',
+      startDate: DateTime(2026, 7, 10),
+      endDate: DateTime(2026, 7, 15),
+      createdAt: DateTime(2026, 7, 10),
+    );
+    final patient = PatientModel(
+      id: 'pat-fu',
+      patientId: '00099',
+      campId: camp.id,
+      campCode: camp.campCode,
+      intakeDate: DateTime(2026, 7, 10),
+      firstName: 'SUNITA',
+      surname: 'TAMANG',
+      age: 0, // Blank OCR age
+      spouseOrFatherName: 'DAWA TAMANG',
+      maritalStatus: 'married',
+      mobile: '',
+      ward: '', // Blank ward
+      district: '', // Blank district
+      municipality: '', // Blank municipality
+      createdByUserId: 'u1',
+      createdByDeviceId: 'd1',
+      createdAt: DateTime(2026, 7, 10),
+    );
+
+    final followUpNewestFirst = ClinicalVisitModel(
+      id: 'vis-followup',
+      patientId: patient.patientId,
+      campId: camp.id,
+      visitDate: DateTime(2026, 9, 20),
+      isFollowUp: true,
+      followUpNotes: 'Pessary comfortable',
+      createdByUserId: 'u1',
+      createdAt: DateTime(2026, 9, 20),
+    );
+    final initialVisitOlder = ClinicalVisitModel(
+      id: 'vis-initial',
+      patientId: patient.patientId,
+      campId: camp.id,
+      visitDate: DateTime(2026, 7, 10),
+      isFollowUp: false,
+      deliveries: 4,
+      livingChildren: 3,
+      abortions: 5,
+      diagnoses: const ['uterine prolapse'],
+      createdByUserId: 'u1',
+      createdAt: DateTime(2026, 7, 10),
+    );
+
+    await tester.binding.setSurfaceSize(const Size(1100, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ClinicalHistoryPanel(
+            patient: patient,
+            camp: camp,
+            orgName: 'Women for Women',
+            // Sorted DESC just like PatientRepository.getClinicalVisits!
+            repo: _StubPatientRepo([followUpNewestFirst, initialVisitOlder]),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Blank OCR age & address format cleanly (never '0 yrs' or 'Ward , ')
+    expect(find.textContaining('0 yrs', findRichText: true), findsNothing);
+    expect(find.textContaining('Ward ,', findRichText: true), findsNothing);
+    expect(find.textContaining('Age: Not recorded', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Husband: DAWA TAMANG', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Father: DAWA TAMANG', findRichText: true), findsNothing);
+
+    // Obstetric History in left sidebar AND timeline card both show 4 / 3 / 1 instead of 'Not recorded'
+    final sidebar = find.byWidgetPredicate((w) => w is SizedBox && w.width == 240);
+    expect(find.descendant(of: sidebar, matching: find.text('Deliveries (P)')), findsOneWidget);
+    expect(find.descendant(of: sidebar, matching: find.text('4')), findsOneWidget);
+    expect(find.descendant(of: sidebar, matching: find.text('Living (L)')), findsOneWidget);
+    expect(find.descendant(of: sidebar, matching: find.text('3')), findsOneWidget);
+    expect(find.descendant(of: sidebar, matching: find.text('Losses (A)')), findsOneWidget);
+    expect(find.descendant(of: sidebar, matching: find.text('5')), findsOneWidget);
+
+    // 1st Visit badge shows the initial July 2026 date, NOT the September Follow-Up date
+    expect(find.descendant(of: sidebar, matching: find.textContaining('10 Jul 2026')), findsOneWidget);
+  });
 }
 
 class _StubOcrArchiveRepo implements IOcrRepository {

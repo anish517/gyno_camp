@@ -44,6 +44,9 @@ class PatientModel {
 
   /// Transient fields — populated by repository JOIN, not stored in DB.
   final bool hasClinicalVisit;
+  final bool? hasStation1;
+  final bool? hasStation2;
+  final bool? hasStation3To6;
   final bool isFollowUp;
   final int? highestPopStage;
   final List<String> diagnoses;
@@ -93,6 +96,9 @@ class PatientModel {
     this.isSynced = false,
     this.syncedAt,
     this.hasClinicalVisit = false,
+    this.hasStation1,
+    this.hasStation2,
+    this.hasStation3To6,
     this.isFollowUp = false,
     this.highestPopStage,
     this.diagnoses = const [],
@@ -127,6 +133,75 @@ class PatientModel {
   }
 
   String get fullName => '$firstName $surname'.trim();
+
+  /// True when the recorded guardian is the patient's Father rather than Husband/Guardian.
+  /// Respects explicit [relationshipType] first and avoids treating blank OCR age (`0`) as `< 20`.
+  bool get isFatherGuardian {
+    final rel = relationshipType?.trim().toLowerCase() ?? '';
+    if (rel == 'father') return true;
+    if (rel == 'husband' || rel == 'mother' || rel == 'guardian' || rel == 'other') return false;
+    final m = maritalStatus.trim().toLowerCase();
+    if (m == 'unmarried') return true;
+    if (m == 'married' || m == 'widow' || m == 'divorced') return false;
+    return age > 0 && age < 20;
+  }
+
+  /// Display header for the family/guardian column (e.g. "Father's Name", "Husband's Name", "Guardian's Name").
+  String get guardianRoleLabel {
+    final rel = relationshipType?.trim() ?? '';
+    final relLower = rel.toLowerCase();
+    if (relLower == 'father') return "Father's Name";
+    if (relLower == 'husband') return "Husband's Name";
+    if (relLower == 'mother') return "Mother's Name";
+    if (relLower == 'guardian') return "Guardian's Name";
+    if (rel.isNotEmpty && relLower != 'null' && relLower != 'other') {
+      return "$rel's Name";
+    }
+    final m = maritalStatus.trim().toLowerCase();
+    if (m == 'unmarried') return "Father's Name";
+    if (m == 'married' || m == 'widow' || m == 'divorced') return "Husband's Name";
+    if (age > 0 && age < 20) return "Father's Name";
+    if (age >= 20) return "Husband's Name";
+    return "Guardian's Name";
+  }
+
+  /// Short role title for compact info rows ("Father", "Husband", "Mother", "Guardian").
+  String get guardianShortRoleLabel {
+    final rel = relationshipType?.trim() ?? '';
+    final relLower = rel.toLowerCase();
+    if (relLower == 'father') return 'Father';
+    if (relLower == 'husband') return 'Husband';
+    if (relLower == 'mother') return 'Mother';
+    if (relLower == 'guardian') return 'Guardian';
+    if (rel.isNotEmpty && relLower != 'null') return rel;
+    final m = maritalStatus.trim().toLowerCase();
+    if (m == 'unmarried') return 'Father';
+    if (m == 'married' || m == 'widow' || m == 'divorced') return 'Husband';
+    if (age > 0 && age < 20) return 'Father';
+    if (age >= 20) return 'Husband';
+    return 'Guardian';
+  }
+
+  /// Station 1 (Intake & Anamnesis) completion indicator.
+  bool get hasStation1Completed =>
+      hasStation1 ??
+      (reasonsForVisit.isNotEmpty || clinicalComplaints.isNotEmpty || hasClinicalVisit);
+
+  /// Station 2 (Pelvic Examination & POP Staging) completion indicator.
+  bool get hasStation2Completed =>
+      hasStation2 ?? (highestPopStage != null);
+
+  /// Stations 3–6 (Labs/Vitals, Conclusion/Diagnosis, Treatment & Outtake) completion indicator.
+  bool get hasStation3To6Completed =>
+      hasStation3To6 ??
+      (diagnoses.isNotEmpty ||
+          medications.isNotEmpty ||
+          (customMedication?.trim().isNotEmpty ?? false) ||
+          counseling.isNotEmpty ||
+          (pessaryType?.trim().isNotEmpty ?? false) ||
+          (pessarySize?.trim().isNotEmpty ?? false) ||
+          (surgicalReferral?.trim().isNotEmpty ?? false) ||
+          surgeryDone == true);
   bool get isCounseling {
     final norm = normalizeTreatmentLevel(treatmentLevel);
     return norm == 'counseling' || norm == 'council_level';
@@ -221,6 +296,9 @@ class PatientModel {
     bool? isSynced,
     DateTime? syncedAt,
     bool? hasClinicalVisit,
+    bool? hasStation1,
+    bool? hasStation2,
+    bool? hasStation3To6,
     bool? isFollowUp,
     int? highestPopStage,
     List<String>? diagnoses,
@@ -271,6 +349,9 @@ class PatientModel {
       isSynced: isSynced ?? this.isSynced,
       syncedAt: syncedAt ?? this.syncedAt,
       hasClinicalVisit: hasClinicalVisit ?? this.hasClinicalVisit,
+      hasStation1: hasStation1 ?? this.hasStation1,
+      hasStation2: hasStation2 ?? this.hasStation2,
+      hasStation3To6: hasStation3To6 ?? this.hasStation3To6,
       isFollowUp: isFollowUp ?? this.isFollowUp,
       highestPopStage: highestPopStage ?? this.highestPopStage,
       diagnoses: diagnoses ?? this.diagnoses,
@@ -538,6 +619,15 @@ class PatientModel {
       syncedAt: map['synced_at'] != null ? DateTime.tryParse(map['synced_at'] as String) : null,
       // Transient JOIN columns — present when loaded via getPatientsByCamp
       hasClinicalVisit: (map['has_clinical_visit'] as int? ?? 0) == 1,
+      hasStation1: map.containsKey('has_station_1')
+          ? ((map['has_station_1'] as int? ?? 0) == 1 || map['has_station_1'] == true)
+          : null,
+      hasStation2: map.containsKey('has_station_2')
+          ? ((map['has_station_2'] as int? ?? 0) == 1 || map['has_station_2'] == true)
+          : null,
+      hasStation3To6: map.containsKey('has_station_3_to_6')
+          ? ((map['has_station_3_to_6'] as int? ?? 0) == 1 || map['has_station_3_to_6'] == true)
+          : null,
       isFollowUp: (map['is_follow_up'] as int? ?? 0) == 1 || map['is_follow_up'] == true,
       highestPopStage: map['highest_pop_stage'] as int?,
       diagnoses: map['diagnoses'] != null

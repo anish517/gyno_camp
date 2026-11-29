@@ -287,5 +287,200 @@ void main() {
       expect(vm.state.searchQuery, '');
       expect(vm.state.patients.length, 2);
     });
+
+    test('allowedCampIds isolates All Camps load for Data Taker without leaking unassigned camps', () async {
+      await patientRepo.registerPatient(
+        _makePatient(id: 'p1', patientId: '00001', campId: 'camp-assigned'),
+        createdByUserId: 'usr-1',
+        createdByUserName: 'N',
+        createdByUserRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+      await patientRepo.registerPatient(
+        _makePatient(id: 'p2', patientId: '00002', campId: 'camp-unassigned', firstName: 'Gita', surname: 'Karki', mobile: '9841000099'),
+        createdByUserId: 'usr-1',
+        createdByUserName: 'N',
+        createdByUserRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+
+      await vm.loadPatients('all', false, false, const ['camp-assigned']);
+      expect(vm.state.rawPatients.length, 1);
+      expect(vm.state.patients.length, 1);
+      expect(vm.state.patients.first.campId, 'camp-assigned');
+
+      // Direct load of unassigned camp is also blocked while allowedCampIds is active
+      await vm.loadPatients('camp-unassigned');
+      expect(vm.state.patients, isEmpty);
+    });
+
+    test('blank OCR age (0) is excluded from <20 bracket and matched by onlyUnspecifiedAge', () async {
+      await patientRepo.registerPatient(
+        _makePatient(id: 'p-blank', patientId: '00010', age: 0, firstName: 'Sunita', surname: 'BlankAge', mobile: '9800000010'),
+        createdByUserId: 'usr-1',
+        createdByUserName: 'N',
+        createdByUserRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+      await patientRepo.registerPatient(
+        _makePatient(id: 'p-teen', patientId: '00011', age: 17, firstName: 'Rina', surname: 'Teen', mobile: '9800000011'),
+        createdByUserId: 'usr-1',
+        createdByUserName: 'N',
+        createdByUserRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+
+      await vm.loadPatients('camp-1');
+      expect(vm.state.patients.length, 2);
+
+      // Under 20 (<20 -> maxAge: 19) must ONLY include age 17, NOT blank age 0
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', maxAge: 19));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-teen']);
+
+      // Unspecified / Blank Age must ONLY include age 0
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', onlyUnspecifiedAge: true));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-blank']);
+    });
+
+    test('district "all" sentinel, POP 2+ & unrecorded, canonical diagnoses, and separated surgery vs referral filters work accurately', () async {
+      final p1 = await patientRepo.registerPatient(
+        PatientModel(
+          id: 'p-1',
+          patientId: '00101',
+          campId: 'camp-1',
+          campCode: 'KTM',
+          intakeDate: DateTime(2026, 3, 15),
+          firstName: 'Mina',
+          surname: 'Shrestha',
+          age: 48,
+          mobile: '9841000101',
+          ward: '02',
+          district: 'Kathmandu',
+          municipality: 'Budhanilkantha',
+          maritalStatus: 'married',
+          treatmentLevel: 'gyno_checkup',
+          createdAt: DateTime.now(),
+          createdByUserId: 'usr-1',
+          createdByDeviceId: 'dev-1',
+        ),
+        createdByUserId: 'usr-1',
+        createdByUserName: 'N',
+        createdByUserRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+      final p2 = await patientRepo.registerPatient(
+        PatientModel(
+          id: 'p-2',
+          patientId: '00102',
+          campId: 'camp-1',
+          campCode: 'KTM',
+          intakeDate: DateTime(2026, 3, 15),
+          firstName: 'Sarita',
+          surname: 'Lama',
+          age: 0,
+          spouseOrFatherName: 'Dawa Lama',
+          mobile: '',
+          ward: '',
+          district: 'Lalitpur',
+          municipality: '',
+          maritalStatus: '',
+          createdAt: DateTime.now(),
+          createdByUserId: 'usr-1',
+          createdByDeviceId: 'dev-1',
+        ),
+        createdByUserId: 'usr-1',
+        createdByUserName: 'N',
+        createdByUserRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+
+      // p1 has POP stage 3, UTI diagnosis, surgicalReferral = Dhulikhel Hospital, surgeryDone = false
+      await patientRepo.saveClinicalVisit(
+        ClinicalVisitModel(
+          id: 'vis-p1',
+          patientId: p1.patientId,
+          campId: 'camp-1',
+          visitDate: DateTime(2026, 3, 15),
+          highestPopStage: 3,
+          popMiddleStage: 3,
+          diagnoses: const ['uti'],
+          surgicalReferral: 'Dhulikhel Hospital',
+          surgeryDone: false,
+          primaryDoctorName: 'Dr. Anita Sharma',
+          createdAt: DateTime.now(),
+          createdByUserId: 'usr-1',
+        ),
+        createdByUserId: 'usr-1',
+        deviceId: 'dev-1',
+      );
+
+      // p2 has nurse-only counseling visit (no POP stage, custom diagnosis 'rapid heart rate note', surgeryDone = true)
+      await patientRepo.saveClinicalVisit(
+        ClinicalVisitModel(
+          id: 'vis-p2',
+          patientId: p2.patientId,
+          campId: 'camp-1',
+          visitDate: DateTime(2026, 3, 15),
+          diagnoses: const ['rapid pulse observation'],
+          counseling: const ['pelvic floor exercises'],
+          surgeryDone: true,
+          surgeryType: 'Vaginal route',
+          primaryNurseName: 'Sita Sharma (NNC: 14256)',
+          createdAt: DateTime.now(),
+          createdByUserId: 'usr-1',
+        ),
+        createdByUserId: 'usr-1',
+        deviceId: 'dev-1',
+      );
+
+      await vm.loadPatients('camp-1');
+      final loadedP1 = vm.state.rawPatients.firstWhere((p) => p.id == 'p-1');
+      final loadedP2 = vm.state.rawPatients.firstWhere((p) => p.id == 'p-2');
+
+      // Station completion accuracy from SQLite projection
+      expect(loadedP1.hasStation2Completed, isTrue);
+      expect(loadedP1.hasStation3To6Completed, isTrue);
+      expect(loadedP2.hasStation2Completed, isFalse); // no pelvic exam / POP stage!
+      expect(loadedP2.hasStation3To6Completed, isTrue);
+
+      // District 'all' sentinel must NOT wipe out patients
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', district: 'all'));
+      expect(vm.state.filters.hasActiveFilters, isFalse);
+      expect(vm.state.patients.length, 2);
+
+      // POP Stage '2+' and 'unrecorded'
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', popStage: '2+'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-1']);
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', popStage: 'unrecorded'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-2']);
+
+      // Canonical acronym diagnosis ('uti' matches 'Urinary Tract Infection (पिसाबको संक्रमण)')
+      vm.updateFilters(const PatientFilterCriteria(
+        campId: 'camp-1',
+        disease: 'Urinary Tract Infection (पिसाबको संक्रमण)',
+      ));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-1']);
+
+      // Word-boundary safety: 'PID' must NOT false-match 'rapid pulse observation'
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', disease: 'PID'));
+      expect(vm.state.patients, isEmpty);
+
+      // Decoupled Surgery Performed vs Surgical Referral
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', surgeryDone: 'yes'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-2']);
+
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', surgicalReferral: 'Dhulikhel Hospital'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-1']);
+
+      // Unspecified marital & unassigned consultation / doctor
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', maritalStatus: 'unspecified'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-2']);
+
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', treatmentLevel: 'unassigned'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-2']);
+
+      vm.updateFilters(const PatientFilterCriteria(campId: 'camp-1', doctor: 'unassigned'));
+      expect(vm.state.patients.map((p) => p.id).toList(), ['p-2']);
+    });
   });
 }
