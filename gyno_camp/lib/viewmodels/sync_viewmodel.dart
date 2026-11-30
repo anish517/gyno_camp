@@ -187,6 +187,7 @@ class SyncViewModel extends StateNotifier<SyncState> {
     required String deviceId,
     required String userId,
     bool includeOfflineOcrQueue = false,
+    bool triggeredBySse = false,
   }) async {
     _lastKnownDeviceId = deviceId;
     _lastKnownUserId = userId;
@@ -202,12 +203,16 @@ class SyncViewModel extends StateNotifier<SyncState> {
     }
 
     if (state.isSyncing) {
-      // Queue a follow-up sync instead of silently dropping explicit saves or SSE events
-      _pendingResync = true;
-      _pendingIncludeOfflineOcrQueue =
-          _pendingIncludeOfflineOcrQueue || includeOfflineOcrQueue;
-      _pendingDeviceId = deviceId;
-      _pendingUserId = userId;
+      // SSE-triggered syncs must NOT chain: they would create a feedback loop
+      // where our own push emits an SSE event which queues another sync, which
+      // pushes again, etc.  Only user-initiated saves queue a follow-up cycle.
+      if (!triggeredBySse) {
+        _pendingResync = true;
+        _pendingIncludeOfflineOcrQueue =
+            _pendingIncludeOfflineOcrQueue || includeOfflineOcrQueue;
+        _pendingDeviceId = deviceId;
+        _pendingUserId = userId;
+      }
       return false;
     }
 
@@ -382,7 +387,11 @@ final syncStateProvider = StateNotifierProvider<SyncViewModel, SyncState>((ref) 
     deviceId: initialDeviceId,
     onSyncEvent: (eventData) {
       debugPrint('[SyncVM] SSE event received, triggering instant sync...');
-      vm.syncNow(deviceId: vm.lastKnownDeviceId, userId: vm.lastKnownUserId);
+      vm.syncNow(
+        deviceId: vm.lastKnownDeviceId,
+        userId: vm.lastKnownUserId,
+        triggeredBySse: true,
+      );
     },
   );
 

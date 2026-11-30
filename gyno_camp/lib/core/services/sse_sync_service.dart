@@ -25,6 +25,12 @@ class SseSyncService {
   static const int _maxReconnectDelaySec = 15;
   final http.Client Function()? _clientFactory;
 
+  /// Minimum gap between two consecutive SSE-triggered sync calls.
+  /// Prevents a feedback loop where our own push causes an SSE event
+  /// which triggers another sync which causes another SSE event…
+  static const Duration _sseDebounce = Duration(seconds: 10);
+  DateTime? _lastSseSyncAt;
+
   SseSyncService({
     HttpCentralApiService? apiService,
     this.onSyncEvent,
@@ -158,6 +164,40 @@ class SseSyncService {
       }
       try {
         final parsed = jsonDecode(data) as Map<String, dynamic>;
+
+        // Skip events that carry 0 actual records — the server sends these when
+        // a push contained nothing new; they are not worth waking up a full sync.
+        final int patients = (parsed['patients'] as num?)?.toInt() ?? -1;
+        final int visits = (parsed['visits'] as num?)?.toInt() ?? -1;
+        final int deletedPatients = (parsed['deleted_patients'] as num?)?.toInt() ?? -1;
+        final int deletedVisits = (parsed['deleted_visits'] as num?)?.toInt() ?? -1;
+        final int camps = (parsed['camps'] as num?)?.toInt() ?? -1;
+        final String action = parsed['action']?.toString() ?? '';
+        final bool isEmptyPush = action == 'push' &&
+            patients == 0 &&
+            visits == 0 &&
+            deletedPatients == 0 &&
+            deletedVisits == 0 &&
+            camps == 0;
+        if (isEmptyPush) {
+          if (kDebugMode) {
+            debugPrint('[SSE] ⏭ Skipping empty-push sync_update (nothing to pull)');
+          }
+          return;
+        }
+
+        // Debounce: prevent rapid-fire SSE events from cascading into a
+        // push→SSE→sync→push→SSE loop.
+        final now = DateTime.now();
+        if (_lastSseSyncAt != null &&
+            now.difference(_lastSseSyncAt!) < _sseDebounce) {
+          if (kDebugMode) {
+            debugPrint('[SSE] ⏱ Debounced sync_update (last fired ${now.difference(_lastSseSyncAt!).inMilliseconds}ms ago)');
+          }
+          return;
+        }
+        _lastSseSyncAt = now;
+
         onSyncEvent?.call(parsed);
       } catch (e) {
         if (kDebugMode) {
