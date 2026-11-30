@@ -53,6 +53,7 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
   bool _dlDossier = false;
   final Set<String> _downloadingSlipIds = {};
   int _mobileTabIndex = 1; // 0 = Profile & Obstetric Overview, 1 = Clinical Timeline & Encounters
+  DateTime? _lastReloadAt; // throttle for sync-triggered reloads
 
   Future<void> _downloadFollowUpEncounterSlip(ClinicalVisitModel visit) async {
     if (_downloadingSlipIds.contains(visit.id)) return;
@@ -133,6 +134,14 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
           syncStateProvider.select((s) => s.lastSyncedAt),
           (prev, next) {
             if (prev != next && next != null && mounted) {
+              // Throttle: ignore if we reloaded within the last 5 seconds to
+              // prevent the panel from flashing on every periodic sync tick.
+              final now = DateTime.now();
+              if (_lastReloadAt != null &&
+                  now.difference(_lastReloadAt!) < const Duration(seconds: 5)) {
+                return;
+              }
+              _lastReloadAt = now;
               _reloadPatientAndVisits();
             }
           },

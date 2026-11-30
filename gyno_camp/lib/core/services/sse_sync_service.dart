@@ -164,30 +164,44 @@ class SseSyncService {
       }
       try {
         final parsed = jsonDecode(data) as Map<String, dynamic>;
-
-        // Skip events that carry 0 actual records — the server sends these when
-        // a push contained nothing new; they are not worth waking up a full sync.
-        final int patients = (parsed['patients'] as num?)?.toInt() ?? -1;
-        final int visits = (parsed['visits'] as num?)?.toInt() ?? -1;
-        final int deletedPatients = (parsed['deleted_patients'] as num?)?.toInt() ?? -1;
-        final int deletedVisits = (parsed['deleted_visits'] as num?)?.toInt() ?? -1;
-        final int camps = (parsed['camps'] as num?)?.toInt() ?? -1;
         final String action = parsed['action']?.toString() ?? '';
-        final bool isEmptyPush = action == 'push' &&
-            patients == 0 &&
-            visits == 0 &&
-            deletedPatients == 0 &&
-            deletedVisits == 0 &&
-            camps == 0;
-        if (isEmptyPush) {
+
+        // Only trigger a pull for events that carry actual patient/visit/camp
+        // data changes.  Device, user, and tenant metadata events do NOT affect
+        // the patient panel and must NOT wake up a sync — they would cause the
+        // device_upsert → pullNow → (nothing) → device_upsert loop.
+        const Set<String> dataChangeActions = {
+          'push',           // another device pushed patients/visits
+          'patient_delete', // a patient was deleted remotely
+          'visit_delete',   // a visit was deleted remotely
+          'camp_upsert',    // camp list changed
+          'camp_delete',    // camp removed
+          'lookup_delete',  // lookup item removed
+        };
+        if (!dataChangeActions.contains(action)) {
           if (kDebugMode) {
-            debugPrint('[SSE] ⏭ Skipping empty-push sync_update (nothing to pull)');
+            debugPrint('[SSE] ⏭ Ignoring non-data SSE action: $action');
           }
           return;
         }
 
-        // Debounce: prevent rapid-fire SSE events from cascading into a
-        // push→SSE→sync→push→SSE loop.
+        // Skip push events that carry 0 actual records — the server sends
+        // these when a push contained nothing new.
+        if (action == 'push') {
+          final int patients = (parsed['patients'] as num?)?.toInt() ?? 0;
+          final int visits = (parsed['visits'] as num?)?.toInt() ?? 0;
+          final int deletedPatients = (parsed['deleted_patients'] as num?)?.toInt() ?? 0;
+          final int deletedVisits = (parsed['deleted_visits'] as num?)?.toInt() ?? 0;
+          final int camps = (parsed['camps'] as num?)?.toInt() ?? 0;
+          if (patients == 0 && visits == 0 && deletedPatients == 0 && deletedVisits == 0 && camps == 0) {
+            if (kDebugMode) {
+              debugPrint('[SSE] ⏭ Skipping empty-push sync_update (nothing to pull)');
+            }
+            return;
+          }
+        }
+
+        // Debounce: prevent rapid-fire events from cascading.
         final now = DateTime.now();
         if (_lastSseSyncAt != null &&
             now.difference(_lastSseSyncAt!) < _sseDebounce) {
