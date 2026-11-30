@@ -1078,7 +1078,7 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
         attendingNurseNames: state.attendingNurseNames,
         primaryNurseName: state.primaryNurseName ??
             (state.attendingNurseNames.isNotEmpty ? state.attendingNurseNames.first : null),
-        createdAt: DateTime.now(),
+        createdAt: state.savedVisit?.createdAt ?? DateTime.now().toUtc(),
         createdByUserId: staffUserId,
       );
 

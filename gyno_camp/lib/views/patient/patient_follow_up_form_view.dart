@@ -7,6 +7,7 @@ import '../../core/constants/clinical_constants.dart';
 import '../../core/services/file_download_helper.dart';
 import '../../core/services/nepali_localization_service.dart';
 import '../../core/services/pdf_report_service.dart';
+import '../../core/services/session_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/camp_model.dart';
@@ -20,6 +21,7 @@ import '../../viewmodels/camp_viewmodel.dart';
 import '../../viewmodels/device_security_viewmodel.dart';
 import '../../viewmodels/master_lookup_viewmodel.dart';
 import '../../viewmodels/patient_registration_viewmodel.dart';
+import '../../viewmodels/sync_viewmodel.dart';
 
 class PatientFollowUpFormView extends ConsumerStatefulWidget {
   final PatientModel patient;
@@ -268,7 +270,10 @@ class _PatientFollowUpFormViewState
     });
 
     final auth = ref.read(authStateProvider).currentUser;
-    final deviceId = ref.read(deviceSecurityProvider).hardwareFingerprint;
+    final deviceState = ref.read(deviceSecurityProvider);
+    final deviceId = deviceState.device?.deviceId ??
+        SessionService.current?.getEffectiveDeviceId() ??
+        deviceState.hardwareFingerprint;
     final repo = ref.read(patientRepositoryProvider);
 
     final complaintsMap = <String, dynamic>{
@@ -340,9 +345,14 @@ class _PatientFollowUpFormViewState
       );
 
       if (mounted) {
+        ref.read(syncStateProvider.notifier).refreshPendingCounts();
+        ref.read(syncStateProvider.notifier).syncNow(
+          deviceId: deviceId,
+          userId: auth?.id ?? 'usr-staff',
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Follow-up visit record saved successfully!'),
+            content: Text('Follow-up visit record saved — syncing…'),
             backgroundColor: AppTheme.successGreen,
             behavior: SnackBarBehavior.floating,
           ),

@@ -4,6 +4,7 @@ import '../../core/constants/clinical_constants.dart';
 import '../../core/services/file_download_helper.dart';
 import '../../core/services/clinical_validation_service.dart';
 import '../../core/services/nepali_localization_service.dart';
+import '../../core/services/session_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/clinical_visit_model.dart';
 import '../../models/patient_model.dart';
@@ -585,12 +586,15 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                             : () async {
                                 final scaffoldMessenger = ScaffoldMessenger.of(context);
                                 final navigator = Navigator.of(context);
+                                final effectiveDeviceId = device?.deviceId ??
+                                    SessionService.current?.getEffectiveDeviceId() ??
+                                    'dev-local';
 
                                 final saved = await vm.submitAssessment(
                                   patientId: widget.patient.patientId,
                                   campId: widget.patient.campId,
                                   staffUserId: user?.id ?? 'usr-doc',
-                                  deviceId: device?.deviceId ?? 'dev-field',
+                                  deviceId: effectiveDeviceId,
                                 );
 
                                 if (!mounted) return;
@@ -599,7 +603,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                                   // Refresh sync badge and trigger immediate sync so clinical data reaches other devices
                                   ref.read(syncStateProvider.notifier).refreshPendingCounts();
                                   ref.read(syncStateProvider.notifier).syncNow(
-                                    deviceId: device?.deviceId ?? 'dev-field',
+                                    deviceId: effectiveDeviceId,
                                     userId: user?.id ?? 'usr-doc',
                                   );
 

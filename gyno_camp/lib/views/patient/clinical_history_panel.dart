@@ -14,6 +14,7 @@ import '../../models/patient_model.dart';
 import '../../repositories/ocr_repository.dart';
 import '../../repositories/patient_repository.dart';
 import '../../viewmodels/ocr_scan_viewmodel.dart';
+import '../../viewmodels/sync_viewmodel.dart';
 import '../scanner/form_scan_view.dart';
 import 'clinical_assessment_view.dart';
 import 'patient_follow_up_form_view.dart';
@@ -46,6 +47,7 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
   late Future<List<OfflineScanQueueItem>> _scanPhotosFuture;
   late IOcrRepository _ocrRepo;
   ProviderSubscription<List<OfflineScanQueueItem>>? _ocrQueueSub;
+  ProviderSubscription<DateTime?>? _syncSub;
   bool _depsInitialized = false;
   late PatientModel _patient;
   bool _dlDossier = false;
@@ -127,6 +129,14 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
             if (mounted) _refreshScanPhotos();
           },
         );
+        _syncSub = container.listen<DateTime?>(
+          syncStateProvider.select((s) => s.lastSyncedAt),
+          (prev, next) {
+            if (prev != next && next != null && mounted) {
+              _reloadPatientAndVisits();
+            }
+          },
+        );
       } catch (_) {
         // Standalone test mount without ProviderScope
       }
@@ -136,7 +146,30 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
   @override
   void dispose() {
     _ocrQueueSub?.close();
+    _syncSub?.close();
     super.dispose();
+  }
+
+  Future<void> _reloadPatientAndVisits() async {
+    try {
+      PatientModel? latestPatient;
+      try {
+        latestPatient = await widget.repo.getPatientByPatientId(_patient.id);
+        latestPatient ??= await widget.repo.getPatientByPatientId(_patient.patientId);
+      } catch (_) {
+        // Standalone test stubs may not implement getPatientByPatientId
+      }
+      if (!mounted) return;
+      setState(() {
+        if (latestPatient != null) {
+          _patient = latestPatient;
+        }
+        _visitsFuture = widget.repo.getClinicalVisits(
+          _patient.patientId,
+          patientUuid: _patient.id,
+        );
+      });
+    } catch (_) {}
   }
 
   void _refreshScanPhotos() {

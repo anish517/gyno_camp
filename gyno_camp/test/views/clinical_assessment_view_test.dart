@@ -345,7 +345,7 @@ void main() {
 
         // Verify success SnackBar was shown
         expect(
-          find.text('Clinical Assessment successfully saved in local SQLite!'),
+          find.text('Clinical Assessment saved — syncing to server…'),
           findsOneWidget,
         );
         expect(fakePatientRepo.lastSavedVisit, isNotNull);

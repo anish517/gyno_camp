@@ -568,13 +568,13 @@ class PatientModel {
       'consent_treatment': consentTreatment ? 1 : 0,
       'consent_store_medical_info': consentStoreMedicalInfo ? 1 : 0,
       'treatment_level': normalizeTreatmentLevel(treatmentLevel),
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt?.toUtc().toIso8601String(),
       'created_by_user_id': createdByUserId,
       'created_by_device_id': createdByDeviceId,
       'tenant_id': tenantId,
       'is_synced': isSynced ? 1 : 0,
-      'synced_at': syncedAt?.toIso8601String(),
+      'synced_at': syncedAt?.toUtc().toIso8601String(),
     };
   }
 

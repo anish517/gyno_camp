@@ -207,6 +207,17 @@ class SessionService {
 
   String? getRegisteredDeviceId() => _prefs?.getString(_keyRegisteredDeviceId);
 
+  /// Returns the registered server device ID when available, otherwise falls
+  /// back to a per-install unique token so browsers/devices never collide on
+  /// a shared fallback ID in SSE broadcasts.
+  String getEffectiveDeviceId() {
+    final registered = getRegisteredDeviceId()?.trim();
+    if (registered != null && registered.isNotEmpty) {
+      return registered;
+    }
+    return getOrCreateDeviceInstallToken();
+  }
+
   // Central Server URL (REST on port 8080)
   Future<void> saveCentralServerUrl(String url) async {
     if (_prefs == null) return;
