@@ -183,5 +183,75 @@ void main() {
         await sc.close();
       }
     });
+
+    test('ignores device/user metadata events and empty push broadcasts', () async {
+      final streamController = StreamController<List<int>>();
+      final received = <Map<String, dynamic>>[];
+
+      final mockClient = MockClient.streaming((request, bodyStream) async {
+        return http.StreamedResponse(streamController.stream, 200);
+      });
+
+      final sseService = SseSyncService(
+        apiService: HttpCentralApiService(baseUrl: 'http://localhost:8080', client: mockClient),
+        deviceId: 'dev-test-filter',
+        clientFactory: () => mockClient,
+        onSyncEvent: received.add,
+      );
+
+      await sseService.connect();
+
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"device_upsert","device_id":"dev-other","status":"APPROVED"}\n\n'));
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"device_approved","device_id":"dev-other"}\n\n'));
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"user_upsert","user_id":"usr-1"}\n\n'));
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"push","patients":0,"visits":0,"deleted_patients":0,"deleted_visits":0,"camps":0}\n\n'));
+      await Future.delayed(const Duration(milliseconds: 80));
+
+      expect(received, isEmpty);
+
+      // Now send a real deletion notification — must fire immediately
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"patient_delete","patient_id":"pat-1"}\n\n'));
+      await Future.delayed(const Duration(milliseconds: 80));
+
+      expect(received.length, 1);
+      expect(received.single['action'], 'patient_delete');
+
+      sseService.dispose();
+      await streamController.close();
+    });
+
+    test('coalesces rapid burst data SSE events into leading + one trailing pull', () async {
+      final streamController = StreamController<List<int>>();
+      final received = <Map<String, dynamic>>[];
+
+      final mockClient = MockClient.streaming((request, bodyStream) async {
+        return http.StreamedResponse(streamController.stream, 200);
+      });
+
+      final sseService = SseSyncService(
+        apiService: HttpCentralApiService(baseUrl: 'http://localhost:8080', client: mockClient),
+        deviceId: 'dev-test-coalesce',
+        clientFactory: () => mockClient,
+        onSyncEvent: received.add,
+      );
+
+      await sseService.connect();
+
+      // Send 3 rapid real data pushes within milliseconds
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"push","patients":1,"seq":1}\n\n'));
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"push","patients":1,"seq":2}\n\n'));
+      streamController.add(utf8.encode('event: sync_update\ndata: {"action":"push","patients":1,"seq":3}\n\n'));
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      // Leading fired immediately; trailing waits for cooldown window
+      expect(received.length, 1);
+      expect(received.first['seq'], 1);
+
+      // Clean dispose cancels trailing timer cleanly without firing after dispose
+      sseService.dispose();
+      await streamController.close();
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(received.length, 1);
+    });
   });
 }

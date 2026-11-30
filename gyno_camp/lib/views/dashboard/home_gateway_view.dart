@@ -44,7 +44,7 @@ class HomeGatewayView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen<SyncState>(syncStateProvider, (previous, next) {
-      if (previous?.lastSyncedAt != next.lastSyncedAt && next.lastSyncedAt != null) {
+      if (previous?.dataRevision != next.dataRevision) {
         ref.read(campStateProvider.notifier).loadCamps(silent: true);
       }
     });

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,16 +45,17 @@ class ClinicalHistoryPanel extends ConsumerStatefulWidget {
 
 class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
   late Future<List<ClinicalVisitModel>> _visitsFuture;
+  List<ClinicalVisitModel>? _cachedVisits;
   late Future<List<OfflineScanQueueItem>> _scanPhotosFuture;
-  late IOcrRepository _ocrRepo;
   ProviderSubscription<List<OfflineScanQueueItem>>? _ocrQueueSub;
-  ProviderSubscription<DateTime?>? _syncSub;
+  ProviderSubscription<int>? _syncSub;
   bool _depsInitialized = false;
   late PatientModel _patient;
+  late IOcrRepository _ocrRepo;
   bool _dlDossier = false;
   final Set<String> _downloadingSlipIds = {};
   int _mobileTabIndex = 1; // 0 = Profile & Obstetric Overview, 1 = Clinical Timeline & Encounters
-  DateTime? _lastReloadAt; // throttle for sync-triggered reloads
+  bool _isReloading = false;
 
   Future<void> _downloadFollowUpEncounterSlip(ClinicalVisitModel visit) async {
     if (_downloadingSlipIds.contains(visit.id)) return;
@@ -95,12 +97,37 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
     }
   }
 
+  Future<List<ClinicalVisitModel>> _fetchAndCacheVisits([PatientModel? pat]) async {
+    final target = pat ?? _patient;
+    final list = await widget.repo.getClinicalVisits(
+      target.patientId,
+      patientUuid: target.id,
+    );
+    _cachedVisits = list;
+    return list;
+  }
+
+  String _patientContentSignature(PatientModel p) {
+    final map = Map<String, dynamic>.from(p.toMap())
+      ..remove('synced_at')
+      ..remove('is_synced');
+    return jsonEncode(map);
+  }
+
+  String _visitsContentSignature(List<ClinicalVisitModel> visits) {
+    final list = visits.map((v) {
+      final map = Map<String, dynamic>.from(v.toMap())..remove('is_synced');
+      return map;
+    }).toList();
+    return jsonEncode(list);
+  }
+
   @override
   void initState() {
     super.initState();
     _patient = widget.patient;
     _ocrRepo = widget.ocrRepo ?? OcrRepository();
-    _visitsFuture = widget.repo.getClinicalVisits(_patient.patientId, patientUuid: _patient.id);
+    _visitsFuture = _fetchAndCacheVisits(_patient);
     _scanPhotosFuture = _ocrRepo.getScanPhotoArchiveForPatient(
       patientUuid: _patient.id,
       patientId: _patient.patientId,
@@ -130,18 +157,10 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
             if (mounted) _refreshScanPhotos();
           },
         );
-        _syncSub = container.listen<DateTime?>(
-          syncStateProvider.select((s) => s.lastSyncedAt),
+        _syncSub = container.listen<int>(
+          syncStateProvider.select((s) => s.dataRevision),
           (prev, next) {
-            if (prev != next && next != null && mounted) {
-              // Throttle: ignore if we reloaded within the last 5 seconds to
-              // prevent the panel from flashing on every periodic sync tick.
-              final now = DateTime.now();
-              if (_lastReloadAt != null &&
-                  now.difference(_lastReloadAt!) < const Duration(seconds: 5)) {
-                return;
-              }
-              _lastReloadAt = now;
+            if (prev != next && mounted) {
               _reloadPatientAndVisits();
             }
           },
@@ -159,7 +178,9 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
     super.dispose();
   }
 
-  Future<void> _reloadPatientAndVisits() async {
+  Future<void> _reloadPatientAndVisits({bool force = false}) async {
+    if (_isReloading || !mounted) return;
+    _isReloading = true;
     try {
       PatientModel? latestPatient;
       try {
@@ -168,17 +189,33 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
       } catch (_) {
         // Standalone test stubs may not implement getPatientByPatientId
       }
+      final effectivePatient = latestPatient ?? _patient;
+      final latestVisits = await widget.repo.getClinicalVisits(
+        effectivePatient.patientId,
+        patientUuid: effectivePatient.id,
+      );
       if (!mounted) return;
+
+      final patientChanged = latestPatient != null &&
+          _patientContentSignature(latestPatient) != _patientContentSignature(_patient);
+      final visitsChanged = _cachedVisits == null ||
+          _visitsContentSignature(latestVisits) != _visitsContentSignature(_cachedVisits!);
+
+      if (!force && !patientChanged && !visitsChanged) {
+        return;
+      }
+
       setState(() {
         if (latestPatient != null) {
           _patient = latestPatient;
         }
-        _visitsFuture = widget.repo.getClinicalVisits(
-          _patient.patientId,
-          patientUuid: _patient.id,
-        );
+        _cachedVisits = latestVisits;
+        _visitsFuture = Future.value(latestVisits);
       });
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isReloading = false;
+    }
   }
 
   void _refreshScanPhotos() {
@@ -207,9 +244,12 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
             _topBar(p, isMobile: isMobile),
             Expanded(child: FutureBuilder<List<ClinicalVisitModel>>(
               future: _visitsFuture,
+              initialData: _cachedVisits,
               builder: (ctx, snap) {
-                if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-                final visits = snap.data ?? [];
+                if (snap.connectionState == ConnectionState.waiting && _cachedVisits == null) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final visits = snap.data ?? _cachedVisits ?? const [];
 
                 if (isMobile) {
                   return Column(
@@ -548,36 +588,33 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
       ),
       const SizedBox(height: 5),
       // Obstetrics from initial (chronologically earliest non-follow-up) visit; getClinicalVisits returns DESC order
-      FutureBuilder<List<ClinicalVisitModel>>(
-        future: _visitsFuture,
-        builder: (ctx, snap) {
-          if (!snap.hasData || snap.data!.isEmpty) {
-            return const Text('No obstetric data', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)));
-          }
-          final nonFollowUps = snap.data!.where((vis) => !vis.isFollowUp).toList();
-          final v = nonFollowUps.isNotEmpty
-              ? nonFollowUps.firstWhere(
-                  (vis) => vis.deliveries != null || vis.livingChildren != null || vis.abortions != null,
-                  orElse: () => nonFollowUps.last,
-                )
-              : snap.data!.firstWhere(
-                  (vis) => vis.deliveries != null || vis.livingChildren != null || vis.abortions != null,
-                  orElse: () => snap.data!.last,
-                );
-          if (v.deliveries == null && v.livingChildren == null && v.abortions == null) {
-            return const Text('Not recorded', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)));
-          }
-          return Wrap(
-            spacing: 5,
-            runSpacing: 4,
-            children: [
-              _obsBadge('Deliveries (P)', v.deliveries?.toString() ?? '?', AppTheme.brandPurpleLight, AppTheme.brandPurple, tooltip: 'Parity / Total Deliveries (सुत्केरी संख्या)'),
-              _obsBadge('Living (L)', v.livingChildren?.toString() ?? '?', const Color(0xFFF0FFF4), const Color(0xFF16A34A), tooltip: 'Living Children (जीवित सन्तान)'),
-              _obsBadge('Losses (A)', v.abortions?.toString() ?? '?', const Color(0xFFFFF7ED), const Color(0xFFEA580C), tooltip: 'Abortions / Miscarriages (गर्भपतन वा खेर गएको)'),
-            ],
-          );
-        },
-      ),
+      () {
+        if (visits.isEmpty) {
+          return const Text('No obstetric data', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)));
+        }
+        final nonFollowUps = visits.where((vis) => !vis.isFollowUp).toList();
+        final v = nonFollowUps.isNotEmpty
+            ? nonFollowUps.firstWhere(
+                (vis) => vis.deliveries != null || vis.livingChildren != null || vis.abortions != null,
+                orElse: () => nonFollowUps.last,
+              )
+            : visits.firstWhere(
+                (vis) => vis.deliveries != null || vis.livingChildren != null || vis.abortions != null,
+                orElse: () => visits.last,
+              );
+        if (v.deliveries == null && v.livingChildren == null && v.abortions == null) {
+          return const Text('Not recorded', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)));
+        }
+        return Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          children: [
+            _obsBadge('Deliveries (P)', v.deliveries?.toString() ?? '?', AppTheme.brandPurpleLight, AppTheme.brandPurple, tooltip: 'Parity / Total Deliveries (सुत्केरी संख्या)'),
+            _obsBadge('Living (L)', v.livingChildren?.toString() ?? '?', const Color(0xFFF0FFF4), const Color(0xFF16A34A), tooltip: 'Living Children (जीवित सन्तान)'),
+            _obsBadge('Losses (A)', v.abortions?.toString() ?? '?', const Color(0xFFFFF7ED), const Color(0xFFEA580C), tooltip: 'Abortions / Miscarriages (गर्भपतन वा खेर गएको)'),
+          ],
+        );
+      }(),
       const SizedBox(height: 10), const Divider(color: Color(0xFFE2E8F0)), const SizedBox(height: 6),
       const Text('Reasons for Visit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
       const SizedBox(height: 4),
@@ -761,18 +798,8 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                                 MaterialPageRoute(builder: (_) => const FormScanView()),
                               );
                               if (mounted) {
-                                final refreshedPatient = await widget.repo.getPatientByPatientId(
-                                  _patient.patientId,
-                                );
-                                setState(() {
-                                  if (refreshedPatient != null) {
-                                    _patient = refreshedPatient;
-                                  }
-                                  _visitsFuture = widget.repo.getClinicalVisits(
-                                    _patient.patientId,
-                                    patientUuid: _patient.id,
-                                  );
-                                });
+                                await _reloadPatientAndVisits(force: true);
+                                if (!mounted) return;
                                 _refreshScanPhotos();
                                 widget.onDataModified?.call();
                               }
@@ -1054,12 +1081,7 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                       );
                     }
                     if (mounted) {
-                      setState(() {
-                        _visitsFuture = widget.repo.getClinicalVisits(
-                          _patient.patientId,
-                          patientUuid: _patient.id,
-                        );
-                      });
+                      await _reloadPatientAndVisits(force: true);
                       widget.onDataModified?.call();
                     }
                   },
@@ -1103,12 +1125,8 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                           deviceId: SessionService.current?.getRegisteredDeviceId() ?? 'dev-local',
                         );
                         if (mounted) {
-                          setState(() {
-                            _visitsFuture = widget.repo.getClinicalVisits(
-                              _patient.patientId,
-                              patientUuid: _patient.id,
-                            );
-                          });
+                          await _reloadPatientAndVisits(force: true);
+                          if (!mounted) return;
                           widget.onDataModified?.call();
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
@@ -1445,8 +1463,9 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
       decoration: const BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Color(0x0F000000), blurRadius: 6, offset: Offset(0, -2))]),
       child: FutureBuilder<List<ClinicalVisitModel>>(
         future: _visitsFuture,
+        initialData: _cachedVisits,
         builder: (ctx, snap) {
-          final visits = snap.data ?? [];
+          final visits = snap.data ?? _cachedVisits ?? const [];
           final summaryMetadata = Row(
             mainAxisSize: MainAxisSize.min,
             children: [

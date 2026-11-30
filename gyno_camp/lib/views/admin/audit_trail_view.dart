@@ -80,7 +80,7 @@ class _AuditTrailViewState extends ConsumerState<AuditTrailView> {
   @override
   Widget build(BuildContext context) {
     ref.listen<SyncState>(syncStateProvider, (previous, next) {
-      if (previous?.lastSyncedAt != next.lastSyncedAt && next.lastSyncedAt != null) {
+      if (previous?.dataRevision != next.dataRevision) {
         ref.read(auditLogProvider.notifier).loadRecentLogs();
       }
     });

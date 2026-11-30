@@ -25,6 +25,7 @@ class SyncState {
   final int pendingOfflineScansCount;
   final int pendingTotalCount;
   final DateTime? lastSyncedAt;
+  final int dataRevision;
   final String? errorMessage;
   final String? lastSuccessMessage;
   final List<SyncHistoryItem> history;
@@ -37,6 +38,7 @@ class SyncState {
     this.pendingOfflineScansCount = 0,
     this.pendingTotalCount = 0,
     this.lastSyncedAt,
+    this.dataRevision = 0,
     this.errorMessage,
     this.lastSuccessMessage,
     this.history = const [],
@@ -53,6 +55,7 @@ class SyncState {
     int? pendingOfflineScansCount,
     int? pendingTotalCount,
     DateTime? lastSyncedAt,
+    int? dataRevision,
     String? errorMessage,
     String? lastSuccessMessage,
     List<SyncHistoryItem>? history,
@@ -66,6 +69,7 @@ class SyncState {
       pendingOfflineScansCount: pendingOfflineScansCount ?? this.pendingOfflineScansCount,
       pendingTotalCount: pendingTotalCount ?? this.pendingTotalCount,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      dataRevision: dataRevision ?? this.dataRevision,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       lastSuccessMessage: lastSuccessMessage ?? this.lastSuccessMessage,
       history: history ?? this.history,
@@ -183,6 +187,52 @@ class SyncViewModel extends StateNotifier<SyncState> {
     _sseSyncService?.updateDeviceId(clean);
   }
 
+  /// Silently refreshes open camp/patient/lookup providers without tearing
+  /// down views or clearing filters/scroll offsets.
+  Future<void> _refreshActiveUiProviders(Ref r) async {
+    try {
+      await r.read(campStateProvider.notifier).loadCamps(silent: true);
+      final patientState = r.read(patientListProvider);
+      final currentFilterCampId = patientState.filters.campId;
+      final user = r.read(authStateProvider).currentUser;
+      final isSuperAdmin = user != null &&
+          (user.isSuperAdmin || user.role == UserRole.superAdmin);
+      final visibleCampIds = !isSuperAdmin && user != null
+          ? r
+              .read(campStateProvider)
+              .camps
+              .where((c) =>
+                  c.isStaffAssigned(user.id) ||
+                  user.assignedCampIds.contains(c.id))
+              .map((c) => c.id)
+              .toSet()
+          : null;
+      final activeCampId = isSuperAdmin
+          ? (r.read(userActiveCampProvider)?.id ??
+              r.read(campStateProvider).activeCamp?.id)
+          : r.read(userActiveCampProvider)?.id;
+
+      final isFilterValid = currentFilterCampId != null &&
+          currentFilterCampId.isNotEmpty &&
+          (isSuperAdmin ||
+              (currentFilterCampId != 'all' &&
+                  (visibleCampIds?.contains(currentFilterCampId) ?? false)));
+      final isLoadedValid = patientState.loadedCampId != null &&
+          patientState.loadedCampId!.isNotEmpty &&
+          (isSuperAdmin ||
+              (visibleCampIds?.contains(patientState.loadedCampId!) ?? false));
+
+      final campToReload = isFilterValid
+          ? currentFilterCampId
+          : (isLoadedValid ? patientState.loadedCampId : activeCampId);
+
+      if (campToReload != null) {
+        await r.read(patientListProvider.notifier).loadPatients(campToReload, true);
+      }
+      r.read(masterLookupProvider.notifier).loadAll(silent: true);
+    } catch (_) {}
+  }
+
   /// SSE-triggered pull-only: fetches changes from the server without pushing.
   ///
   /// SSE means "another device just pushed data — come pick it up."  Responding
@@ -201,8 +251,13 @@ class SyncViewModel extends StateNotifier<SyncState> {
         userId: userId,
       );
       if (!mounted) return;
+
+      if (!pullRes.success || !pullRes.hasDataUpdates) {
+        state = state.copyWith(isSyncing: false);
+        return;
+      }
+
       final counts = await syncRepository.getPendingCounts();
-      final lastSync = await syncRepository.getLastSyncedAt();
       final hist = await syncRepository.getSyncHistory();
       if (!mounted) return;
       state = state.copyWith(
@@ -211,13 +266,13 @@ class SyncViewModel extends StateNotifier<SyncState> {
         pendingVisitsCount: counts['visits'] ?? 0,
         pendingOfflineScansCount: counts['offline_scans'] ?? 0,
         pendingTotalCount: counts['total'] ?? 0,
-        lastSyncedAt: lastSync ?? pullRes.serverTimestamp,
+        lastSyncedAt: DateTime.now(),
+        dataRevision: state.dataRevision + 1,
         history: hist,
       );
-      if (ref != null) {
-        try {
-          ref!.invalidate(patientListProvider);
-        } catch (_) {}
+      final r = ref;
+      if (r != null) {
+        await _refreshActiveUiProviders(r);
       }
     } catch (e) {
       debugPrint('[SyncVM] pullNow error: $e');
@@ -293,6 +348,8 @@ class SyncViewModel extends StateNotifier<SyncState> {
       final counts = await syncRepository.getPendingCounts();
 
       if (!mounted) return true;
+      final isInitialSync = state.lastSyncedAt == null;
+      final didChangeData = result.hadAnyChanges || offlineScansSynced > 0;
       final offlineNote = offlineScansSynced > 0 ? ' ($offlineScansSynced offline scans extracted)' : '';
       state = state.copyWith(
         isSyncing: false,
@@ -301,55 +358,17 @@ class SyncViewModel extends StateNotifier<SyncState> {
         pendingOfflineScansCount: counts['offline_scans'] ?? 0,
         pendingTotalCount: counts['total'] ?? 0,
         lastSyncedAt: result.timestamp,
+        dataRevision: didChangeData ? state.dataRevision + 1 : state.dataRevision,
         history: hist,
         lastSuccessMessage:
             'Synced ${result.totalPushed} records uploaded, ${result.campsPulled} updates received.$offlineNote',
       );
 
-      // Instantly refresh UI state across all screens silently without tearing down views
+      // Silently refresh UI providers only when data actually changed or on
+      // initial startup sync — avoids tearing down or jittering screens every 15s.
       final r = ref;
-      if (r != null) {
-        try {
-          await r.read(campStateProvider.notifier).loadCamps(silent: true);
-          final patientState = r.read(patientListProvider);
-          final currentFilterCampId = patientState.filters.campId;
-          final user = r.read(authStateProvider).currentUser;
-          final isSuperAdmin = user != null &&
-              (user.isSuperAdmin || user.role == UserRole.superAdmin);
-          final visibleCampIds = !isSuperAdmin && user != null
-              ? r
-                  .read(campStateProvider)
-                  .camps
-                  .where((c) =>
-                      c.isStaffAssigned(user.id) ||
-                      user.assignedCampIds.contains(c.id))
-                  .map((c) => c.id)
-                  .toSet()
-              : null;
-          final activeCampId = isSuperAdmin
-              ? (r.read(userActiveCampProvider)?.id ??
-                  r.read(campStateProvider).activeCamp?.id)
-              : r.read(userActiveCampProvider)?.id;
-
-          final isFilterValid = currentFilterCampId != null &&
-              currentFilterCampId.isNotEmpty &&
-              (isSuperAdmin ||
-                  (currentFilterCampId != 'all' &&
-                      (visibleCampIds?.contains(currentFilterCampId) ?? false)));
-          final isLoadedValid = patientState.loadedCampId != null &&
-              patientState.loadedCampId!.isNotEmpty &&
-              (isSuperAdmin ||
-                  (visibleCampIds?.contains(patientState.loadedCampId!) ?? false));
-
-          final campToReload = isFilterValid
-              ? currentFilterCampId
-              : (isLoadedValid ? patientState.loadedCampId : activeCampId);
-
-          if (campToReload != null) {
-            await r.read(patientListProvider.notifier).loadPatients(campToReload, true);
-          }
-          r.read(masterLookupProvider.notifier).loadAll(silent: true);
-        } catch (_) {}
+      if (r != null && (didChangeData || isInitialSync)) {
+        await _refreshActiveUiProviders(r);
       }
 
       return true;

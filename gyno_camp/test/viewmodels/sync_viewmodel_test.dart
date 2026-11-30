@@ -1,8 +1,12 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:gyno_camp/core/database/database_service.dart';
 import 'package:gyno_camp/core/database/database_tables.dart';
 import 'package:gyno_camp/core/services/central_api_service.dart';
+import 'package:gyno_camp/core/services/http_central_api_service.dart';
 import 'package:gyno_camp/core/services/network_connectivity_service.dart';
 import 'package:gyno_camp/models/patient_model.dart';
 import 'package:gyno_camp/repositories/audit_repository.dart';
@@ -204,6 +208,74 @@ void main() {
       );
       expect(rows.single['status'], 'pending');
       expect(viewModel.state.pendingOfflineScansCount, 1);
+    });
+
+    test('idle syncNow and empty pullNow do not increment dataRevision; actual data updates do', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/api/sync/pull') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'server_timestamp': DateTime.now().toUtc().toIso8601String(),
+              'camps': <dynamic>[],
+              'users': <dynamic>[],
+              'lookup_items': <dynamic>[],
+              'patients': <dynamic>[],
+              'clinical_visits': <dynamic>[],
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/sync/push') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final patients = (body['patients'] as List? ?? []);
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'server_timestamp': DateTime.now().toUtc().toIso8601String(),
+              'synced_patient_ids': patients.map((p) => (p as Map)['id']).toList(),
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true}), 200);
+      });
+
+      final httpApi = HttpCentralApiService(baseUrl: 'http://127.0.0.1:8080', client: mockClient);
+      final cleanSyncRepo = SyncRepository(
+        databaseService: dbService,
+        centralApiService: httpApi,
+        auditRepository: AuditRepository(databaseService: dbService),
+      );
+      final cleanVm = SyncViewModel(
+        syncRepository: cleanSyncRepo,
+        connectivityService: connectivityService,
+      );
+      addTearDown(() => cleanVm.dispose());
+
+      // Idle syncNow with 0 pushed and 0 pulled must keep dataRevision at 0
+      expect(cleanVm.state.dataRevision, 0);
+      await cleanVm.syncNow(deviceId: 'dev-01', userId: 'usr-01');
+      expect(cleanVm.state.dataRevision, 0);
+
+      // Empty pullNow must keep dataRevision at 0
+      await cleanVm.pullNow(deviceId: 'dev-01', userId: 'usr-01');
+      expect(cleanVm.state.dataRevision, 0);
+
+      // Push a new real patient -> dataRevision increments
+      final p = buildTestPatient(
+        id: 'pat-rev-01',
+        patientId: 'GC-KTM01-2026-0099',
+        firstName: 'Kala',
+        surname: 'Lama',
+      );
+      await testDb.insert(DatabaseTables.tablePatients, p.toMap());
+      await cleanVm.syncNow(deviceId: 'dev-01', userId: 'usr-01');
+      expect(cleanVm.state.dataRevision, 1);
+
+      // Next idle syncNow does NOT keep incrementing dataRevision
+      await cleanVm.syncNow(deviceId: 'dev-01', userId: 'usr-01');
+      expect(cleanVm.state.dataRevision, 1);
     });
   });
 }
