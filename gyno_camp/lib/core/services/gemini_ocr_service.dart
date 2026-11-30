@@ -643,12 +643,21 @@ class GeminiOcrService {
       }
     }
 
+    final bool isConfirmedPage2 = explicitDetectedPage == 2;
+    String cleanNullableText(dynamic raw) {
+      final s = raw?.toString().trim() ?? '';
+      return (s.isEmpty || s.toLowerCase() == 'null') ? '' : s;
+    }
+
     var normProv = normProvince(rawDemo['province']?.toString());
     final normDist = normDistrict(rawDemo['district']?.toString(), normProv);
     if (normProv.isEmpty && normDist.isNotEmpty) {
       normProv = NepalGeodata.provinceOf(normDist);
     }
-    final normalizedReasons = normReasons(rawDemo['reasonsForVisit']);
+    // Section B does not exist on Page 2; prevent Station 2/4 findings from hallucinating intake reasons.
+    final normalizedReasons = isConfirmedPage2
+        ? <String>[]
+        : normReasons(rawDemo['reasonsForVisit']);
 
     // Normalize demographics (strictly Yellow Form Page 1 fields — NO caste/education/occupation)
     final demographics = <String, dynamic>{
@@ -743,14 +752,17 @@ class GeminiOcrService {
         'formPageCode': parsedFormPageCode.formattedCode,
     };
 
-    // Normalize obstetrics (strictly Yellow Form Station 1 fields — NO gravida/deliveries-years-ago)
+    // Normalize obstetrics (strictly Yellow Form Station 1 fields — NO gravida/deliveries-years-ago).
+    // Station 1 is printed ONLY on Page 1; when Page 2 is detected, ignore any hallucinated Station 1 complaints.
     final obstetrics = <String, dynamic>{
       'deliveries': parseHandwrittenInt(rawObs['deliveries']) ??
           parseHandwrittenInt(rawObs['para']),
       'livingChildren': parseHandwrittenInt(rawObs['livingChildren']),
       'abortions': parseHandwrittenInt(rawObs['abortions']),
-      'complaintsDuration': rawObs['complaintsDuration']?.toString().trim() ?? '',
+      'complaintsDuration':
+          isConfirmedPage2 ? '' : cleanNullableText(rawObs['complaintsDuration']),
       'clinicalComplaints': () {
+        if (isConfirmedPage2) return <String>[];
         final rawList = (rawObs['clinicalComplaints'] as List<dynamic>?)?.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList() ?? <String>[];
         final normalized = <String>[];
         for (final item in rawList) {
@@ -780,38 +792,57 @@ class GeminiOcrService {
         return normalized;
       }(),
       'complaintDetails': () {
+        if (isConfirmedPage2) return <String, dynamic>{};
         // Gemini returns complaintDetails as a List of {complaint, subOptions, duration, remarks}.
         // The UI/viewmodel/repository expects a Map keyed by complaint name.
         final rawDetails = rawObs['complaintDetails'];
         final result = <String, dynamic>{};
+
+        void storeCleanDetail(String key, Map<dynamic, dynamic> rawMap) {
+          final rawSub = rawMap['subOptions'] ?? rawMap['subOption'] ?? rawMap['options'];
+          final subList = rawSub is List
+              ? rawSub.map(cleanNullableText).where((e) => e.isNotEmpty).toList()
+              : cleanNullableText(rawSub)
+                  .split(',')
+                  .map((e) => e.trim())
+                  .where((e) => e.isNotEmpty)
+                  .toList();
+          final detailMap = <String, dynamic>{
+            'duration': cleanNullableText(rawMap['duration']),
+            'remarks': cleanNullableText(rawMap['remarks']),
+            'subOption': subList.join(', '),
+          };
+          // Drop empty placeholder entries so unchecked Station 1 rows never resurrect in repositories.
+          if (!ClinicalConstants.hasMeaningfulComplaintDetail(detailMap)) return;
+          result[key] = detailMap;
+          final kLow = key.toLowerCase();
+          if (kLow.contains('prolapse') || kLow.contains('hanging')) result['prolapse'] = detailMap;
+          if (kLow.contains('discharge') || kLow.contains('itching')) result['discharge'] = detailMap;
+          if (kLow.contains('urine')) result['urine'] = detailMap;
+          if (kLow.contains('stool')) result['stool'] = detailMap;
+          if (kLow.contains('menstrual')) result['menstrual'] = detailMap;
+          if (kLow.contains('infertility')) result['infertility'] = detailMap;
+          if (kLow.contains('abdomen')) result['lower_abdomen_pain'] = detailMap;
+          if (kLow.contains('back')) result['lower_back_pain'] = detailMap;
+          if (kLow.contains('checkup')) result['checkup'] = detailMap;
+        }
+
         if (rawDetails is List) {
           for (final item in rawDetails) {
-            if (item is Map<String, dynamic>) {
-              final key = item['complaint']?.toString().trim();
-              if (key != null && key.isNotEmpty) {
-                final subOptions = item['subOptions'];
-                final detailMap = <String, dynamic>{
-                  'duration': item['duration']?.toString() ?? '',
-                  'remarks': item['remarks']?.toString() ?? '',
-                  'subOption': subOptions is List ? subOptions.join(', ') : (subOptions?.toString() ?? ''),
-                };
-                result[key] = detailMap;
-                final kLow = key.toLowerCase();
-                if (kLow.contains('prolapse') || kLow.contains('hanging')) result['prolapse'] = detailMap;
-                if (kLow.contains('discharge') || kLow.contains('itching')) result['discharge'] = detailMap;
-                if (kLow.contains('urine')) result['urine'] = detailMap;
-                if (kLow.contains('stool')) result['stool'] = detailMap;
-                if (kLow.contains('menstrual')) result['menstrual'] = detailMap;
-                if (kLow.contains('infertility')) result['infertility'] = detailMap;
-                if (kLow.contains('abdomen')) result['lower_abdomen_pain'] = detailMap;
-                if (kLow.contains('back')) result['lower_back_pain'] = detailMap;
-                if (kLow.contains('checkup')) result['checkup'] = detailMap;
+            if (item is Map) {
+              final key = cleanNullableText(item['complaint']);
+              if (key.isNotEmpty) {
+                storeCleanDetail(key, item);
               }
             }
           }
         } else if (rawDetails is Map) {
-          // Already in the expected format
-          result.addAll(Map<String, dynamic>.from(rawDetails));
+          for (final entry in rawDetails.entries) {
+            final key = cleanNullableText(entry.key);
+            if (key.isNotEmpty && entry.value is Map) {
+              storeCleanDetail(key, entry.value as Map);
+            }
+          }
         }
         return result;
       }(),

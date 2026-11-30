@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import '../core/constants/clinical_constants.dart';
 import '../core/services/document_capture_service.dart';
 import '../core/services/gemini_ocr_service.dart';
 import '../core/utils/form_page_identifier.dart';
@@ -1006,12 +1007,17 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     );
 
     try {
+      final wasReviewMode = state.isReviewingCommittedScan;
       OcrScanResultModel? res1;
       OcrScanResultModel? res2;
       if (hasP1) {
-        final file1 = (p1Path != null && p1Path.isNotEmpty)
-            ? XFile(p1Path)
-            : XFile.fromData(p1Bytes!, name: 'page1.jpg', mimeType: 'image/jpeg');
+        final file1 = (p1Bytes != null && p1Bytes.isNotEmpty)
+            ? XFile.fromData(
+                p1Bytes,
+                name: (p1Path != null && p1Path.isNotEmpty) ? p1Path : 'page1.jpg',
+                mimeType: 'image/jpeg',
+              )
+            : XFile(p1Path!);
         res1 = await _repository.processImageScan(
           file1,
           pageNumber: 1,
@@ -1026,9 +1032,13 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
             processingStep: 'Page 1 complete! Digitizing Page 2 (POP Exam & Vitals)...',
           );
         }
-        final file2 = (p2Path != null && p2Path.isNotEmpty)
-            ? XFile(p2Path)
-            : XFile.fromData(p2Bytes!, name: 'page2.jpg', mimeType: 'image/jpeg');
+        final file2 = (p2Bytes != null && p2Bytes.isNotEmpty)
+            ? XFile.fromData(
+                p2Bytes,
+                name: (p2Path != null && p2Path.isNotEmpty) ? p2Path : 'page2.jpg',
+                mimeType: 'image/jpeg',
+              )
+            : XFile(p2Path!);
         res2 = await _repository.processImageScan(
           file2,
           pageNumber: 2,
@@ -1100,9 +1110,11 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         clearPage2: res2 == null,
         scanResult: merged,
         activeInspectionPage: res1 != null ? 1 : 2,
-        successMessage: autoSwapped
-            ? 'Auto-identified & placed Page 1 / Page 2 into the right slot! Review extracted fields below.'
-            : 'Form digitized! Review & verify extracted fields below.',
+        successMessage: wasReviewMode
+            ? 'Re-digitized stored Yellow Form photos! Review & tap Verify & Commit to save changes.'
+            : (autoSwapped
+                ? 'Auto-identified & placed Page 1 / Page 2 into the right slot! Review extracted fields below.'
+                : 'Form digitized! Review & verify extracted fields below.'),
       );
       await validateExtractedScan(campId: campId, campCode: campCode);
       return true;
@@ -1525,31 +1537,40 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     );
   }
 
-  /// Toggles clinical complaint in obstetrics
+  /// Toggles clinical complaint in obstetrics.
+  /// When unchecking a complaint, also clears matching keys from `complaintDetails`
+  /// so subsequent commits never resurrect the removed complaint.
   void toggleClinicalComplaint(String complaint) {
     if (state.scanResult == null) return;
     final updatedObs = Map<String, dynamic>.from(state.scanResult!.obstetrics);
     final rawList = updatedObs['clinicalComplaints'];
-    final List<String> complaints = rawList is List ? List<String>.from(rawList) : [];
+    final List<String> complaints = rawList is List
+        ? rawList.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+        : [];
 
-    final clean = complaint.toLowerCase().trim();
-    final existingIndex = complaints.indexWhere((c) {
-      final cLow = c.toLowerCase().trim();
-      if (cLow == clean) return true;
-      if (clean == 'prolapse' && (cLow.contains('prolapse') || cLow.contains('hanging') || cLow.contains('पाठेघर'))) return true;
-      if (clean == 'discharge' && (cLow.contains('discharge') || cLow.contains('itching') || cLow.contains('स्राव'))) return true;
-      if (clean == 'urine' && (cLow.contains('urine') || cLow.contains('पिसाब'))) return true;
-      if (clean == 'stool' && (cLow.contains('stool') || cLow.contains('दिसा'))) return true;
-      if (clean == 'menstrual' && (cLow.contains('menstrual') || cLow.contains('महिनावारी'))) return true;
-      if (clean == 'infertility' && (cLow.contains('infertility') || cLow.contains('बाँझोपन'))) return true;
-      if (clean == 'lower_abdomen_pain' && (cLow == 'lower_abdomen_pain' || (cLow.contains('pain') && !cLow.contains('back')))) return true;
-      if (clean == 'lower_back_pain' && (cLow == 'lower_back_pain' || cLow.contains('back') || cLow.contains('ढाड'))) return true;
-      if (clean == 'checkup' && (cLow.contains('checkup') || cLow.contains('जाँच'))) return true;
-      return false;
-    });
+    final hadMatch = complaints.any(
+      (c) => ClinicalConstants.complaintsReferToSameSymptom(c, complaint),
+    );
 
-    if (existingIndex != -1) {
-      complaints.removeAt(existingIndex);
+    if (hadMatch) {
+      complaints.removeWhere(
+        (c) => ClinicalConstants.complaintsReferToSameSymptom(c, complaint),
+      );
+      final details = _safeComplaintDetailsMap(updatedObs['complaintDetails']);
+      if (details.isNotEmpty) {
+        final aliasesToRemove = ClinicalConstants.complaintDetailAliases(complaint)
+            .map((a) => a.toLowerCase().trim())
+            .toSet();
+        details.removeWhere((k, _) {
+          final kLow = k.toLowerCase().trim();
+          return aliasesToRemove.contains(kLow) ||
+              ClinicalConstants.complaintsReferToSameSymptom(kLow, complaint);
+        });
+        updatedObs['complaintDetails'] = details;
+      }
+      if (complaints.isEmpty) {
+        updatedObs['complaintsDuration'] = '';
+      }
     } else {
       complaints.add(complaint);
     }
@@ -1752,14 +1773,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       final us = lk.replaceAll(RegExp(r'[\s\-]+'), '_').trim();
       if (details.containsKey(us)) return Map<String, dynamic>.from(details[us] as Map? ?? {});
       for (final entry in details.entries) {
-        final ek = entry.key.toLowerCase().trim();
-        if ((ek.contains('prolapse') || ek.contains('hanging')) && (lk.contains('prolapse') || lk.contains('hanging'))) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if ((ek.contains('urine') || ek.contains('micturition')) && (lk.contains('urine') || lk.contains('micturition'))) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if ((ek.contains('discharge') || ek.contains('itching')) && (lk.contains('discharge') || lk.contains('itching'))) {
+        if (ClinicalConstants.complaintsReferToSameSymptom(entry.key, lk)) {
           return Map<String, dynamic>.from(entry.value as Map? ?? {});
         }
       }
@@ -1782,32 +1796,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     }
 
     // Mirror to all aliases
-    final lowerC = complaint.toLowerCase().trim();
-    final withSpaces = lowerC.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
-    final withUnderscores = lowerC.replaceAll(RegExp(r'[\s\-]+'), '_').trim();
-    final aliases = <String>{complaint, lowerC, withSpaces, withUnderscores};
-    if (lowerC.contains('hanging') || lowerC.contains('prolapse')) {
-      aliases.addAll(['prolapse', 'something hanging out', 'something_hanging_out']);
-    } else if (lowerC.contains('discharge') || lowerC.contains('itching')) {
-      aliases.addAll(['discharge', 'discharge and or itching', 'discharge_and_or_itching', 'discharge / itching', 'discharge___itching', 'discharge_itching']);
-    } else if (lowerC.contains('urine') || lowerC.contains('micturition')) {
-      aliases.addAll(['urine', 'problems passing urine', 'problems_passing_urine']);
-    } else if (lowerC.contains('stool') || lowerC.contains('bowel')) {
-      aliases.addAll(['stool', 'problems passing stool', 'problems_passing_stool']);
-    } else if (lowerC.contains('menstrual')) {
-      aliases.addAll(['menstrual', 'menstrual problem', 'menstrual_problem']);
-    } else if (lowerC.contains('infertility')) {
-      aliases.addAll(['infertility']);
-    } else if (lowerC.contains('abdomen')) {
-      aliases.addAll(['lower_abdomen_pain', 'lower abdomen pain', 'pain']);
-    } else if (lowerC.contains('back')) {
-      aliases.addAll(['lower_back_pain', 'lower back pain', 'pain']);
-    } else if (lowerC == 'pain') {
-      aliases.addAll(['pain', 'lower_abdomen_pain', 'lower_back_pain']);
-    } else if (lowerC.contains('checkup')) {
-      aliases.addAll(['checkup']);
-    }
-
+    final aliases = ClinicalConstants.complaintDetailAliases(complaint);
     for (final a in aliases) {
       details[a] = Map<String, dynamic>.from(item);
     }

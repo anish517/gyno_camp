@@ -699,5 +699,74 @@ void main() {
       expect(res.fieldConfidences['popStaging'], lessThan(0.65));
       expect(res.fieldConfidences['anteriorStage'], lessThan(0.65));
     });
+
+    test('strips hallucinated complaints from Page 2 and drops empty complaintDetails placeholders', () async {
+      final sampleBytes = File('test_samples/sample_yellow_form_filled_page1.jpg').readAsBytesSync();
+      final p1Service = buildService(MockClient((_) async => proxyOk({
+        'pageNumber': 1,
+        'detectedPage': 1,
+        'demographics': {
+          'firstName': 'RADHA',
+          'surname': 'POUDEL',
+          'reasonsForVisit': ['something hanging out'],
+        },
+        'obstetrics': {
+          'deliveries': 3,
+          'livingChildren': 3,
+          'abortions': 0,
+          'complaintsDuration': 'null',
+          'clinicalComplaints': ['urine'],
+          'complaintDetails': [
+            {'complaint': 'prolapse', 'subOptions': [], 'duration': null, 'remarks': 'null'},
+            {
+              'complaint': 'urine',
+              'subOptions': ['stress'],
+              'duration': '> 1 year',
+              'remarks': 'leaks on cough',
+            },
+          ],
+        },
+      })));
+
+      // Simulate Gemini Page 2 hallucinating prolapse into clinicalComplaints from POP anterior stage 1
+      final p2Service = buildService(MockClient((_) async => proxyOk({
+        'pageNumber': 2,
+        'detectedPage': 2,
+        'demographics': {
+          'reasonsForVisit': ['something hanging out'],
+        },
+        'obstetrics': {
+          'complaintsDuration': '> 1 year',
+          'clinicalComplaints': ['prolapse'],
+          'complaintDetails': [
+            {'complaint': 'prolapse', 'subOptions': [], 'duration': '> 1 year', 'remarks': ''},
+          ],
+        },
+        'popStaging': {
+          'anteriorStage': 1,
+          'middleStage': 0,
+          'posteriorStage': 0,
+          'highestPopStage': 1,
+        },
+      })));
+
+      final p1 = await p1Service.extractFromBytes(sampleBytes, pageNumber: 1);
+      final p2 = await p2Service.extractFromBytes(sampleBytes, pageNumber: 2);
+
+      expect(p1.obstetrics['complaintsDuration'], '');
+      expect(p1.obstetrics['clinicalComplaints'], equals(['urine']));
+      expect((p1.obstetrics['complaintDetails'] as Map).containsKey('prolapse'), isFalse);
+      expect((p1.obstetrics['complaintDetails'] as Map).containsKey('urine'), isTrue);
+
+      expect(p2.demographics['reasonsForVisit'], isEmpty);
+      expect(p2.obstetrics['clinicalComplaints'], isEmpty);
+      expect(p2.obstetrics['complaintDetails'], isEmpty);
+      expect(p2.obstetrics['complaintsDuration'], '');
+
+      final merged = OcrScanResultModel.merge(p1, p2);
+      expect(merged.demographics['reasonsForVisit'], equals(['something hanging out']));
+      expect(merged.obstetrics['clinicalComplaints'], equals(['urine']));
+      expect((merged.obstetrics['complaintDetails'] as Map).containsKey('prolapse'), isFalse);
+    });
   });
 }

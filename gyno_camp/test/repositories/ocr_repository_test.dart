@@ -1123,6 +1123,38 @@ void main() {
       expect((multiVisit!.anamnesisComplaints['urine'] as Map)['duration'], '> 1 year');
       expect((multiVisit.anamnesisComplaints['discharge'] as Map)['duration'], '');
       expect(multiVisit.anamnesisComplaints.containsKey('complaintsDuration'), isFalse);
+
+      // Explicit clinicalComplaints list must NEVER resurrect unchecked complaints from leftover complaintDetails
+      final uncheckedScan = scan.copyWith(
+        demographics: {...scan.demographics, 'patientId': '00113', 'patientTokenId': '00113'},
+        obstetrics: const {
+          'deliveries': 3,
+          'livingChildren': 3,
+          'abortions': 0,
+          'clinicalComplaints': ['urine'],
+          'complaintDetails': {
+            'prolapse': {'duration': '', 'remarks': ''},
+            'something hanging out': {'duration': '> 1 year', 'remarks': ''},
+            'urine': {'duration': '> 1 year', 'subOptions': ['stress'], 'remarks': 'leaks on cough'},
+          },
+        },
+      );
+      final savedUnchecked = await ocrRepo.commitVerifiedScan(
+        verifiedScan: uncheckedScan,
+        campId: 'camp-ktm-01',
+        campCode: '111',
+        userId: 'usr-1',
+        userName: 'Staff',
+        userRole: 'DataTaker',
+        deviceId: 'dev-1',
+      );
+      final uncheckedVisit = await patientRepo.getLatestClinicalVisit(
+        savedUnchecked.patientId,
+        patientUuid: savedUnchecked.id,
+      );
+      expect(uncheckedVisit!.anamnesisComplaints['clinicalComplaints'], equals(['urine']));
+      expect(uncheckedVisit.anamnesisComplaints.containsKey('prolapse'), isFalse);
+      expect(uncheckedVisit.anamnesisComplaints.containsKey('something hanging out'), isFalse);
     });
   });
 }

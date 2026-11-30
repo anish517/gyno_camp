@@ -302,5 +302,16 @@ void main() {
         expect(prompt, contains('No visible prolapse found.'));
       }
     });
+
+    test('prompt enforces Section B vs Station 1 isolation and Page 2 empty anamnesis rule', () {
+      final proxy = _proxy(MockClient((_) async => _geminiOk('{}')));
+      for (final page in [0, 1, 2]) {
+        final prompt = proxy.buildPrompt(page);
+        expect(prompt, contains('CRITICAL SECTION B vs STATION 1 ISOLATION RULES'));
+        expect(prompt, contains('NEVER copy, mirror, or infer checked items from Section B'));
+        expect(prompt, contains('PAGE 2 ISOLATION RULE (CRITICAL)'));
+        expect(prompt, contains('NEVER emit empty placeholder objects'));
+      }
+    });
   });
 }

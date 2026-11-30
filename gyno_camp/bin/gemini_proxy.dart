@@ -489,6 +489,13 @@ PAGE 1 (FRONT) — PATIENT REGISTRATION & ANAMNESIS:
      - "Consent for Treatment / उपचारको लागि सहमति:" [ ] YES [ ] NO -> consentTreatment: bool
      - "Consent for Storage / स्वास्थ्य विवरण सहमति:" [ ] YES [ ] NO -> consentStoreMedicalInfo: bool
 4. Station 1: Anamnesis & Obstetric History / पहिलो स्टेशन: विगत तथा प्रसूति विवरण (ON PAGE 1 FRONT):
+   - CRITICAL SECTION B vs STATION 1 ISOLATION RULES:
+     * Section B ("Reason for visit / आउनुको कारण") -> populates ONLY `demographics.reasonsForVisit`.
+     * Station 1 ("ANAMNESIS & OBSTETRIC HISTORY") -> populates ONLY `obstetrics.clinicalComplaints` and `obstetrics.complaintDetails`.
+     * NEVER copy, mirror, or infer checked items from Section B (`reasonsForVisit`) into Station 1 (`clinicalComplaints` / `complaintDetails`), and NEVER copy Station 1 into Section B. They are independent sections that can differ (for example, a patient may tick "something hanging out" in Section B intake reason, while in Station 1 ONLY "problems passing urine" is ticked).
+     * For Station 1 complaints, inspect ONLY the small square checkbox `[ ]` at the far LEFT edge of each of the 9 rows AND that specific row's own inline boxes (`since when`, subtype/colour/treatment, `remarks`).
+     * Example: If Section B has `[X] something hanging out` ticked, put `"something hanging out"` in `reasonsForVisit`. Then inspect Station 1 Row 1 `[ ] something hanging out` separately: if its left-margin checkbox in Station 1 is blank `[ ]` and its `since when` / `previous treatment` / `remarks` are all blank, do NOT include `"prolapse"` in `clinicalComplaints` or `complaintDetails`!
+     * In `complaintDetails`, output objects ONLY for complaints actually checked/filled in Station 1 (NEVER emit empty placeholder objects with `subOptions: []`, `duration: null`, `remarks: null` for unticked Station 1 rows).
    - "Anamnesis Date:" -> anamnesisDate (format YYYY-MM-DD from boxes [YYYY]-[MM]-[DD] BS at the top of Station 1 on Page 1, e.g. 2083-07-20; read its own boxes independently from Page 1 header Date)
    - "NR deliveries:" [ ] (deliveries)
    - "NR living children:" [ ] (livingChildren)
@@ -505,8 +512,11 @@ PAGE 1 (FRONT) — PATIENT REGISTRATION & ANAMNESIS:
      - "checkup (सामान्य जाँच)": [ ] routine screening, remarks
 
 PAGE 2 (BACK) — CLINICAL ASSESSMENT & EXAMINATION (STATIONS 2-6):
-0. Header (if written on Page 2 top margin/header):
-   - If a 5-digit Patient Token ID (e.g. 00017) or legacy GC-... Token ID or Date is written or pre-printed at the top of Page 2, also extract it into demographics.patientTokenId and intakeDate / examDate (return null for patientTokenId if the 5 Token boxes are empty).
+0. PAGE 2 ISOLATION RULE (CRITICAL):
+   - Page 2 contains ONLY Stations 2-6 and clinician sign-off. Section B ("Reason for visit") and Station 1 ("Anamnesis & Obstetric History") are NOT printed on Page 2.
+   - When `detectedPage == 2`, ALWAYS return `reasonsForVisit: []`, `clinicalComplaints: []`, `complaintDetails: []`, and `complaintsDuration: null`. NEVER infer Station 1 complaints (such as `"prolapse"`) from Station 2 POP staging or Station 4 Diagnoses.
+   - Header (if written on Page 2 top margin/header):
+     * If a 5-digit Patient Token ID (e.g. 00017) or legacy GC-... Token ID or Date is written or pre-printed at the top of Page 2, also extract it into demographics.patientTokenId and intakeDate / examDate (return null for patientTokenId if the 5 Token boxes are empty).
 1. Station 2: POP & Physical Examination / शारीरिक जाँच तथा पाठेघर खस्ने अवस्था:
    - "Examination Date:" -> examDate (format YYYY-MM-DD from boxes [YYYY]-[MM]-[DD] BS, e.g. 2083-07-06)
    - "uterus inside:" (2 checkboxes: [ ] yes  [ ] no -> uterusInside: true if yes is ticked, false if no)
