@@ -1600,17 +1600,27 @@ class GynoCampSyncServer {
     }));
     await request.response.close();
 
-    // Broadcast SSE event to all connected clients so they pull immediately
+    // Broadcast SSE event to all connected clients so they pull immediately.
+    // Skip the broadcast when nothing was actually committed — an empty push
+    // from a client's periodic timer would otherwise echo back to every other
+    // client and start a cascade of unnecessary syncs.
     final pushDeviceId = data['device_id']?.toString() ?? '';
-    _broadcastSseEvent('sync_update', {
-      'action': 'push',
-      'patients': syncedPatientIds.length,
-      'visits': syncedVisitIds.length,
-      'deleted_patients': confirmedDeletedPatientIds.length,
-      'deleted_visits': confirmedDeletedVisitIds.length,
-      'camps': camps.length,
-      'timestamp': pushServerUtc,
-    }, excludeDeviceId: pushDeviceId);
+    final totalCommitted = syncedPatientIds.length +
+        syncedVisitIds.length +
+        confirmedDeletedPatientIds.length +
+        confirmedDeletedVisitIds.length +
+        camps.length;
+    if (totalCommitted > 0) {
+      _broadcastSseEvent('sync_update', {
+        'action': 'push',
+        'patients': syncedPatientIds.length,
+        'visits': syncedVisitIds.length,
+        'deleted_patients': confirmedDeletedPatientIds.length,
+        'deleted_visits': confirmedDeletedVisitIds.length,
+        'camps': camps.length,
+        'timestamp': pushServerUtc,
+      }, excludeDeviceId: pushDeviceId);
+    }
   }
 
   Future<void> _handleSyncPull(HttpRequest request) async {
