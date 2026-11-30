@@ -26,10 +26,12 @@ class SseSyncService {
   final http.Client Function()? _clientFactory;
 
   /// Minimum gap between two consecutive SSE-triggered sync calls.
-  /// Prevents a feedback loop where our own push causes an SSE event
-  /// which triggers another sync which causes another SSE event…
-  static const Duration _sseDebounce = Duration(seconds: 30);
+  /// Events arriving inside this window are coalesced into one trailing pull
+  /// instead of firing rapid-fire pulls or dropping back-to-back edits for 30s.
+  static const Duration _sseDebounce = Duration(seconds: 3);
   DateTime? _lastSseSyncAt;
+  Timer? _trailingSyncTimer;
+  Map<String, dynamic>? _queuedSseEvent;
 
   SseSyncService({
     HttpCentralApiService? apiService,
@@ -201,15 +203,32 @@ class SseSyncService {
           }
         }
 
-        // Debounce: prevent rapid-fire events from cascading.
+        // Coalesced throttle: fire immediately when idle; if another data
+        // change arrives inside the cooldown window, coalesce into one
+        // trailing pull at window end so consecutive edits are never dropped.
         final now = DateTime.now();
         if (_lastSseSyncAt != null &&
             now.difference(_lastSseSyncAt!) < _sseDebounce) {
+          final remaining = _sseDebounce - now.difference(_lastSseSyncAt!);
+          _queuedSseEvent = parsed;
+          if (_trailingSyncTimer == null || !_trailingSyncTimer!.isActive) {
+            _trailingSyncTimer = Timer(remaining, () {
+              final queued = _queuedSseEvent;
+              _queuedSseEvent = null;
+              if (!_isDisposed && queued != null) {
+                _lastSseSyncAt = DateTime.now();
+                onSyncEvent?.call(queued);
+              }
+            });
+          }
           if (kDebugMode) {
-            debugPrint('[SSE] ⏱ Debounced sync_update (last fired ${now.difference(_lastSseSyncAt!).inMilliseconds}ms ago)');
+            debugPrint('[SSE] ⏱ Coalesced sync_update (trailing pull in ${remaining.inMilliseconds}ms)');
           }
           return;
         }
+        _trailingSyncTimer?.cancel();
+        _trailingSyncTimer = null;
+        _queuedSseEvent = null;
         _lastSseSyncAt = now;
 
         onSyncEvent?.call(parsed);
@@ -246,6 +265,9 @@ class SseSyncService {
   }
 
   void _cleanup() {
+    _trailingSyncTimer?.cancel();
+    _trailingSyncTimer = null;
+    _queuedSseEvent = null;
     _subscription?.cancel();
     _subscription = null;
     _client?.close();

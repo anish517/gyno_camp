@@ -195,7 +195,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     }
 
     ref.listen<SyncState>(syncStateProvider, (previous, next) {
-      if (previous?.lastSyncedAt != next.lastSyncedAt && next.lastSyncedAt != null) {
+      if (previous?.dataRevision != next.dataRevision) {
         _reloadCurrentList(vm, silent: true);
       }
     });

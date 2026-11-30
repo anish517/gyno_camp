@@ -745,16 +745,34 @@ class SyncRepository implements ISyncRepository {
         await batch.commit(noResult: true);
       });
 
-      await _auditRepository.logActivity(
-        userId: userId,
-        userName: 'Sync Engine',
-        userRole: AppConstants.roleDataTaker,
-        action: AppConstants.auditActionSyncDownload,
-        entityType: 'SyncPull',
-        entityId: deviceId,
-        detailsJson: '{"campsPulled":${response.camps.length},"lookupItemsPulled":${response.lookupItems.length}}',
-        deviceId: deviceId,
-      );
+      if (response.hasDataUpdates) {
+        await _auditRepository.logActivity(
+          userId: userId,
+          userName: 'Sync Engine',
+          userRole: AppConstants.roleDataTaker,
+          action: AppConstants.auditActionSyncDownload,
+          entityType: 'SyncPull',
+          entityId: deviceId,
+          detailsJson: '{"campsPulled":${response.camps.length},"patientsPulled":${response.patients.length},"visitsPulled":${response.clinicalVisits.length},"lookupItemsPulled":${response.lookupItems.length}}',
+          deviceId: deviceId,
+        );
+      }
+
+      if (response.hasAuthoritativeServerTimestamp) {
+        try {
+          await db.insert(
+            DatabaseTables.tableMetadata,
+            {
+              'key': _metaKeyServerSyncCursor,
+              'value': response.serverTimestamp.toUtc().toIso8601String(),
+              'updated_at': pullStartedUtc.toIso8601String(),
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } catch (e) {
+          debugPrint('[SyncRepo] Pull cursor persist note: $e');
+        }
+      }
     }
 
     return response;
@@ -836,6 +854,14 @@ class SyncRepository implements ISyncRepository {
         visitsPushed: totalVisits,
         auditLogsPushed: pushRes.syncedAuditLogIds.length,
         campsPulled: pullRes.camps.length,
+        patientsPulled: pullRes.patients.length,
+        visitsPulled: pullRes.clinicalVisits.length,
+        hasDataChanges: pullRes.hasDataUpdates ||
+            totalPatients > 0 ||
+            totalVisits > 0 ||
+            pushRes.syncedLookupIds.isNotEmpty ||
+            (pushRes.deletedPatientIds?.isNotEmpty ?? false) ||
+            (pushRes.deletedVisitIds?.isNotEmpty ?? false),
         isSuccess: true,
       );
 

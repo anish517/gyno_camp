@@ -216,6 +216,18 @@ class SyncPullResponse {
     this.message,
   });
 
+  bool get hasDataUpdates =>
+      camps.isNotEmpty ||
+      lookupItems.isNotEmpty ||
+      users.isNotEmpty ||
+      patients.isNotEmpty ||
+      clinicalVisits.isNotEmpty ||
+      deletedCampIds.isNotEmpty ||
+      deletedLookupIds.isNotEmpty ||
+      deletedUserIds.isNotEmpty ||
+      deletedPatientIds.isNotEmpty ||
+      deletedVisitIds.isNotEmpty;
+
   Map<String, dynamic> toMap() {
     return {
       'success': success,
@@ -292,6 +304,9 @@ class SyncHistoryItem {
   final int visitsPushed;
   final int auditLogsPushed;
   final int campsPulled;
+  final int patientsPulled;
+  final int visitsPulled;
+  final bool hasDataChanges;
   final bool isSuccess;
   final String? errorMessage;
 
@@ -302,9 +317,18 @@ class SyncHistoryItem {
     this.visitsPushed = 0,
     this.auditLogsPushed = 0,
     this.campsPulled = 0,
+    this.patientsPulled = 0,
+    this.visitsPulled = 0,
+    this.hasDataChanges = false,
     required this.isSuccess,
     this.errorMessage,
   });
 
   int get totalPushed => patientsPushed + visitsPushed + auditLogsPushed;
+  bool get hadAnyChanges =>
+      hasDataChanges ||
+      totalPushed > 0 ||
+      campsPulled > 0 ||
+      patientsPulled > 0 ||
+      visitsPulled > 0;
 }

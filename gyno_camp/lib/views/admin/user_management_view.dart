@@ -58,7 +58,7 @@ class _UserManagementViewState extends ConsumerState<UserManagementView> {
   @override
   Widget build(BuildContext context) {
     ref.listen<SyncState>(syncStateProvider, (previous, next) {
-      if (previous?.lastSyncedAt != next.lastSyncedAt && next.lastSyncedAt != null) {
+      if (previous?.dataRevision != next.dataRevision) {
         ref.invalidate(allUsersProvider);
       }
     });

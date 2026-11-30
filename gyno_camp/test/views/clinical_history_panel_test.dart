@@ -1,26 +1,69 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gyno_camp/core/services/network_connectivity_service.dart';
 import 'package:gyno_camp/core/utils/nepali_date_helper.dart';
 import 'package:gyno_camp/models/camp_model.dart';
 import 'package:gyno_camp/models/clinical_visit_model.dart';
 import 'package:gyno_camp/models/ocr_scan_result_model.dart';
 import 'package:gyno_camp/models/patient_model.dart';
+import 'package:gyno_camp/models/sync_payload_model.dart';
 import 'package:gyno_camp/repositories/ocr_repository.dart';
 import 'package:gyno_camp/repositories/patient_repository.dart';
+import 'package:gyno_camp/repositories/sync_repository.dart';
 import 'package:gyno_camp/viewmodels/ocr_scan_viewmodel.dart';
+import 'package:gyno_camp/viewmodels/sync_viewmodel.dart';
 import 'package:gyno_camp/views/patient/clinical_history_panel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nepali_utils/nepali_utils.dart';
 
 class _StubPatientRepo implements IPatientRepository {
-  final List<ClinicalVisitModel> visits;
-  _StubPatientRepo(this.visits);
+  PatientModel? patient;
+  List<ClinicalVisitModel> visits;
+  _StubPatientRepo(this.visits, {this.patient});
+
+  @override
+  Future<PatientModel?> getPatientByPatientId(String patientId) async => patient;
 
   @override
   Future<List<ClinicalVisitModel>> getClinicalVisits(String patientId, {String? patientUuid}) async => visits;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MutableSyncRepo implements ISyncRepository {
+  SyncPullResponse nextPull = SyncPullResponse(success: true, serverTimestamp: DateTime.now().toUtc());
+  DateTime? lastSync;
+  final List<SyncHistoryItem> _history = [];
+
+  @override
+  Future<Map<String, int>> getPendingCounts() async => const {'patients': 0, 'visits': 0, 'total': 0};
+
+  @override
+  Future<SyncPushResponse> pushDelta({required String deviceId, required String userId}) async =>
+      SyncPushResponse(success: true, serverTimestamp: DateTime.now().toUtc());
+
+  @override
+  Future<SyncPullResponse> pullDelta({required String deviceId, required String userId}) async => nextPull;
+
+  @override
+  Future<SyncHistoryItem> executeFullSyncCycle({required String deviceId, required String userId}) async {
+    lastSync = DateTime.now().toUtc();
+    final item = SyncHistoryItem(
+      id: 'sync-${_history.length}',
+      timestamp: lastSync!,
+      hasDataChanges: nextPull.hasDataUpdates,
+      isSuccess: true,
+    );
+    _history.insert(0, item);
+    return item;
+  }
+
+  @override
+  Future<List<SyncHistoryItem>> getSyncHistory() async => _history;
+
+  @override
+  Future<DateTime?> getLastSyncedAt() async => lastSync;
 }
 
 void main() {
@@ -378,6 +421,117 @@ void main() {
 
     // 1st Visit badge shows the initial July 2026 date, NOT the September Follow-Up date
     expect(find.descendant(of: sidebar, matching: find.textContaining('10 Jul 2026')), findsOneWidget);
+  });
+
+  testWidgets('ClinicalHistoryPanel updates in-place on dataRevision without showing loading spinner on idle ticks', (tester) async {
+    final camp = CampModel(
+      id: 'camp-live',
+      campCode: '0009',
+      name: 'Dudhauli Camp',
+      district: 'Sindhuli',
+      municipality: 'Dudhauli',
+      ward: '04',
+      venue: 'Health Post',
+      startDate: DateTime(2026, 11, 20),
+      endDate: DateTime(2026, 11, 30),
+      createdAt: DateTime(2026, 11, 20),
+    );
+    final patient = PatientModel(
+      id: 'pat-live',
+      patientId: '00111',
+      campId: camp.id,
+      campCode: camp.campCode,
+      intakeDate: DateTime(2026, 11, 25),
+      firstName: 'RADHA',
+      surname: 'POUDEL',
+      age: 42,
+      mobile: '9800000111',
+      ward: '02',
+      district: 'Kathmandu',
+      municipality: 'Budhanilkantha',
+      createdByUserId: 'u1',
+      createdByDeviceId: 'd1',
+      createdAt: DateTime(2026, 11, 25),
+    );
+    final visit = ClinicalVisitModel(
+      id: 'vis-live',
+      patientId: patient.patientId,
+      campId: camp.id,
+      visitDate: DateTime(2026, 11, 25),
+      deliveries: 3,
+      livingChildren: 3,
+      abortions: 0,
+      diagnoses: const ['stress incontinence'],
+      outtakeNotes: 'Initial advice',
+      createdByUserId: 'u1',
+      createdAt: DateTime(2026, 11, 25),
+    );
+
+    final stubRepo = _StubPatientRepo([visit], patient: patient);
+    final syncRepo = _MutableSyncRepo();
+    final net = NetworkConnectivityService(initialOnline: true, autoStartPolling: false);
+    addTearDown(() => net.dispose());
+
+    final syncVm = SyncViewModel(
+      syncRepository: syncRepo,
+      connectivityService: net,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        syncStateProvider.overrideWith((ref) => syncVm),
+        ocrRepositoryProvider.overrideWithValue(_StubOcrArchiveRepo(const [])),
+        ocrScanProvider.overrideWith((ref) => OcrScanViewModel(repository: _StubOcrArchiveRepo(const []))),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.binding.setSurfaceSize(const Size(1100, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(
+            body: ClinicalHistoryPanel(
+              patient: patient,
+              camp: camp,
+              orgName: 'Women for Women',
+              repo: stubRepo,
+              ocrRepo: _StubOcrArchiveRepo(const []),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('RADHA POUDEL'), findsOneWidget);
+    expect(find.textContaining('42 yrs', findRichText: true), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // 1. Empty pullNow -> no spinner, no change, dataRevision stays 0
+    await syncVm.pullNow(deviceId: 'd1', userId: 'u1');
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('RADHA POUDEL'), findsOneWidget);
+
+    // 2. Remote pull brings updated patient name & age -> pullNow updates panel seamlessly without spinner
+    final updatedPat = patient.copyWith(firstName: 'KRIPA', age: 43);
+    stubRepo.patient = updatedPat;
+    syncRepo.nextPull = SyncPullResponse(
+      success: true,
+      serverTimestamp: DateTime.now().toUtc(),
+      patients: [updatedPat],
+    );
+    await syncVm.pullNow(deviceId: 'd1', userId: 'u1');
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpAndSettle();
+
+    expect(find.text('KRIPA POUDEL'), findsOneWidget);
+    expect(find.textContaining('43 yrs', findRichText: true), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 }
 
