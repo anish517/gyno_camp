@@ -352,9 +352,9 @@ class HttpCentralApiService implements ICentralApiService {
     }
     beginActiveRequest();
     try {
-      var urlStr = '$baseUrl/api/sync/pull?deviceId=$deviceId';
+      var urlStr = '$baseUrl/api/sync/pull?deviceId=${Uri.encodeComponent(deviceId)}';
       if (since != null) {
-        urlStr += '&since=${Uri.encodeComponent(since.toIso8601String())}';
+        urlStr += '&since=${Uri.encodeComponent(since.toUtc().toIso8601String())}';
       }
       final uri = Uri.parse(urlStr);
       final res = await _client

@@ -81,8 +81,13 @@ class SyncViewModel extends StateNotifier<SyncState> {
   final SseSyncService? _sseSyncService;
 
   String _lastKnownDeviceId =
-      SessionService.current?.getRegisteredDeviceId() ?? 'dev-local';
+      SessionService.current?.getEffectiveDeviceId() ?? 'dev-local';
   String _lastKnownUserId = 'usr-sync';
+
+  bool _pendingResync = false;
+  bool _pendingIncludeOfflineOcrQueue = false;
+  String? _pendingDeviceId;
+  String? _pendingUserId;
 
   final Ref? ref;
 
@@ -196,7 +201,15 @@ class SyncViewModel extends StateNotifier<SyncState> {
       return false;
     }
 
-    if (state.isSyncing) return false;
+    if (state.isSyncing) {
+      // Queue a follow-up sync instead of silently dropping explicit saves or SSE events
+      _pendingResync = true;
+      _pendingIncludeOfflineOcrQueue =
+          _pendingIncludeOfflineOcrQueue || includeOfflineOcrQueue;
+      _pendingDeviceId = deviceId;
+      _pendingUserId = userId;
+      return false;
+    }
 
     state = state.copyWith(isSyncing: true, clearError: true);
 
@@ -300,6 +313,27 @@ class SyncViewModel extends StateNotifier<SyncState> {
         history: hist,
       );
       return false;
+    } finally {
+      if (_pendingResync) {
+        final resyncDevice = _pendingDeviceId ?? _lastKnownDeviceId;
+        final resyncUser = _pendingUserId ?? _lastKnownUserId;
+        final resyncOfflineOcr = _pendingIncludeOfflineOcrQueue;
+        _pendingResync = false;
+        _pendingDeviceId = null;
+        _pendingUserId = null;
+        _pendingIncludeOfflineOcrQueue = false;
+        if (mounted && state.isOnline && !state.isSyncing) {
+          Future.microtask(() {
+            if (mounted && state.isOnline && !state.isSyncing) {
+              syncNow(
+                deviceId: resyncDevice,
+                userId: resyncUser,
+                includeOfflineOcrQueue: resyncOfflineOcr,
+              );
+            }
+          });
+        }
+      }
     }
   }
 
@@ -341,7 +375,7 @@ final syncStateProvider = StateNotifierProvider<SyncViewModel, SyncState>((ref) 
 
   // Create SSE service that triggers instant sync on server events
   final initialDeviceId =
-      SessionService.current?.getRegisteredDeviceId() ?? 'dev-local';
+      SessionService.current?.getEffectiveDeviceId() ?? 'dev-local';
   late final SyncViewModel vm;
   final sseService = SseSyncService(
     apiService: HttpCentralApiService(),

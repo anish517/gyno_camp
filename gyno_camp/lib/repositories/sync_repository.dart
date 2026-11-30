@@ -14,6 +14,7 @@ import '../models/lookup_item_model.dart';
 import '../models/patient_model.dart';
 import '../models/sync_payload_model.dart';
 import 'audit_repository.dart';
+import 'patient_repository.dart';
 
 abstract class ISyncRepository {
   Future<Map<String, int>> getPendingCounts();
@@ -82,6 +83,7 @@ class SyncRepository implements ISyncRepository {
   Future<SyncPushResponse> pushDelta({required String deviceId, required String userId}) async {
     final db = await _databaseService.database;
     final lastSynced = await getLastSyncedAt();
+    final lastSyncedUtc = lastSynced?.toUtc();
 
     // 1. Fetch unsynced patients
     final patientRows = await db.query(
@@ -99,47 +101,31 @@ class SyncRepository implements ISyncRepository {
     );
     final visits = visitRows.map((r) => ClinicalVisitModel.fromMap(r)).toList();
 
-    // 3. Fetch modified camps since last sync (R2 & R4 fix: avoid pushing full camp table every cycle)
+    // 3. Fetch modified camps since last sync (compare UTC instants in Dart to
+    // avoid lexical SQLite string mismatches across local/UTC ISO timestamps).
     // Exclude any locally or remotely tombstoned camp IDs so deleted camps are never pushed back.
     final deletedCampIds = await _databaseService.getDeletedCampIds(db);
-    final List<CampModel> camps;
-    if (lastSynced != null) {
-      final iso = lastSynced.toIso8601String();
-      final campRows = await db.query(
-        DatabaseTables.tableCamps,
-        where: 'updated_at > ? OR created_at > ?',
-        whereArgs: [iso, iso],
-      );
-      camps = campRows
-          .map((r) => CampModel.fromMap(r))
-          .where((c) => !deletedCampIds.contains(c.id))
-          .toList();
-    } else {
-      final campRows = await db.query(DatabaseTables.tableCamps);
-      camps = campRows
-          .map((r) => CampModel.fromMap(r))
-          .where((c) => !deletedCampIds.contains(c.id))
-          .toList();
-    }
+    final campRows = await db.query(DatabaseTables.tableCamps);
+    final camps = campRows
+        .map((r) => CampModel.fromMap(r))
+        .where((c) {
+          if (deletedCampIds.contains(c.id)) return false;
+          if (lastSyncedUtc == null) return true;
+          final campTs = (c.updatedAt ?? c.createdAt).toUtc();
+          return campTs.isAfter(lastSyncedUtc);
+        })
+        .toList();
 
     // 4. Fetch recent unsynced audit logs since last sync (R5 fix)
-    final List<Map<String, dynamic>> logRows;
-    if (lastSynced != null) {
-      logRows = await db.query(
-        DatabaseTables.tableAuditLogs,
-        where: 'timestamp > ?',
-        whereArgs: [lastSynced.toIso8601String()],
-        limit: 50,
-        orderBy: 'timestamp DESC',
-      );
-    } else {
-      logRows = await db.query(
-        DatabaseTables.tableAuditLogs,
-        limit: 50,
-        orderBy: 'timestamp DESC',
-      );
-    }
-    final logs = logRows.map((r) => AuditLogModel.fromMap(r)).toList();
+    final logRows = await db.query(
+      DatabaseTables.tableAuditLogs,
+      limit: 50,
+      orderBy: 'timestamp DESC',
+    );
+    final logs = logRows
+        .map((r) => AuditLogModel.fromMap(r))
+        .where((a) => lastSyncedUtc == null || a.timestamp.toUtc().isAfter(lastSyncedUtc))
+        .toList();
 
     // 5. Fetch unsynced lookup items (medicines, diagnoses, chief complaints, reasons for visit)
     final lookupRows = await db.query(
@@ -193,7 +179,7 @@ class SyncRepository implements ISyncRepository {
 
     final payload = SyncPushPayload(
       deviceId: deviceId,
-      generatedAt: DateTime.now(),
+      generatedAt: DateTime.now().toUtc(),
       camps: camps,
       patients: patients,
       clinicalVisits: visits,
@@ -208,7 +194,11 @@ class SyncRepository implements ISyncRepository {
 
     // 8. Update local SQLite records to synced (and cascade any server-reassigned Token IDs)
     if (response.success) {
-      final syncIso = response.serverTimestamp.toIso8601String();
+      final syncIso = (response.hasAuthoritativeServerTimestamp
+              ? response.serverTimestamp
+              : DateTime.now())
+          .toUtc()
+          .toIso8601String();
       await db.transaction((txn) async {
         final batch = txn.batch();
 
@@ -300,11 +290,17 @@ class SyncRepository implements ISyncRepository {
 
   @override
   Future<SyncPullResponse> pullDelta({required String deviceId, required String userId}) async {
+    await PatientRepository.waitForPendingPushes();
     final db = await _databaseService.database;
+    await _ensureCursorMigrated(db);
 
-    final lastSynced = await getLastSyncedAt();
+    final pullStartedUtc = DateTime.now().toUtc();
+    final cursor = await _getServerSyncCursor(db) ?? await getLastSyncedAt();
+    // Apply a 60-second safety overlap window so minor device/server clock
+    // skew never skips remote updates committed around the last sync instant.
+    final sinceUtc = cursor?.toUtc().subtract(const Duration(seconds: 60));
     final response = await _centralApiService.pullDelta(
-      since: lastSynced,
+      since: sinceUtc,
       deviceId: deviceId,
     );
 
@@ -566,7 +562,7 @@ class SyncRepository implements ISyncRepository {
           }
         }
 
-        final pullSyncIso = DateTime.now().toIso8601String();
+        final pullSyncIso = pullStartedUtc.toIso8601String();
         if (syncedOrgName != null) {
           batch.insert(
             DatabaseTables.tableMetadata,
@@ -607,14 +603,18 @@ class SyncRepository implements ISyncRepository {
           }
         }
 
-        // 5. Upsert patients from central cloud (R1 fix: guard local unsynced edits, auto-bump offline token collisions)
+        // 5. Upsert patients from central cloud (R1 fix: guard local unsynced/in-flight edits, auto-bump offline token collisions)
         for (final patient in response.patients) {
           if (allDeletedCampIds.contains(patient.campId)) continue;
           if (locallyDeletedPatientIds.contains(patient.id)) continue;
 
           final existingPat = existingPatientsById[patient.id];
-          if (existingPat != null && (existingPat['is_synced'] as int? ?? 1) == 0) {
-            // Local record has unsynced modifications: do not overwrite with remote copy
+          if ((existingPat != null && (existingPat['is_synced'] as int? ?? 1) == 0) ||
+              PatientRepository.wasModifiedLocallySince(
+                patient.id,
+                pullStartedUtc.subtract(const Duration(seconds: 2)),
+              )) {
+            // Local record has unsynced or concurrent in-flight edits: do not overwrite with remote copy
             continue;
           }
 
@@ -706,8 +706,12 @@ class SyncRepository implements ISyncRepository {
           }
 
           final existingVis = existingVisitsById[visit.id];
-          if (existingVis != null && (existingVis['is_synced'] as int? ?? 1) == 0) {
-            // Local visit has unsynced modifications: do not overwrite with remote copy
+          if ((existingVis != null && (existingVis['is_synced'] as int? ?? 1) == 0) ||
+              PatientRepository.wasModifiedLocallySince(
+                visit.id,
+                pullStartedUtc.subtract(const Duration(seconds: 2)),
+              )) {
+            // Local visit has unsynced or concurrent in-flight edits: do not overwrite with remote copy
             continue;
           }
 
@@ -756,11 +760,64 @@ class SyncRepository implements ISyncRepository {
     return response;
   }
 
+  static const String _metaKeyCursorUtcMigrated = 'sync_cursor_utc_v1';
+  static const String _metaKeyServerSyncCursor = 'server_sync_cursor';
+
+  Future<void> _ensureCursorMigrated(Database db) async {
+    try {
+      final rows = await db.query(
+        DatabaseTables.tableMetadata,
+        where: 'key = ?',
+        whereArgs: [_metaKeyCursorUtcMigrated],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        // Clear any legacy local-timezone last_sync_at that may have caused
+        // PostgreSQL @since::timestamptz to skip updates in UTC+ timezones.
+        await db.delete(
+          DatabaseTables.tableMetadata,
+          where: 'key IN (?, ?)',
+          whereArgs: ['last_sync_at', _metaKeyServerSyncCursor],
+        );
+        await db.insert(
+          DatabaseTables.tableMetadata,
+          {
+            'key': _metaKeyCursorUtcMigrated,
+            'value': 'true',
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    } catch (e) {
+      debugPrint('[SyncRepo] Cursor migration note: $e');
+    }
+  }
+
+  Future<DateTime?> _getServerSyncCursor(Database db) async {
+    try {
+      final rows = await db.query(
+        DatabaseTables.tableMetadata,
+        where: 'key = ?',
+        whereArgs: [_metaKeyServerSyncCursor],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final val = rows.first['value'] as String?;
+        if (val != null) return DateTime.tryParse(val);
+      }
+    } catch (e) {
+      debugPrint('[SyncRepo] Server cursor error: $e');
+    }
+    return null;
+  }
+
   @override
   Future<SyncHistoryItem> executeFullSyncCycle({
     required String deviceId,
     required String userId,
   }) async {
+    await PatientRepository.waitForPendingPushes();
     final cycleStart = DateTime.now();
     try {
       // Step 1: Pull remote deltas from central server first (R3 fix: pull before push)
@@ -783,7 +840,12 @@ class SyncRepository implements ISyncRepository {
       );
 
       _history.insert(0, historyItem);
-      await _persistLastSyncedAt(cycleStart);
+      await _persistLastSyncedAt(
+        cycleStart,
+        authoritativeServerTime: pullRes.hasAuthoritativeServerTimestamp
+            ? pullRes.serverTimestamp.toUtc()
+            : null,
+      );
       return historyItem;
     } catch (e) {
       final failedItem = SyncHistoryItem(
@@ -810,6 +872,7 @@ class SyncRepository implements ISyncRepository {
     // Fall back to persisted value in SQLite (survives app restarts)
     try {
       final db = await _databaseService.database;
+      await _ensureCursorMigrated(db);
       final rows = await db.query(
         DatabaseTables.tableMetadata,
         where: 'key = ?',
@@ -824,19 +887,42 @@ class SyncRepository implements ISyncRepository {
     return null;
   }
 
-  /// Persists the last successful sync timestamp to SQLite metadata.
-  Future<void> _persistLastSyncedAt(DateTime timestamp) async {
+  /// Persists the last successful sync timestamp (in UTC) to SQLite metadata.
+  Future<void> _persistLastSyncedAt(
+    DateTime timestamp, {
+    DateTime? authoritativeServerTime,
+  }) async {
     try {
       final db = await _databaseService.database;
+      await _ensureCursorMigrated(db);
+      final utcIso = timestamp.toUtc().toIso8601String();
       await db.insert(
         DatabaseTables.tableMetadata,
         {
           'key': 'last_sync_at',
-          'value': timestamp.toIso8601String(),
-          'updated_at': timestamp.toIso8601String(),
+          'value': utcIso,
+          'updated_at': utcIso,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      if (authoritativeServerTime != null) {
+        final serverUtcIso = authoritativeServerTime.toUtc().toIso8601String();
+        await db.insert(
+          DatabaseTables.tableMetadata,
+          {
+            'key': _metaKeyServerSyncCursor,
+            'value': serverUtcIso,
+            'updated_at': utcIso,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        await db.delete(
+          DatabaseTables.tableMetadata,
+          where: 'key = ?',
+          whereArgs: [_metaKeyServerSyncCursor],
+        );
+      }
     } catch (e) { debugPrint('[SyncRepo] Metadata error: $e'); }
   }
 }

@@ -327,10 +327,13 @@ class _SyncStatusViewState extends ConsumerState<SyncStatusView> {
                                 : 'Sync Failed',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                           ),
-                          subtitle: Text(
-                            '${item.timestamp.hour}:${item.timestamp.minute.toString().padLeft(2, "0")} • ${item.errorMessage ?? "Success"}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
+                          subtitle: () {
+                            final localTs = item.timestamp.toLocal();
+                            return Text(
+                              '${localTs.hour}:${localTs.minute.toString().padLeft(2, "0")} • ${item.errorMessage ?? "Success"}',
+                              style: const TextStyle(fontSize: 11),
+                            );
+                          }(),
                         );
                       },
                     ),

@@ -1158,6 +1158,8 @@ class GynoCampSyncServer {
             }
           }
 
+          final pushUtcNow = DateTime.now().toUtc().toIso8601String();
+          map['updated_at'] = pushUtcNow;
           _memPatients[id] = map;
           _memDeletedEntities.remove(id);
           if (effectivePatientTokenId.isNotEmpty) {
@@ -1191,14 +1193,14 @@ class GynoCampSyncServer {
                 contact_person, contact_mobile, marital_status, marital_age,
                 reasons_for_visit, consent_treatment, consent_store_medical_info,
                 treatment_level,
-                created_at, created_by_user_id, created_by_device_id, tenant_id, is_synced, synced_at
+                created_at, updated_at, created_by_user_id, created_by_device_id, tenant_id, is_synced, synced_at
               ) VALUES (
                 @id, @patient_id, @camp_id, @camp_code, @intake_date, @first_name, @surname, @age,
                 @spouse_or_father_name, @relationship_type, @mobile, @province, @district, @municipality, @ward,
                 @contact_person, @contact_mobile, @marital_status, @marital_age,
                 @reasons_for_visit, @consent_treatment, @consent_store_medical_info,
                 @treatment_level,
-                @created_at, @created_by_user_id, @created_by_device_id, @tenant_id, 1, NOW()
+                @created_at, NOW(), @created_by_user_id, @created_by_device_id, @tenant_id, 1, NOW()
               )
               ON CONFLICT (id) DO UPDATE SET
                 patient_id = EXCLUDED.patient_id,
@@ -1320,6 +1322,7 @@ class GynoCampSyncServer {
           reassignedPatientIds[id] = candidate;
           map['patient_id'] = candidate;
         }
+        map['updated_at'] = DateTime.now().toUtc().toIso8601String();
         _memPatients[id] = map;
         _memDeletedEntities.remove(id);
         if (effectivePatientTokenId.isNotEmpty) {
@@ -1354,6 +1357,7 @@ class GynoCampSyncServer {
           map['patient_id'] = remappedPid;
         }
       }
+      map['updated_at'] = DateTime.now().toUtc().toIso8601String();
       _memVisits[id] = map;
       _memDeletedEntities.remove(id);
 
@@ -1373,7 +1377,7 @@ class GynoCampSyncServer {
                 attending_nurse_names, primary_nurse_name,
                 treatment_level,
                 anamnesis_date, exam_date, lab_test_date, conclusion_date, treatment_date, outtake_date,
-                created_at, created_by_user_id, tenant_id, is_synced
+                created_at, updated_at, created_by_user_id, tenant_id, is_synced
               ) VALUES (
                 @id, @patient_id, @camp_id, @visit_date, @deliveries, @living_children, @abortions,
                 @anamnesis_json, @uterus_inside, @vulva_remarks, @vagina_remarks, @cervix_remarks,
@@ -1386,7 +1390,7 @@ class GynoCampSyncServer {
                 @attending_nurse_names, @primary_nurse_name,
                 @treatment_level,
                 @anamnesis_date, @exam_date, @lab_test_date, @conclusion_date, @treatment_date, @outtake_date,
-                @created_at, @created_by_user_id, @tenant_id, 1
+                @created_at, NOW(), @created_by_user_id, @tenant_id, 1
               )
               ON CONFLICT (id) DO UPDATE SET
                 patient_id = EXCLUDED.patient_id,
@@ -1579,10 +1583,11 @@ class GynoCampSyncServer {
       }
     }
 
+    final pushServerUtc = DateTime.now().toUtc().toIso8601String();
     request.response.statusCode = HttpStatus.ok;
     request.response.write(jsonEncode({
       'success': true,
-      'server_timestamp': DateTime.now().toIso8601String(),
+      'server_timestamp': pushServerUtc,
       'synced_patient_ids': syncedPatientIds,
       'synced_visit_ids': syncedVisitIds,
       'synced_audit_log_ids': syncedAuditLogIds,
@@ -1604,7 +1609,7 @@ class GynoCampSyncServer {
       'deleted_patients': confirmedDeletedPatientIds.length,
       'deleted_visits': confirmedDeletedVisitIds.length,
       'camps': camps.length,
-      'timestamp': DateTime.now().toIso8601String(),
+      'timestamp': pushServerUtc,
     }, excludeDeviceId: pushDeviceId);
   }
 
@@ -1623,7 +1628,11 @@ class GynoCampSyncServer {
     final visitsList = <Map<String, dynamic>>[];
 
     final hasTenant = tenantId != null && tenantId.isNotEmpty && tenantId != 'global';
-    final hasSince = since != null && since.isNotEmpty;
+    final parsedSinceUtc = (since != null && since.isNotEmpty)
+        ? DateTime.tryParse(since)?.toUtc()
+        : null;
+    final hasSince = parsedSinceUtc != null;
+    final normalizedSinceIso = parsedSinceUtc?.toIso8601String();
 
     if (_isPgConnected && _connection != null) {
       try {
@@ -1645,7 +1654,7 @@ class GynoCampSyncServer {
         }
         if (hasSince) {
           campConditions.add("(updated_at >= @since::timestamptz OR created_at >= @since::timestamptz)");
-          campParams['since'] = since;
+          campParams['since'] = normalizedSinceIso;
         }
         if (campConditions.isNotEmpty) {
           campSql += ' WHERE ${campConditions.join(' AND ')}';
@@ -1737,7 +1746,7 @@ class GynoCampSyncServer {
         }
         if (hasSince) {
           patientConditions.add("(updated_at >= @since::timestamptz OR created_at >= @since::timestamptz)");
-          patientParams['since'] = since;
+          patientParams['since'] = normalizedSinceIso;
         }
         if (patientConditions.isNotEmpty) {
           patientSql += ' WHERE ${patientConditions.join(' AND ')}';
@@ -1807,7 +1816,7 @@ class GynoCampSyncServer {
         }
         if (hasSince) {
           visitConditions.add("(updated_at >= @since::timestamptz OR created_at >= @since::timestamptz)");
-          visitParams['since'] = since;
+          visitParams['since'] = normalizedSinceIso;
         }
         if (visitConditions.isNotEmpty) {
           visitSql += ' WHERE ${visitConditions.join(' AND ')}';
@@ -1951,10 +1960,19 @@ class GynoCampSyncServer {
     });
 
     // Merge in-memory records only if PostgreSQL is not connected
+    bool matchesInMemorySince(Map<String, dynamic> record) {
+      if (parsedSinceUtc == null) return true;
+      final upd = DateTime.tryParse(record['updated_at']?.toString() ?? '')?.toUtc();
+      final crt = DateTime.tryParse(record['created_at']?.toString() ?? '')?.toUtc();
+      if (upd != null && !upd.isBefore(parsedSinceUtc)) return true;
+      if (crt != null && !crt.isBefore(parsedSinceUtc)) return true;
+      return upd == null && crt == null;
+    }
+
     if (!_isPgConnected) {
       if (campsList.isEmpty) {
         final activeMemCamps = _memCamps.values.where(
-          (c) => !deletedCampIds.contains(c['id']?.toString() ?? ''),
+          (c) => !deletedCampIds.contains(c['id']?.toString() ?? '') && matchesInMemorySince(c),
         );
         campsList.addAll(
           hasTenant
@@ -1969,10 +1987,12 @@ class GynoCampSyncServer {
         usersList.addAll(hasTenant ? _memUsers.values.where((u) => u['tenant_id'] == tenantId || u['tenant_id'] == 'tenant_default' || u['tenant_id'] == 'global') : _memUsers.values);
       }
       if (patientsList.isEmpty) {
-        patientsList.addAll(hasTenant ? _memPatients.values.where((p) => p['tenant_id'] == tenantId || p['tenant_id'] == 'tenant_default' || p['tenant_id'] == 'global') : _memPatients.values);
+        final activeMemPatients = _memPatients.values.where(matchesInMemorySince);
+        patientsList.addAll(hasTenant ? activeMemPatients.where((p) => p['tenant_id'] == tenantId || p['tenant_id'] == 'tenant_default' || p['tenant_id'] == 'global') : activeMemPatients);
       }
       if (visitsList.isEmpty) {
-        visitsList.addAll(hasTenant ? _memVisits.values.where((v) => v['tenant_id'] == tenantId || v['tenant_id'] == 'tenant_default' || v['tenant_id'] == 'global') : _memVisits.values);
+        final activeMemVisits = _memVisits.values.where(matchesInMemorySince);
+        visitsList.addAll(hasTenant ? activeMemVisits.where((v) => v['tenant_id'] == tenantId || v['tenant_id'] == 'tenant_default' || v['tenant_id'] == 'global') : activeMemVisits);
       }
       if (lookupList.isEmpty) {
         final activeMem = _memLookups.values.where((l) => (l['is_deleted'] ?? 0) == 0);
@@ -1983,7 +2003,7 @@ class GynoCampSyncServer {
     request.response.statusCode = HttpStatus.ok;
     request.response.write(jsonEncode({
       'success': true,
-      'server_timestamp': DateTime.now().toIso8601String(),
+      'server_timestamp': DateTime.now().toUtc().toIso8601String(),
       'camps': campsList,
       'users': usersList,
       'lookup_items': lookupList,
@@ -3749,6 +3769,7 @@ class GynoCampSyncServer {
     final deviceId = request.uri.queryParameters['deviceId'] ?? 'unknown';
     print('→ SSE client connected: deviceId=$deviceId');
 
+    request.response.bufferOutput = false;
     request.response.headers.set('Content-Type', 'text/event-stream; charset=utf-8');
     request.response.headers.set('Cache-Control', 'no-cache, no-transform');
     request.response.headers.set('Connection', 'keep-alive');
@@ -3757,7 +3778,7 @@ class GynoCampSyncServer {
     request.response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
 
     // Send initial heartbeat
-    request.response.write('event: connected\ndata: {"status":"connected","server_time":"${DateTime.now().toIso8601String()}"}\n\n');
+    request.response.write('event: connected\ndata: {"status":"connected","server_time":"${DateTime.now().toUtc().toIso8601String()}"}\n\n');
 
     final client = _SseClient(deviceId: deviceId, response: request.response);
     _sseClients.add(client);
@@ -3766,7 +3787,7 @@ class GynoCampSyncServer {
     final heartbeat = Stream.periodic(const Duration(seconds: 15), (count) => count);
     final heartbeatSub = heartbeat.listen((_) {
       try {
-        request.response.write('event: heartbeat\ndata: {"time":"${DateTime.now().toIso8601String()}"}\n\n');
+        request.response.write('event: heartbeat\ndata: {"time":"${DateTime.now().toUtc().toIso8601String()}"}\n\n');
       } catch (_) {
         // Client disconnected
       }

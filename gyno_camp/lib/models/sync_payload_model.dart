@@ -5,6 +5,13 @@ import 'lookup_item_model.dart';
 import 'patient_model.dart';
 import 'user_model.dart';
 
+bool _hasExplicitTimezoneOffset(Object? raw) {
+  if (raw == null) return false;
+  final s = raw.toString().trim();
+  if (s.isEmpty) return false;
+  return RegExp(r'(?:Z|[+-]\d{2}:?\d{2})$').hasMatch(s);
+}
+
 class SyncPushPayload {
   final String deviceId;
   final DateTime generatedAt;
@@ -50,7 +57,7 @@ class SyncPushPayload {
   Map<String, dynamic> toMap() {
     return {
       'device_id': deviceId,
-      'generated_at': generatedAt.toIso8601String(),
+      'generated_at': generatedAt.toUtc().toIso8601String(),
       'tenant_id': tenantId,
       'camps': camps.map((c) => c.toMap()).toList(),
       'patients': patients.map((p) => p.toMap()).toList(),
@@ -102,6 +109,7 @@ class SyncPushPayload {
 class SyncPushResponse {
   final bool success;
   final DateTime serverTimestamp;
+  final bool hasAuthoritativeServerTimestamp;
   final List<String> syncedPatientIds;
   final List<String> syncedVisitIds;
   final List<String> syncedAuditLogIds;
@@ -115,6 +123,7 @@ class SyncPushResponse {
   const SyncPushResponse({
     required this.success,
     required this.serverTimestamp,
+    this.hasAuthoritativeServerTimestamp = false,
     this.syncedPatientIds = const [],
     this.syncedVisitIds = const [],
     this.syncedAuditLogIds = const [],
@@ -129,7 +138,7 @@ class SyncPushResponse {
   Map<String, dynamic> toMap() {
     return {
       'success': success,
-      'server_timestamp': serverTimestamp.toIso8601String(),
+      'server_timestamp': serverTimestamp.toUtc().toIso8601String(),
       'synced_patient_ids': syncedPatientIds,
       'synced_visit_ids': syncedVisitIds,
       'synced_audit_log_ids': syncedAuditLogIds,
@@ -152,9 +161,11 @@ class SyncPushResponse {
         }
       });
     }
+    final rawServerTs = map['server_timestamp'] as String?;
     return SyncPushResponse(
       success: map['success'] as bool? ?? false,
-      serverTimestamp: DateTime.tryParse(map['server_timestamp'] as String? ?? '') ?? DateTime.now(),
+      serverTimestamp: DateTime.tryParse(rawServerTs ?? '') ?? DateTime.now().toUtc(),
+      hasAuthoritativeServerTimestamp: _hasExplicitTimezoneOffset(rawServerTs),
       syncedPatientIds: List<String>.from(map['synced_patient_ids'] as List? ?? []),
       syncedVisitIds: List<String>.from(map['synced_visit_ids'] as List? ?? []),
       syncedAuditLogIds: List<String>.from(map['synced_audit_log_ids'] as List? ?? []),
@@ -175,6 +186,7 @@ class SyncPushResponse {
 class SyncPullResponse {
   final bool success;
   final DateTime serverTimestamp;
+  final bool hasAuthoritativeServerTimestamp;
   final List<CampModel> camps;
   final List<LookupItemModel> lookupItems;
   final List<UserModel> users;
@@ -190,6 +202,7 @@ class SyncPullResponse {
   const SyncPullResponse({
     required this.success,
     required this.serverTimestamp,
+    this.hasAuthoritativeServerTimestamp = false,
     this.camps = const [],
     this.lookupItems = const [],
     this.users = const [],
@@ -206,7 +219,7 @@ class SyncPullResponse {
   Map<String, dynamic> toMap() {
     return {
       'success': success,
-      'server_timestamp': serverTimestamp.toIso8601String(),
+      'server_timestamp': serverTimestamp.toUtc().toIso8601String(),
       'camps': camps.map((c) => c.toMap()).toList(),
       'lookup_items': lookupItems.map((l) => l.toMap()).toList(),
       'users': users.map((u) => u.toMap()).toList(),
@@ -222,9 +235,11 @@ class SyncPullResponse {
   }
 
   factory SyncPullResponse.fromMap(Map<String, dynamic> map) {
+    final rawServerTs = map['server_timestamp'] as String?;
     return SyncPullResponse(
       success: map['success'] as bool? ?? false,
-      serverTimestamp: DateTime.tryParse(map['server_timestamp'] as String? ?? '') ?? DateTime.now(),
+      serverTimestamp: DateTime.tryParse(rawServerTs ?? '') ?? DateTime.now().toUtc(),
+      hasAuthoritativeServerTimestamp: _hasExplicitTimezoneOffset(rawServerTs),
       camps: (map['camps'] as List<dynamic>?)
               ?.map((c) => CampModel.fromMap(c as Map<String, dynamic>))
               .toList() ??

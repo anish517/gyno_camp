@@ -179,8 +179,8 @@ class CampModel {
       'show_doctor_on_forms': showDoctorOnForms ? 1 : 0,
       'nurse_names': nurseNames.join(','),
       'show_nurse_on_forms': showNurseOnForms ? 1 : 0,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt?.toUtc().toIso8601String(),
     };
   }
 

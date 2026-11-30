@@ -83,6 +83,40 @@ class PatientRepository implements IPatientRepository {
   final bool _enableCentralSync;
   final Uuid _uuid = const Uuid();
 
+  static final Set<Future<void>> _inFlightPushes = {};
+  static final Map<String, DateTime> _recentLocalMutationsUtc = {};
+
+  static void _trackPush(Future<void> future) {
+    _inFlightPushes.add(future);
+    future.whenComplete(() => _inFlightPushes.remove(future));
+  }
+
+  /// Waits for any in-flight fire-and-forget central sync pushes started by
+  /// [PatientRepository] so a subsequent pull cannot race and overwrite fresh edits.
+  static Future<void> waitForPendingPushes() async {
+    while (_inFlightPushes.isNotEmpty) {
+      await Future.wait(List<Future<void>>.from(_inFlightPushes));
+    }
+  }
+
+  static void _markLocalMutation(String entityId) {
+    final clean = entityId.trim();
+    if (clean.isEmpty) return;
+    final nowUtc = DateTime.now().toUtc();
+    _recentLocalMutationsUtc[clean] = nowUtc;
+    if (_recentLocalMutationsUtc.length > 200) {
+      final cutoff = nowUtc.subtract(const Duration(minutes: 10));
+      _recentLocalMutationsUtc.removeWhere((_, ts) => ts.isBefore(cutoff));
+    }
+  }
+
+  /// True when this device modified [entityId] locally on or after [utcThreshold].
+  static bool wasModifiedLocallySince(String entityId, DateTime utcThreshold) {
+    final ts = _recentLocalMutationsUtc[entityId.trim()];
+    if (ts == null) return false;
+    return !ts.isBefore(utcThreshold);
+  }
+
   PatientRepository({
     DatabaseService? databaseService,
     AuditRepository? auditRepository,
@@ -176,11 +210,12 @@ class PatientRepository implements IPatientRepository {
     final newPatient = patient.copyWith(
       id: patient.id.isEmpty ? _uuid.v4() : patient.id,
       patientId: finalPatientId,
-      createdAt: DateTime.now(),
+      createdAt: DateTime.now().toUtc(),
       createdByUserId: createdByUserId,
       createdByDeviceId: deviceId,
     );
 
+    _markLocalMutation(newPatient.id);
     await db.insert(
       DatabaseTables.tablePatients,
       newPatient.toMap(),
@@ -189,7 +224,9 @@ class PatientRepository implements IPatientRepository {
 
     // Auto-push to central server immediately (fire-and-forget) unless batched by caller
     if (_enableCentralSync && pushToServer) {
-      unawaited(_pushSyncDelta(deviceId: deviceId, patients: [newPatient]));
+      final pushFuture = _pushSyncDelta(deviceId: deviceId, patients: [newPatient]);
+      _trackPush(pushFuture);
+      unawaited(pushFuture);
     }
 
     // Increment camp patient count
@@ -224,27 +261,33 @@ class PatientRepository implements IPatientRepository {
   }) async {
     final db = await _databaseService.database;
 
-    // Look up previous patient_id by UUID so if the Token ID was edited on Page 1,
-    // we also update clinical_visits.patient_id to prevent orphaned clinical visits.
+    // Look up previous patient_id and treatment_level by UUID so if the Token ID or
+    // Consultation Level was edited on Page 1, we cascade and sync clinical_visits too.
     String? oldPatientId;
+    String? oldTreatmentLevel;
     if (patient.id.isNotEmpty) {
       final prevRows = await db.query(
         DatabaseTables.tablePatients,
-        columns: ['patient_id'],
+        columns: ['patient_id', 'treatment_level'],
         where: 'id = ?',
         whereArgs: [patient.id],
         limit: 1,
       );
       if (prevRows.isNotEmpty) {
         oldPatientId = prevRows.first['patient_id'] as String?;
+        oldTreatmentLevel = PatientModel.normalizeTreatmentLevel(
+          prevRows.first['treatment_level'] as String?,
+        );
       }
     }
 
+    final nowUtc = DateTime.now().toUtc();
     final updatedPatient = patient.copyWith(
-      updatedAt: DateTime.now(),
+      updatedAt: nowUtc,
       isSynced: false,
     );
 
+    _markLocalMutation(updatedPatient.id);
     await db.update(
       DatabaseTables.tablePatients,
       updatedPatient.toMap(),
@@ -258,8 +301,8 @@ class PatientRepository implements IPatientRepository {
 
     if (tokenChanged) {
       await db.rawUpdate(
-        'UPDATE ${DatabaseTables.tableClinicalVisits} SET patient_id = ?, is_synced = 0 WHERE patient_id = ? COLLATE NOCASE OR patient_id = ?',
-        [updatedPatient.patientId.trim(), oldPatientId.trim(), updatedPatient.id],
+        'UPDATE ${DatabaseTables.tableClinicalVisits} SET patient_id = ?, updated_at = ?, is_synced = 0 WHERE patient_id = ? COLLATE NOCASE OR patient_id = ?',
+        [updatedPatient.patientId.trim(), nowUtc.toIso8601String(), oldPatientId.trim(), updatedPatient.id],
       );
       try {
         await db.rawUpdate(
@@ -276,28 +319,40 @@ class PatientRepository implements IPatientRepository {
 
     // Synchronize normalized treatment_level to clinical_visits as well if present
     final normTreatment = PatientModel.normalizeTreatmentLevel(updatedPatient.treatmentLevel);
+    final treatmentChanged = normTreatment != null && normTreatment != oldTreatmentLevel;
     if (normTreatment != null) {
       await db.rawUpdate(
-        'UPDATE ${DatabaseTables.tableClinicalVisits} SET treatment_level = ? WHERE patient_id = ? COLLATE NOCASE OR patient_id = ?',
-        [normTreatment, updatedPatient.patientId, updatedPatient.id],
+        treatmentChanged
+            ? 'UPDATE ${DatabaseTables.tableClinicalVisits} SET treatment_level = ?, updated_at = ?, is_synced = 0 WHERE (patient_id = ? COLLATE NOCASE OR patient_id = ?) AND COALESCE(is_follow_up, 0) = 0'
+            : 'UPDATE ${DatabaseTables.tableClinicalVisits} SET treatment_level = ? WHERE (patient_id = ? COLLATE NOCASE OR patient_id = ?) AND COALESCE(is_follow_up, 0) = 0',
+        treatmentChanged
+            ? [normTreatment, nowUtc.toIso8601String(), updatedPatient.patientId, updatedPatient.id]
+            : [normTreatment, updatedPatient.patientId, updatedPatient.id],
       );
     }
 
-    // Auto-push updated patient (and its clinical visits if Token ID changed) to central server immediately
+    // Auto-push updated patient (and affected clinical visits) to central server immediately
     if (_enableCentralSync && pushToServer) {
-      final visitsToPush = tokenChanged
-          ? await getClinicalVisits(
-              updatedPatient.patientId,
-              patientUuid: updatedPatient.id,
-            )
-          : const <ClinicalVisitModel>[];
-      unawaited(
-        _pushSyncDelta(
-          deviceId: deviceId,
-          patients: [updatedPatient],
-          clinicalVisits: visitsToPush,
-        ),
+      List<ClinicalVisitModel> visitsToPush = const <ClinicalVisitModel>[];
+      if (tokenChanged || treatmentChanged) {
+        final allVisits = await getClinicalVisits(
+          updatedPatient.patientId,
+          patientUuid: updatedPatient.id,
+        );
+        visitsToPush = tokenChanged
+            ? allVisits
+            : allVisits.where((v) => !v.isFollowUp).toList();
+        for (final v in visitsToPush) {
+          _markLocalMutation(v.id);
+        }
+      }
+      final pushFuture = _pushSyncDelta(
+        deviceId: deviceId,
+        patients: [updatedPatient],
+        clinicalVisits: visitsToPush,
       );
+      _trackPush(pushFuture);
+      unawaited(pushFuture);
     }
 
     // Audit log update
@@ -335,11 +390,15 @@ class PatientRepository implements IPatientRepository {
     required String deviceId,
   }) async {
     if (!_enableCentralSync) return;
-    await _pushSyncDelta(
+    _markLocalMutation(patient.id);
+    _markLocalMutation(visit.id);
+    final pushFuture = _pushSyncDelta(
       deviceId: deviceId,
       patients: [patient],
       clinicalVisits: [visit],
     );
+    _trackPush(pushFuture);
+    await pushFuture;
   }
 
   /// Fire-and-forget / batched push of patients and/or clinical visits to central sync.
@@ -358,14 +417,18 @@ class PatientRepository implements IPatientRepository {
       }
       final payload = SyncPushPayload(
         deviceId: deviceId,
-        generatedAt: DateTime.now(),
+        generatedAt: DateTime.now().toUtc(),
         patients: patients,
         clinicalVisits: clinicalVisits,
       );
       final response = await apiService.pushDelta(payload);
       if (response.success) {
         final db = await _databaseService.database;
-        final syncedAtIso = DateTime.now().toIso8601String();
+        final syncedAtIso = (response.hasAuthoritativeServerTimestamp
+                ? response.serverTimestamp
+                : DateTime.now())
+            .toUtc()
+            .toIso8601String();
         if (response.reassignedPatientIds.isNotEmpty) {
           for (final entry in response.reassignedPatientIds.entries) {
             final patUuid = entry.key.trim();
@@ -697,7 +760,7 @@ class PatientRepository implements IPatientRepository {
     final db = await _databaseService.database;
     final isUpdate = visit.id.isNotEmpty;
     final visitId = isUpdate ? visit.id : _uuid.v4();
-    final now = DateTime.now();
+    final nowUtc = DateTime.now().toUtc();
 
     final newVisit = visit.copyWith(
       id: visitId,
@@ -709,31 +772,63 @@ class PatientRepository implements IPatientRepository {
       attendingNurseNames: visit.attendingNurseNames.isNotEmpty
           ? visit.attendingNurseNames
           : (visit.primaryNurseName != null && visit.primaryNurseName!.trim().isNotEmpty ? [visit.primaryNurseName!.trim()] : const []),
-      createdAt: isUpdate ? visit.createdAt : now,
-      updatedAt: now,
+      createdAt: isUpdate ? visit.createdAt : nowUtc,
+      updatedAt: nowUtc,
       createdByUserId: createdByUserId,
       isSynced: false,
     );
 
+    _markLocalMutation(newVisit.id);
     await db.insert(
       DatabaseTables.tableClinicalVisits,
       newVisit.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
 
+    PatientModel? updatedPatientForPush;
     if (!newVisit.isFollowUp &&
         newVisit.treatmentLevel != null &&
         newVisit.treatmentLevel!.trim().isNotEmpty) {
       final normTreatment = PatientModel.normalizeTreatmentLevel(newVisit.treatmentLevel) ?? newVisit.treatmentLevel!.trim();
-      await db.rawUpdate(
-        'UPDATE ${DatabaseTables.tablePatients} SET treatment_level = ? WHERE patient_id = ? COLLATE NOCASE OR id = ?',
-        [normTreatment, newVisit.patientId, newVisit.patientId],
+      final patRows = await db.query(
+        DatabaseTables.tablePatients,
+        where: 'patient_id = ? COLLATE NOCASE OR id = ?',
+        whereArgs: [newVisit.patientId, newVisit.patientId],
+        limit: 1,
       );
+      if (patRows.isNotEmpty) {
+        final existingPat = PatientModel.fromMap(patRows.first);
+        final existingNorm = PatientModel.normalizeTreatmentLevel(existingPat.treatmentLevel);
+        if (existingNorm != normTreatment) {
+          updatedPatientForPush = existingPat.copyWith(
+            treatmentLevel: normTreatment,
+            updatedAt: nowUtc,
+            isSynced: false,
+          );
+          _markLocalMutation(existingPat.id);
+          await db.update(
+            DatabaseTables.tablePatients,
+            {
+              'treatment_level': normTreatment,
+              'updated_at': nowUtc.toIso8601String(),
+              'is_synced': 0,
+            },
+            where: 'id = ?',
+            whereArgs: [existingPat.id],
+          );
+        }
+      }
     }
 
     // Auto-push to central server immediately (fire-and-forget) unless batched by caller
     if (_enableCentralSync && pushToServer) {
-      unawaited(_pushSyncDelta(deviceId: deviceId, clinicalVisits: [newVisit]));
+      final pushFuture = _pushSyncDelta(
+        deviceId: deviceId,
+        patients: updatedPatientForPush != null ? [updatedPatientForPush] : const [],
+        clinicalVisits: [newVisit],
+      );
+      _trackPush(pushFuture);
+      unawaited(pushFuture);
     }
 
     final detailMap = {

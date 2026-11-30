@@ -9,6 +9,7 @@ import '../../core/constants/clinical_constants.dart';
 import '../../core/constants/nepal_geodata.dart';
 import '../../core/providers/organization_provider.dart';
 import '../../core/services/nepali_localization_service.dart';
+import '../../core/services/session_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -412,13 +413,17 @@ class _PatientRegistrationViewState
       return;
     }
 
+    final effectiveDeviceId = device?.deviceId ??
+        SessionService.current?.getEffectiveDeviceId() ??
+        'dev-local';
+
     if (widget.patientToEdit != null) {
       final updated = await vm.submitUpdate(
         originalPatient: widget.patientToEdit!,
         staffUserId: user?.id ?? 'usr-field',
         staffUserName: user?.name ?? 'Field Nurse',
         staffUserRole: user?.role.toDbString() ?? AppConstants.roleDataTaker,
-        deviceId: device?.deviceId ?? 'dev-field',
+        deviceId: effectiveDeviceId,
       );
 
       if (!mounted) return;
@@ -429,7 +434,7 @@ class _PatientRegistrationViewState
         // Refresh sync badge and trigger immediate sync so edits reach other devices
         ref.read(syncStateProvider.notifier).refreshPendingCounts();
         ref.read(syncStateProvider.notifier).syncNow(
-          deviceId: device?.deviceId ?? 'dev-field',
+          deviceId: effectiveDeviceId,
           userId: user?.id ?? 'usr-field',
         );
 
@@ -464,7 +469,7 @@ class _PatientRegistrationViewState
       staffUserId: user?.id ?? 'usr-field',
       staffUserName: user?.name ?? 'Field Nurse',
       staffUserRole: user?.role.toDbString() ?? AppConstants.roleDataTaker,
-      deviceId: device?.deviceId ?? 'dev-field',
+      deviceId: effectiveDeviceId,
       tenantId: camp.tenantId.isNotEmpty
           ? camp.tenantId
           : (user?.tenantId ?? 'default_tenant'),
@@ -479,7 +484,7 @@ class _PatientRegistrationViewState
       // Refresh sync badge and trigger immediate sync so new patient reaches other devices
       ref.read(syncStateProvider.notifier).refreshPendingCounts();
       ref.read(syncStateProvider.notifier).syncNow(
-        deviceId: device?.deviceId ?? 'dev-field',
+        deviceId: effectiveDeviceId,
         userId: user?.id ?? 'usr-field',
       );
 
