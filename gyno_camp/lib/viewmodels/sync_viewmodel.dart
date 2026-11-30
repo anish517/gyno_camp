@@ -183,6 +183,50 @@ class SyncViewModel extends StateNotifier<SyncState> {
     _sseSyncService?.updateDeviceId(clean);
   }
 
+  /// SSE-triggered pull-only: fetches changes from the server without pushing.
+  ///
+  /// SSE means "another device just pushed data — come pick it up."  Responding
+  /// with a full push+pull cycle (syncNow) causes the server to emit another SSE
+  /// event which triggers another pull+push, creating an infinite loop.
+  /// A pull-only response breaks the cycle: no push → no SSE echo.
+  Future<void> pullNow({
+    required String deviceId,
+    required String userId,
+  }) async {
+    if (!state.isOnline || state.isSyncing) return;
+    state = state.copyWith(isSyncing: true, clearError: true);
+    try {
+      final pullRes = await syncRepository.pullDelta(
+        deviceId: deviceId,
+        userId: userId,
+      );
+      if (!mounted) return;
+      final counts = await syncRepository.getPendingCounts();
+      final lastSync = await syncRepository.getLastSyncedAt();
+      final hist = await syncRepository.getSyncHistory();
+      if (!mounted) return;
+      state = state.copyWith(
+        isSyncing: false,
+        pendingPatientsCount: counts['patients'] ?? 0,
+        pendingVisitsCount: counts['visits'] ?? 0,
+        pendingOfflineScansCount: counts['offline_scans'] ?? 0,
+        pendingTotalCount: counts['total'] ?? 0,
+        lastSyncedAt: lastSync ?? pullRes.serverTimestamp,
+        history: hist,
+      );
+      if (ref != null) {
+        try {
+          ref!.invalidate(patientListProvider);
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('[SyncVM] pullNow error: $e');
+      if (mounted) {
+        state = state.copyWith(isSyncing: false, errorMessage: 'Pull failed: $e');
+      }
+    }
+  }
+
   Future<bool> syncNow({
     required String deviceId,
     required String userId,
@@ -386,12 +430,11 @@ final syncStateProvider = StateNotifierProvider<SyncViewModel, SyncState>((ref) 
     apiService: HttpCentralApiService(),
     deviceId: initialDeviceId,
     onSyncEvent: (eventData) {
-      debugPrint('[SyncVM] SSE event received, triggering instant sync...');
-      vm.syncNow(
-        deviceId: vm.lastKnownDeviceId,
-        userId: vm.lastKnownUserId,
-        triggeredBySse: true,
-      );
+      debugPrint('[SyncVM] SSE event received, triggering pull-only sync...');
+      // Pull-only: SSE means another device pushed data for us to fetch.
+      // Using syncNow (push+pull) here would generate another SSE event and
+      // create an infinite loop.  pullNow fetches without pushing.
+      vm.pullNow(deviceId: vm.lastKnownDeviceId, userId: vm.lastKnownUserId);
     },
   );
 
