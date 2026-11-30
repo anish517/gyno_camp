@@ -853,5 +853,113 @@ void main() {
         await tester.binding.setSurfaceSize(null);
       },
     );
+
+    testWidgets(
+      'Station 1 Anamnesis keeps Section B Reported in Intake badge without auto-checking intake reason or leaking global complaintsDuration onto unticked cards',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1200, 1200));
+
+        final radhaPatient = PatientModel(
+          id: 'pat-00111',
+          patientId: '00111',
+          campId: 'camp-ktm-01',
+          campCode: '111',
+          intakeDate: DateTime(2026, 11, 25),
+          firstName: 'RADHA',
+          surname: 'POUDEL',
+          age: 42,
+          mobile: '9800000111',
+          ward: '02',
+          reasonsForVisit: const ['something hanging out'],
+          createdAt: DateTime(2026, 11, 25),
+          createdByUserId: 'usr-datataker',
+          createdByDeviceId: 'dev-field',
+        );
+
+        fakePatientRepo.lastSavedVisit = ClinicalVisitModel(
+          id: 'vis-00111',
+          patientId: radhaPatient.patientId,
+          campId: radhaPatient.campId,
+          visitDate: DateTime(2026, 11, 25),
+          deliveries: 3,
+          livingChildren: 3,
+          abortions: 0,
+          anamnesisComplaints: const {
+            'clinicalComplaints': ['urine'],
+            'complaintsDuration': '> 1 year',
+            'urine': {
+              'present': true,
+              'active': true,
+              'duration': '> 1 year',
+              'options': ['stress'],
+              'remarks': 'leaks on cough',
+            },
+          },
+          popAnteriorStage: 1,
+          popMiddleStage: 0,
+          popPosteriorStage: 0,
+          highestPopStage: 1,
+          createdAt: DateTime(2026, 11, 25),
+          createdByUserId: 'usr-datataker',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              patientRepositoryProvider.overrideWithValue(fakePatientRepo),
+              lookupRepositoryProvider.overrideWithValue(FakeLookupRepository()),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: ClinicalAssessmentView(patient: radhaPatient),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Section B pill still informs clinician without checking the Station 1 box
+        expect(find.text('Reported in Intake'), findsOneWidget);
+
+        final prolapseTile = tester.widget<CheckboxListTile>(
+          find.ancestor(
+            of: find.text('Something hanging out (पाठेघर खस्ने समस्या)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        final dischargeTile = tester.widget<CheckboxListTile>(
+          find.ancestor(
+            of: find.text('Discharge / Itching (पानी बग्ने / चिलाउने)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        final urineTile = tester.widget<CheckboxListTile>(
+          find.ancestor(
+            of: find.text('Problems passing urine (पिसाब सम्बन्धी समस्या)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+
+        expect(prolapseTile.value, isFalse);
+        expect(dischargeTile.value, isFalse);
+        expect(urineTile.value, isTrue);
+
+        // Only the single active urine complaint expands and displays > 1 year selected
+        final selectedYearChips = tester
+            .widgetList<ChoiceChip>(find.widgetWithText(ChoiceChip, '> 1 year'))
+            .where((c) => c.selected)
+            .toList();
+        expect(selectedYearChips.length, 1);
+
+        final stressChip = tester.widget<FilterChip>(
+          find.ancestor(
+            of: find.textContaining('(stress)'),
+            matching: find.byType(FilterChip),
+          ),
+        );
+        expect(stressChip.selected, isTrue);
+
+        await tester.binding.setSurfaceSize(null);
+      },
+    );
   });
 }

@@ -5671,9 +5671,12 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             {},
                       );
 
-                      final currentDuration =
-                          (item['duration'] as String?) ??
-                          (obs['complaintsDuration'] as String? ?? '');
+                      final rawItemDuration = (item['duration'] as String?)?.trim() ?? '';
+                      final currentDuration = rawItemDuration.isNotEmpty
+                          ? rawItemDuration
+                          : (selectedComplaints.length <= 1
+                              ? (obs['complaintsDuration'] as String? ?? '')
+                              : '');
                       final currentRemarks = (item['remarks'] as String?) ?? '';
 
                       // Extract selected sub-options

@@ -1002,6 +1002,128 @@ void main() {
       expect(visits.first.visitDate.month, 11);
       expect(visits.first.visitDate.day, 20);
     });
+
+    test('commitVerifiedScan preserves POP Stage 1 and never leaks Section B reasonsForVisit or global duration into unrelated Station 1 complaints', () async {
+      final scan = OcrScanResultModel(
+        pageNumber: 0,
+        isDualPage: true,
+        rawText: 'RADHA POUDEL Token 00111',
+        demographics: const {
+          'patientId': '00111',
+          'patientTokenId': '00111',
+          'firstName': 'RADHA',
+          'surname': 'POUDEL',
+          'age': 42,
+          'ward': '02',
+          'reasonsForVisit': ['something hanging out'],
+        },
+        obstetrics: const {
+          'deliveries': 3,
+          'livingChildren': 3,
+          'abortions': 0,
+          'complaintsDuration': '> 1 year',
+          'clinicalComplaints': ['urine'],
+          'complaintDetails': {
+            'urine': {
+              'duration': '> 1 year',
+              'subOptions': ['stress'],
+              'remarks': 'leaks on cough',
+            },
+          },
+        },
+        popStaging: const {
+          'anteriorStage': 1,
+          'middleStage': 0,
+          'posteriorStage': 0,
+          'highestPopStage': 1,
+        },
+        vitals: const {'systolicBp': 118, 'diastolicBp': 78, 'pulseRate': 76},
+        diagnoses: const ['stress incontinence', 'weak pelvic floor muscle'],
+        medications: const [],
+        fieldConfidences: const {'firstName': 0.96, 'popStaging': 0.98},
+        overallConfidence: 0.97,
+        scannedAt: DateTime(2026, 11, 25),
+      );
+
+      final savedPatient = await ocrRepo.commitVerifiedScan(
+        verifiedScan: scan,
+        campId: 'camp-ktm-01',
+        campCode: '111',
+        userId: 'usr-1',
+        userName: 'Staff',
+        userRole: 'DataTaker',
+        deviceId: 'dev-1',
+      );
+      final visit = await patientRepo.getLatestClinicalVisit(
+        savedPatient.patientId,
+        patientUuid: savedPatient.id,
+      );
+
+      expect(savedPatient.reasonsForVisit, equals(['something hanging out']));
+      expect(visit, isNotNull);
+      expect(visit!.popAnteriorStage, 1);
+      expect(visit.popMiddleStage, 0);
+      expect(visit.popPosteriorStage, 0);
+      expect(visit.highestPopStage, 1);
+
+      final anamnesis = visit.anamnesisComplaints;
+      expect(anamnesis['clinicalComplaints'], equals(['urine']));
+      expect(anamnesis.containsKey('prolapse'), isFalse);
+      expect(anamnesis.containsKey('something hanging out'), isFalse);
+      expect(anamnesis.containsKey('something_hanging_out'), isFalse);
+      expect(anamnesis.containsKey('discharge'), isFalse);
+      expect((anamnesis['urine'] as Map)['duration'], '> 1 year');
+      expect((anamnesis['urine'] as Map)['options'], equals(['stress']));
+      expect((anamnesis['urine'] as Map)['remarks'], 'leaks on cough');
+
+      // Multi-complaint scan: a second complaint with no explicit duration must not steal global complaintsDuration
+      final multiScan = OcrScanResultModel(
+        pageNumber: 0,
+        isDualPage: true,
+        rawText: 'Multi complaint scan',
+        demographics: const {
+          'patientId': '00112',
+          'firstName': 'SITA',
+          'surname': 'KARKI',
+          'age': 38,
+          'ward': '01',
+        },
+        obstetrics: const {
+          'deliveries': 2,
+          'livingChildren': 2,
+          'abortions': 0,
+          'complaintsDuration': '> 1 year',
+          'clinicalComplaints': ['urine', 'discharge'],
+          'complaintDetails': {
+            'urine': {'duration': '> 1 year'},
+            'discharge': {'remarks': 'white discharge'},
+          },
+        },
+        popStaging: const {},
+        vitals: const {},
+        diagnoses: const [],
+        medications: const [],
+        fieldConfidences: const {'firstName': 0.96},
+        overallConfidence: 0.96,
+        scannedAt: DateTime(2026, 11, 25),
+      );
+      final savedMulti = await ocrRepo.commitVerifiedScan(
+        verifiedScan: multiScan,
+        campId: 'camp-ktm-01',
+        campCode: '111',
+        userId: 'usr-1',
+        userName: 'Staff',
+        userRole: 'DataTaker',
+        deviceId: 'dev-1',
+      );
+      final multiVisit = await patientRepo.getLatestClinicalVisit(
+        savedMulti.patientId,
+        patientUuid: savedMulti.id,
+      );
+      expect((multiVisit!.anamnesisComplaints['urine'] as Map)['duration'], '> 1 year');
+      expect((multiVisit.anamnesisComplaints['discharge'] as Map)['duration'], '');
+      expect(multiVisit.anamnesisComplaints.containsKey('complaintsDuration'), isFalse);
+    });
   });
 }
 

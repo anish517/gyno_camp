@@ -673,5 +673,31 @@ void main() {
         containsAll(['clotrimazol (canesten)', 'metronidazol', 'ciproflox']),
       );
     });
+
+    test('flags low popStaging confidence when Station 4 highestPopStage conflicts with Station 2 compartments', () async {
+      final mockClient = MockClient((request) async {
+        return proxyOk({
+          'pageNumber': 2,
+          'detectedPage': 2,
+          'popStaging': {
+            'anteriorStage': 0,
+            'middleStage': 0,
+            'posteriorStage': 0,
+            'highestPopStage': 1,
+          },
+          'clinicalNotes': 'No visible prolapse found. Stress incontinence, exercises taught.',
+        });
+      });
+
+      final service = buildService(mockClient);
+      final res = await service.extractFromBytes(
+        File('test_samples/sample_yellow_form_filled_page1.jpg').readAsBytesSync(),
+        pageNumber: 2,
+      );
+
+      expect(res.popStaging['highestPopStage'], 1);
+      expect(res.fieldConfidences['popStaging'], lessThan(0.65));
+      expect(res.fieldConfidences['anteriorStage'], lessThan(0.65));
+    });
   });
 }

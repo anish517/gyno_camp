@@ -856,12 +856,16 @@ class GeminiOcrService {
     final int? ant = parseHandwrittenInt(rawPop['anteriorStage']);
     final int? mid = parseHandwrittenInt(rawPop['middleStage']);
     final int? post = parseHandwrittenInt(rawPop['posteriorStage']);
-    final int? popStageNum = parseHandwrittenInt(rawPop['highestPopStage']) ??
+    final List<int> nonNullCompStages = [?ant, ?mid, ?post];
+    final int? maxCompStage = nonNullCompStages.isNotEmpty
+        ? nonNullCompStages.reduce((a, b) => a > b ? a : b)
+        : null;
+    final int? rawHighestStage = parseHandwrittenInt(rawPop['highestPopStage']) ??
         parseHandwrittenInt(rawPop['highestStage']) ??
-        parseHandwrittenInt(rawPop['stage']) ??
-        (ant != null || mid != null || post != null
-            ? [ant ?? 0, mid ?? 0, post ?? 0].reduce((a, b) => a > b ? a : b)
-            : null);
+        parseHandwrittenInt(rawPop['stage']);
+    final int? popStageNum = rawHighestStage ?? maxCompStage;
+    final bool hasPopStageMismatch =
+        rawHighestStage != null && maxCompStage != null && rawHighestStage != maxCompStage;
 
     final popStaging = <String, dynamic>{
       'anteriorStage': ant,
@@ -918,6 +922,16 @@ class GeminiOcrService {
     obstetrics.forEach(markConf);
     vitals.forEach(markConf);
     popStaging.forEach(markConf);
+    if (hasPopStageMismatch) {
+      // Flag low confidence when Station 4 highest POP stage conflicts with Station 2 compartments
+      // so the verification UI highlights POP Staging for manual confirmation.
+      confidences['popStaging'] = 0.55;
+      for (final popKey in ['anteriorStage', 'middleStage', 'posteriorStage', 'highestPopStage']) {
+        if (popStaging[popKey] != null) {
+          confidences[popKey] = 0.55;
+        }
+      }
+    }
     if (rawDiagnoses.isNotEmpty) confidences['diagnoses'] = 0.95;
     if (rawMeds.isNotEmpty) confidences['medications'] = 0.95;
     if (surgicalRef != null && surgicalRef.isNotEmpty && surgicalRef != 'None') confidences['surgicalReferral'] = 0.95;

@@ -21,6 +21,26 @@ void main() {
     late PdfReportService pdfService;
     late ReportAggregationService aggregationService;
 
+    String decodePdfText(List<int> pdfBytes) {
+      final raw = String.fromCharCodes(pdfBytes);
+      final tokens = <String>[];
+      for (final m in RegExp(r'stream[\r\n]+(.*?)[\r\n]+endstream', dotAll: true).allMatches(raw)) {
+        try {
+          final decompressed = String.fromCharCodes(zlib.decode(m.group(1)!.codeUnits));
+          for (final tj in RegExp(r'\[\(((?:\\.|[^\\)])*)\)\]TJ').allMatches(decompressed)) {
+            tokens.add(
+              tj
+                  .group(1)!
+                  .replaceAll(r'\(', '(')
+                  .replaceAll(r'\)', ')')
+                  .replaceAll(r'\\', r'\'),
+            );
+          }
+        } catch (_) {}
+      }
+      return tokens.join(' ');
+    }
+
     setUp(() {
       pdfService = PdfReportService();
       aggregationService = ReportAggregationService();
@@ -708,26 +728,6 @@ void main() {
     });
 
     test('Dossier and Encounter Slip render distinct Intake and all 6 Station BS dates accurately', () async {
-      String decodePdfText(List<int> pdfBytes) {
-        final raw = String.fromCharCodes(pdfBytes);
-        final tokens = <String>[];
-        for (final m in RegExp(r'stream[\r\n]+(.*?)[\r\n]+endstream', dotAll: true).allMatches(raw)) {
-          try {
-            final decompressed = String.fromCharCodes(zlib.decode(m.group(1)!.codeUnits));
-            for (final tj in RegExp(r'\[\(((?:\\.|[^\\)])*)\)\]TJ').allMatches(decompressed)) {
-              tokens.add(
-                tj
-                    .group(1)!
-                    .replaceAll(r'\(', '(')
-                    .replaceAll(r'\)', ')')
-                    .replaceAll(r'\\', r'\'),
-              );
-            }
-          } catch (_) {}
-        }
-        return tokens.join(' ');
-      }
-
       final camp = CampModel(
         id: 'camp-dates',
         campCode: '0007',
@@ -846,6 +846,85 @@ void main() {
       }
       // Single-visit Encounter Slip has no Section 8, so Calcium + Vit D3 appears strictly once.
       expect('Calcium + Vit D3'.allMatches(decodePdfText(slipBytes)).length, equals(1));
+    });
+
+    test('Patient Dossier PDF keeps Section B reasonsForVisit in Intake Complaints and renders only Station 1 items in Section 2 Structured Clinical Anamnesis', () async {
+      final camp = CampModel(
+        id: 'camp-111',
+        campCode: '111',
+        name: 'Budhanilkantha Camp',
+        province: 'Bagmati',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        ward: '02',
+        venue: 'Health Post',
+        startDate: NepaliDateHelper.toEnglish(NepaliDateTime(2083, 8, 9)),
+        endDate: NepaliDateHelper.toEnglish(NepaliDateTime(2083, 8, 9)),
+        createdAt: DateTime(2026, 11, 25),
+      );
+      final patient = PatientModel(
+        id: 'pat-00111',
+        patientId: '00111',
+        campId: camp.id,
+        campCode: camp.campCode,
+        intakeDate: NepaliDateHelper.toEnglish(NepaliDateTime(2083, 8, 9)),
+        firstName: 'RADHA',
+        surname: 'POUDEL',
+        age: 42,
+        mobile: '9800000111',
+        ward: '02',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        reasonsForVisit: const ['something hanging out'],
+        createdByUserId: 'u1',
+        createdByDeviceId: 'd1',
+        createdAt: DateTime(2026, 11, 25),
+      );
+      final visit = ClinicalVisitModel(
+        id: 'vis-00111',
+        patientId: patient.patientId,
+        campId: camp.id,
+        visitDate: NepaliDateHelper.toEnglish(NepaliDateTime(2083, 8, 9)),
+        deliveries: 3,
+        livingChildren: 3,
+        abortions: 0,
+        anamnesisComplaints: const {
+          'clinicalComplaints': ['urine'],
+          'complaintsDuration': '> 1 year',
+          'urine': {
+            'present': true,
+            'active': true,
+            'duration': '> 1 year',
+            'options': ['stress'],
+            'remarks': 'leaks on cough',
+          },
+        },
+        popAnteriorStage: 1,
+        popMiddleStage: 0,
+        popPosteriorStage: 0,
+        highestPopStage: 1,
+        createdByUserId: 'u1',
+        createdAt: DateTime(2026, 11, 25),
+      );
+
+      final dossierBytes = await pdfService.generateIndividualPatientPdf(
+        patient: patient,
+        visit: visit,
+        camp: camp,
+      );
+      final text = decodePdfText(dossierBytes);
+      expect(text, contains('Intake Complaints: something hanging out'));
+      expect(text, contains('Problems Passing Urine'));
+      expect(text, contains('> 1 year | stress | leaks on cough'));
+      expect(text, isNot(contains('Something Hanging Out')));
+      expect(text, isNot(contains('Discharge / Itching')));
+
+      final prefilledBytes = await pdfService.generatePatientRegistrationFormPdf(
+        camp: camp,
+        patient: patient,
+        visit: visit,
+      );
+      expect(String.fromCharCodes(prefilledBytes.take(5)), equals('%PDF-'));
     });
   });
 }

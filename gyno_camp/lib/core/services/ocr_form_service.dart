@@ -1198,33 +1198,35 @@ class OcrFormService {
       }
       obstetrics['complaintsDuration'] = duration;
 
-      // Correlate with Page 1 intake reasons if complaints list is sparse
-      final reasons = (demographics['reasonsForVisit'] as List?)?.cast<String>() ?? [];
-      if (reasons.any((r) => r.contains('hanging') || r.contains('prolapse')) && !clinicalComplaints.contains('prolapse')) {
-        clinicalComplaints.add('prolapse');
-      }
-      if (reasons.any((r) => r.contains('discharge') || r.contains('itching')) && !clinicalComplaints.contains('discharge')) {
-        clinicalComplaints.add('discharge');
-      }
-      if (reasons.any((r) => r.contains('urine')) && !clinicalComplaints.contains('urine')) {
-        clinicalComplaints.add('urine');
-      }
-      if (reasons.any((r) => r.contains('stool')) && !clinicalComplaints.contains('stool')) {
-        clinicalComplaints.add('stool');
-      }
-      if (reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी')) && !clinicalComplaints.contains('menstrual')) {
-        clinicalComplaints.add('menstrual');
-      }
-      if (reasons.any((r) => r.contains('infertility')) && !clinicalComplaints.contains('infertility')) {
-        clinicalComplaints.add('infertility');
-      }
-      if (reasons.any((r) => r.contains('pain') || r.contains('दुख्ने')) &&
-          !clinicalComplaints.contains('lower_abdomen_pain') &&
-          !clinicalComplaints.contains('lower_back_pain')) {
-        clinicalComplaints.add('lower_abdomen_pain');
-      }
-      if (reasons.any((r) => r.contains('checkup')) && !clinicalComplaints.contains('checkup')) {
-        clinicalComplaints.add('checkup');
+      // Correlate with Page 1 intake reasons ONLY on legacy flat-text scans with no Station 1 grid
+      if (!hasStructuredStation1Grid && clinicalComplaints.isEmpty) {
+        final reasons = (demographics['reasonsForVisit'] as List?)?.cast<String>() ?? [];
+        if (reasons.any((r) => r.contains('hanging') || r.contains('prolapse')) && !clinicalComplaints.contains('prolapse')) {
+          clinicalComplaints.add('prolapse');
+        }
+        if (reasons.any((r) => r.contains('discharge') || r.contains('itching')) && !clinicalComplaints.contains('discharge')) {
+          clinicalComplaints.add('discharge');
+        }
+        if (reasons.any((r) => r.contains('urine')) && !clinicalComplaints.contains('urine')) {
+          clinicalComplaints.add('urine');
+        }
+        if (reasons.any((r) => r.contains('stool')) && !clinicalComplaints.contains('stool')) {
+          clinicalComplaints.add('stool');
+        }
+        if (reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी')) && !clinicalComplaints.contains('menstrual')) {
+          clinicalComplaints.add('menstrual');
+        }
+        if (reasons.any((r) => r.contains('infertility')) && !clinicalComplaints.contains('infertility')) {
+          clinicalComplaints.add('infertility');
+        }
+        if (reasons.any((r) => r.contains('pain') || r.contains('दुख्ने')) &&
+            !clinicalComplaints.contains('lower_abdomen_pain') &&
+            !clinicalComplaints.contains('lower_back_pain')) {
+          clinicalComplaints.add('lower_abdomen_pain');
+        }
+        if (reasons.any((r) => r.contains('checkup')) && !clinicalComplaints.contains('checkup')) {
+          clinicalComplaints.add('checkup');
+        }
       }
 
       obstetrics['clinicalComplaints'] = clinicalComplaints;
