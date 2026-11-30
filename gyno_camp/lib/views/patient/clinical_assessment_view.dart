@@ -78,25 +78,11 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
     return false;
   }
 
-  Map<String, dynamic> _resolveComplaintData(Map<String, dynamic> complaints, String complaintKey) {
-    if (complaints.isEmpty) return const {};
-    if (complaints[complaintKey] is Map && (complaints[complaintKey] as Map).isNotEmpty) {
-      return Map<String, dynamic>.from(complaints[complaintKey] as Map);
-    }
+  List<String> _complaintAliasesFor(String complaintKey) {
     final lowerKey = complaintKey.toLowerCase().trim();
-    if (complaints[lowerKey] is Map && (complaints[lowerKey] as Map).isNotEmpty) {
-      return Map<String, dynamic>.from(complaints[lowerKey] as Map);
-    }
     final withSpaces = lowerKey.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
     final withUnderscores = lowerKey.replaceAll(RegExp(r'[\s\-]+'), '_').trim();
-    if (complaints[withSpaces] is Map && (complaints[withSpaces] as Map).isNotEmpty) {
-      return Map<String, dynamic>.from(complaints[withSpaces] as Map);
-    }
-    if (complaints[withUnderscores] is Map && (complaints[withUnderscores] as Map).isNotEmpty) {
-      return Map<String, dynamic>.from(complaints[withUnderscores] as Map);
-    }
-
-    final List<String> aliases = [];
+    final aliases = <String>{complaintKey, lowerKey, withSpaces, withUnderscores};
     if (lowerKey.contains('prolapse') || lowerKey.contains('hanging') || lowerKey.contains('पाठेघर') || lowerKey.contains('mass')) {
       aliases.addAll(['prolapse', 'something hanging out', 'something_hanging_out']);
     } else if (lowerKey.contains('discharge') || lowerKey.contains('itching') || lowerKey.contains('स्राव') || lowerKey.contains('चिलाउने')) {
@@ -118,8 +104,35 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
     } else if (lowerKey.contains('checkup') || lowerKey.contains('जाँच')) {
       aliases.addAll(['checkup']);
     }
+    return aliases.where((a) => a.isNotEmpty).toList();
+  }
 
-    for (final a in aliases) {
+  List<String> _clinicalComplaintsList(Map<String, dynamic> complaints) {
+    final raw = complaints['clinicalComplaints'] ?? complaints['clinical_complaints'];
+    if (raw is! List) return const [];
+    return raw.map((e) => e?.toString().trim() ?? '').where((e) => e.isNotEmpty).toList();
+  }
+
+  bool _isInClinicalComplaintsList(Map<String, dynamic> complaints, String complaintKey) {
+    final list = _clinicalComplaintsList(complaints);
+    if (list.isEmpty) return false;
+    final aliases = _complaintAliasesFor(complaintKey).map((a) => a.toLowerCase()).toSet();
+    final keyClean = complaintKey.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    for (final entry in list) {
+      final low = entry.toLowerCase();
+      if (aliases.contains(low)) return true;
+      final clean = low.replaceAll(RegExp(r'[^a-z0-9]'), '');
+      if (keyClean.isNotEmpty && clean.isNotEmpty && (clean == keyClean || clean.contains(keyClean) || keyClean.contains(clean))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Map<String, dynamic> _resolveComplaintData(Map<String, dynamic> complaints, String complaintKey) {
+    if (complaints.isEmpty) return const {};
+    final lowerKey = complaintKey.toLowerCase().trim();
+    for (final a in _complaintAliasesFor(complaintKey)) {
       if (complaints[a] is Map && (complaints[a] as Map).isNotEmpty) {
         return Map<String, dynamic>.from(complaints[a] as Map);
       }
@@ -1144,8 +1157,19 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
     bool isIntakeReason = false,
   }) {
     final complaintData = _resolveComplaintData(state.complaints, complaintKey);
-    final selectedDuration = (complaintData['duration'] as String?)?.trim() ??
-        (state.complaints['complaintsDuration'] as String?)?.trim();
+    final inClinicalList = _isInClinicalComplaintsList(state.complaints, complaintKey);
+    final clinicalList = _clinicalComplaintsList(state.complaints);
+    final rawPerItemDur = (complaintData['duration'] as String?)?.trim();
+    final hasOwnDur = rawPerItemDur != null && rawPerItemDur.isNotEmpty;
+    final isCardExplicitlyPresent =
+        (complaintData['active'] == true) || (complaintData['present'] == true) || inClinicalList;
+    final globalDur = (state.complaints['complaintsDuration'] as String?)?.trim();
+    // Never fall back to global complaintsDuration on inactive cards or multi-complaint scans.
+    final selectedDuration = hasOwnDur
+        ? rawPerItemDur
+        : (isCardExplicitlyPresent && clinicalList.length <= 1 && globalDur != null && globalDur.isNotEmpty
+            ? globalDur
+            : null);
     final rawOptions = complaintData['options'] ??
         complaintData['subOptions'] ??
         complaintData['subOption'];
@@ -1166,13 +1190,15 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
 
     final hasActiveSelections = (complaintData['active'] == true) ||
         (complaintData['present'] == true) ||
-        (selectedDuration != null && selectedDuration.isNotEmpty) ||
+        inClinicalList ||
+        hasOwnDur ||
         selectedOptions.isNotEmpty ||
         currentRemarks.isNotEmpty;
 
+    // Keep Section B ("Reported in Intake") purely informational — never auto-check Station 1!
     final isSelected = _collapsedComplaints.contains(complaintKey)
         ? false
-        : (hasActiveSelections || isIntakeReason || _expandedComplaints.contains(complaintKey));
+        : (hasActiveSelections || _expandedComplaints.contains(complaintKey));
 
     // Yellow Form canonical duration options
     final durationOptions = complaintKey.toLowerCase().contains('infertility')

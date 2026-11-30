@@ -113,7 +113,7 @@ void main() {
       expect(body['generationConfig']['responseMimeType'], 'application/json');
       expect(body['generationConfig']['mediaResolution'], 'MEDIA_RESOLUTION_HIGH');
       expect(body['generationConfig']['maxOutputTokens'], 32768);
-      expect(body['generationConfig']['thinkingConfig'], {'thinkingLevel': 'low'});
+      expect(body['generationConfig']['thinkingConfig'], {'thinkingLevel': 'medium'});
     });
 
     test('retries and fails over when a model returns truncated MAX_TOKENS JSON at HTTP 200', () async {
@@ -290,6 +290,16 @@ void main() {
         expect(prompt, contains('"Anamnesis Date:" -> anamnesisDate'));
         expect(prompt, contains('"anamnesisDate":'));
         expect(prompt, contains('do NOT copy Page 1 "Date / मिति" (intakeDate) into Station 1 "Anamnesis Date:"'));
+      }
+    });
+
+    test('prompt enforces left-to-right POP box indexing and Station 6 clinical-note non-override', () {
+      final proxy = _proxy(MockClient((_) async => _geminiOk('{}')));
+      for (final page in [0, 2]) {
+        final prompt = proxy.buildPrompt(page);
+        expect(prompt, contains('box 1 = stage 0, box 2 = stage 1'));
+        expect(prompt, contains('STRICTLY to the stage label printed to its RIGHT'));
+        expect(prompt, contains('No visible prolapse found.'));
       }
     });
   });

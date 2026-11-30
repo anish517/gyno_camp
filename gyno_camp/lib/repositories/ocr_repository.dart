@@ -769,7 +769,7 @@ class OcrRepository implements IOcrRepository {
     final duration = obs['complaintsDuration'] as String? ?? '';
     final Map<String, dynamic> anamnesisMap = {
       'clinicalComplaints': complaintsList,
-      'complaintsDuration': duration,
+      if (complaintsList.length == 1 && duration.isNotEmpty) 'complaintsDuration': duration,
     };
     final complaintDetails = _safeComplaintDetailsMap(obs['complaintDetails']);
 
@@ -824,9 +824,10 @@ class OcrRepository implements IOcrRepository {
     }
 
     void storeAnamnesisItem(String primaryKey, Map<String, dynamic> itemDetails) {
-      final itemDur = (itemDetails['duration'] as String?)?.isNotEmpty == true
-          ? itemDetails['duration'] as String
-          : duration;
+      final rawItemDur = (itemDetails['duration'] as String?)?.trim() ?? '';
+      final itemDur = rawItemDur.isNotEmpty
+          ? rawItemDur
+          : (complaintsList.length == 1 && complaintDetails.length <= 1 ? duration : '');
       final itemRemarks = (itemDetails['remarks'] as String?) ?? '';
       final rawSub = itemDetails['subOption'] ?? itemDetails['subOptions'] ?? itemDetails['options'];
       final List<String> optionsList = [];
@@ -926,65 +927,15 @@ class OcrRepository implements IOcrRepository {
       }
     }
 
-    // Populate from intake reasons (Section B)
-    final intakeReasons = List<String>.from(demo['reasonsForVisit'] as List? ?? const <String>[]);
-    final syncedClinicalComplaints = <String>{...complaintsList};
-    for (final r in intakeReasons) {
-      final lowerR = r.toLowerCase();
-      final defaultEntry = {'present': true, 'active': true, 'duration': duration, 'options': <String>[], 'subOptions': <String>[], 'subOption': '', 'remarks': ''};
-      if (lowerR.contains('hanging') || lowerR.contains('prolapse')) {
-        anamnesisMap.putIfAbsent('prolapse', () => defaultEntry);
-        anamnesisMap.putIfAbsent('something hanging out', () => defaultEntry);
-        anamnesisMap.putIfAbsent('something_hanging_out', () => defaultEntry);
-        syncedClinicalComplaints.add('prolapse');
-      }
-      if (lowerR.contains('discharge') || lowerR.contains('itching')) {
-        anamnesisMap.putIfAbsent('discharge', () => defaultEntry);
-        anamnesisMap.putIfAbsent('discharge and or itching', () => defaultEntry);
-        anamnesisMap.putIfAbsent('discharge_and_or_itching', () => defaultEntry);
-        anamnesisMap.putIfAbsent('discharge / itching', () => defaultEntry);
-        anamnesisMap.putIfAbsent('discharge___itching', () => defaultEntry);
-        anamnesisMap.putIfAbsent('discharge_itching', () => defaultEntry);
-        syncedClinicalComplaints.add('discharge');
-      }
-      if (lowerR.contains('urine')) {
-        anamnesisMap.putIfAbsent('urine', () => defaultEntry);
-        anamnesisMap.putIfAbsent('problems passing urine', () => defaultEntry);
-        anamnesisMap.putIfAbsent('problems_passing_urine', () => defaultEntry);
-        syncedClinicalComplaints.add('urine');
-      }
-      if (lowerR.contains('back') || lowerR.contains('ढाड') || lowerR.contains('कम्मर')) {
-        anamnesisMap.putIfAbsent('lower_back_pain', () => defaultEntry);
-        anamnesisMap.putIfAbsent('lower back pain', () => defaultEntry);
-        syncedClinicalComplaints.add('lower_back_pain');
-      } else if (lowerR.contains('pain') || lowerR.contains('abdomen') || lowerR.contains('दुख्ने')) {
-        if (!syncedClinicalComplaints.contains('lower_back_pain')) {
-          anamnesisMap.putIfAbsent('lower_abdomen_pain', () => defaultEntry);
-          anamnesisMap.putIfAbsent('lower abdomen pain', () => defaultEntry);
-          syncedClinicalComplaints.add('lower_abdomen_pain');
-        }
-      }
-      if (lowerR.contains('stool')) {
-        anamnesisMap.putIfAbsent('stool', () => defaultEntry);
-        anamnesisMap.putIfAbsent('problems passing stool', () => defaultEntry);
-        anamnesisMap.putIfAbsent('problems_passing_stool', () => defaultEntry);
-        syncedClinicalComplaints.add('stool');
-      }
-      if (lowerR.contains('menstrual')) {
-        anamnesisMap.putIfAbsent('menstrual', () => defaultEntry);
-        anamnesisMap.putIfAbsent('menstrual problem', () => defaultEntry);
-        anamnesisMap.putIfAbsent('menstrual_problem', () => defaultEntry);
-        syncedClinicalComplaints.add('menstrual');
-      }
-      if (lowerR.contains('infertility')) {
-        anamnesisMap.putIfAbsent('infertility', () => defaultEntry);
-        syncedClinicalComplaints.add('infertility');
-      }
-      if (lowerR.contains('checkup')) {
-        anamnesisMap.putIfAbsent('checkup', () => defaultEntry);
-        syncedClinicalComplaints.add('checkup');
-      }
-    }
+    // Keep Station 1 clinicalComplaints strictly scoped to Station 1 complaints extracted from
+    // the form. Page 1 Section B (reasonsForVisit) stays on PatientModel.reasonsForVisit only
+    // and must never fabricate Station 1 anamnesis items or copy another complaint's duration.
+    final syncedClinicalComplaints = <String>{
+      for (final c in complaintsList)
+        if (c.trim().isNotEmpty) c.trim(),
+      for (final entry in complaintDetails.entries)
+        if (entry.value is Map && entry.key.trim().isNotEmpty) entry.key.trim(),
+    };
     anamnesisMap['clinicalComplaints'] = syncedClinicalComplaints.toList();
 
     final defaultMedsLow = ClinicalConstants.defaultMedications.map((m) => m.toLowerCase()).toSet();

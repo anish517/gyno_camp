@@ -176,7 +176,7 @@ class GeminiProxy {
             if (fullFeatures) 'mediaResolution': 'MEDIA_RESOLUTION_HIGH',
             if (fullFeatures)
               'thinkingConfig': {
-                'thinkingLevel': 'low',
+                'thinkingLevel': 'medium',
               },
           },
         });
@@ -515,16 +515,19 @@ PAGE 2 (BACK) — CLINICAL ASSESSMENT & EXAMINATION (STATIONS 2-6):
    - "vagina": [ ] normal checkbox OR handwritten text — report "normal" if normal checkbox is ticked, otherwise handwritten text
    - "cervix": [ ] normal checkbox OR handwritten text — report "normal" if normal checkbox is ticked, otherwise handwritten text
    - "uterus": [ ] normal checkbox OR handwritten text — report "normal" if normal checkbox is ticked, otherwise handwritten text
-   - POP STAGING RULES (CRITICAL CHECKBOX & COLUMN ALIGNMENT):
-     In Station 2 and Station 4, examine the horizontal checkbox rows and their vertical column alignment:
-     Notice every checkbox is placed BEFORE its text label:
-     * "POP anterior wall:": [ ] stage 0  [ ] stage 1  [ ] stage 2  [ ] stage 3 -> report which stage number (0-3) has the checkmark.
-     * "POP middle part:": [ ] stage 0  [ ] stage 1  [ ] stage 2  [ ] stage 3  [ ] stage 4 -> report which stage number (0-4) has the checkmark. Look carefully at which box has the tick.
-     * "POP posterior wall:": [ ] stage 0  [ ] stage 1  [ ] stage 2  [ ] stage 3 -> report which stage number (0-3) has the checkmark. Look carefully at which box has the tick.
-     Verify the vertical column alignment between the rows:
-     - Notice if "POP anterior wall" and "POP middle part" are both checked in the "stage 2" column, report 2 for both (anteriorStage: 2, middleStage: 2).
-     - Notice if "POP posterior wall" is checked in the "stage 1" column (shifted to the left under stage 1), report 1 for posterior wall (posteriorStage: 1), NOT 2!
-     - Report each wall's stage strictly according to its own row's checked box.
+   - POP STAGING RULES (CRITICAL CHECKBOX INDEX, COLUMN ALIGNMENT & NON-OVERRIDE):
+     In Station 2 and Station 4, examine each horizontal checkbox row left-to-right.
+     CRITICAL: Every checkbox belongs STRICTLY to the stage label printed to its RIGHT (never attach a checkmark to the `"stage N"` label printed to its LEFT!):
+     Count checkbox positions 1-based from left to right on each row:
+     * "POP anterior wall:":  box 1 = stage 0, box 2 = stage 1, box 3 = stage 2, box 4 = stage 3 -> report which stage number (0-3) has the checkmark.
+     * "POP middle part:":    box 1 = stage 0, box 2 = stage 1, box 3 = stage 2, box 4 = stage 3, box 5 = stage 4 -> report which stage number (0-4) has the checkmark.
+     * "POP posterior wall:": box 1 = stage 0, box 2 = stage 1, box 3 = stage 2, box 4 = stage 3 -> report which stage number (0-3) has the checkmark.
+     Verify carefully:
+     - Example: If `POP anterior wall` shows `[ ] stage 0  [X] stage 1` (1st box empty, 2nd box marked), report `anteriorStage: 1` (NEVER confuse `[X]` with "stage 0" to its left!).
+     - Even if `POP middle part` and `POP posterior wall` below it have box 1 (`stage 0`) marked, inspect `POP anterior wall` independently — do NOT assume all compartments are 0.
+     - Verify vertical column alignment across rows: if two rows are checked in the "stage 2" column report 2 for both; if another row is checked in the "stage 1" column report 1 for that row.
+     - NEVER ignore or override a checked Station 2 (`POP anterior/middle/posterior`) or Station 4 (`highest POP stage`) box based on `uterus inside: yes` or Station 6 Clinical Notes (e.g. "No visible prolapse found." only means none was visible externally at rest — Stage 1 POP is internal).
+     - Cross-check Station 2 compartment stages against Station 4 `highest POP stage`: if any compartment box is stage 1+ or Station 4 `highest POP stage` is `stage 1`+, re-verify every row's exact checked box index.
 2. Station 3: Point-of-Care Labs, Vitals & ECG / प्रयोगशाला, सूचक तथा ईसीजी:
    - "Lab test Date:" -> labTestDate (format YYYY-MM-DD from boxes [YYYY]-[MM]-[DD] BS, e.g. 2083-07-06)
    - "urine test:" (Checkboxes: [ ] normal  [ ] pos)

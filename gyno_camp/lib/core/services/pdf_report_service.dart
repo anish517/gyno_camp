@@ -6945,12 +6945,15 @@ class PdfReportService {
                       (c) => c.contains('checkup') || c.contains('जाँच'),
                     ));
 
-            final String durVal =
-                (cData?['duration']?.toString() ??
-                        (visitComplaints['complaintsDuration']?.toString() ??
-                            ''))
-                    .toLowerCase()
-                    .trim();
+            final String rawItemDur =
+                cData?['duration']?.toString().trim() ?? '';
+            final String durVal = rawItemDur.isNotEmpty
+                ? rawItemDur.toLowerCase()
+                : ((cData == null && isTicked && complaintsList.length == 1)
+                    ? (visitComplaints['complaintsDuration']?.toString() ?? '')
+                        .toLowerCase()
+                        .trim()
+                    : '');
             final List<String> selOpts = (cData?['options'] is List)
                 ? (cData!['options'] as List)
                       .map((e) => e.toString().toLowerCase().trim())
@@ -7646,11 +7649,12 @@ class PdfReportService {
             bool checked, {
             double? textWidth,
             double bottom = 0.0,
+            double rightSpacing = 6.0,
             bool isExpanded = false,
             double boxSize = 10.8,
             double fontSize = 8.4,
           }) => pw.Padding(
-            padding: pw.EdgeInsets.only(right: 6, bottom: bottom),
+            padding: pw.EdgeInsets.only(right: rightSpacing, bottom: bottom),
             child: pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.center,
               mainAxisSize: isExpanded
@@ -7884,7 +7888,9 @@ class PdfReportService {
                     (s) => cb(
                       'stage $s',
                       visit?.popAnteriorStage == s,
+                      textWidth: 34.0,
                       bottom: 0,
+                      rightSpacing: 8.0,
                       boxSize: 10.5,
                       fontSize: 8.4,
                     ),
@@ -7906,7 +7912,9 @@ class PdfReportService {
                     (s) => cb(
                       'stage $s',
                       visit?.popMiddleStage == s,
+                      textWidth: 34.0,
                       bottom: 0,
+                      rightSpacing: 8.0,
                       boxSize: 10.5,
                       fontSize: 8.4,
                     ),
@@ -7928,7 +7936,9 @@ class PdfReportService {
                     (s) => cb(
                       'stage $s',
                       visit?.popPosteriorStage == s,
+                      textWidth: 34.0,
                       bottom: 0,
+                      rightSpacing: 8.0,
                       boxSize: 10.5,
                       fontSize: 8.4,
                     ),
@@ -8167,6 +8177,7 @@ class PdfReportService {
                       'stage $s',
                       visit?.highestPopStage == s,
                       bottom: 0,
+                      rightSpacing: 8.0,
                       boxSize: 10.5,
                       fontSize: 8.4,
                     ),
