@@ -765,7 +765,10 @@ class OcrRepository implements IOcrRepository {
 
     // 2. Construct Clinical Visit Model
     final rawComplaints = obs['clinicalComplaints'];
-    final List<String> complaintsList = rawComplaints is List ? List<String>.from(rawComplaints) : [];
+    final List<String> complaintsList = rawComplaints is List
+        ? rawComplaints.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+        : [];
+    final bool hasExplicitComplaintsList = rawComplaints is List;
     final duration = obs['complaintsDuration'] as String? ?? '';
     final Map<String, dynamic> anamnesisMap = {
       'clinicalComplaints': complaintsList,
@@ -791,32 +794,7 @@ class OcrRepository implements IOcrRepository {
         return Map<String, dynamic>.from(complaintDetails[withUnderscores] as Map? ?? {});
       }
       for (final entry in complaintDetails.entries) {
-        final ek = entry.key.toLowerCase().trim();
-        if ((ek.contains('prolapse') || ek.contains('hanging')) && (lk.contains('prolapse') || lk.contains('hanging'))) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if ((ek.contains('urine') || ek.contains('micturition')) && (lk.contains('urine') || lk.contains('micturition'))) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if ((ek.contains('discharge') || ek.contains('itching')) && (lk.contains('discharge') || lk.contains('itching'))) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if (ek.contains('stool') && lk.contains('stool')) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if (ek.contains('menstrual') && lk.contains('menstrual')) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if (ek.contains('infertility') && lk.contains('infertility')) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if (ek.contains('abdomen') && lk.contains('abdomen')) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if (ek.contains('back') && lk.contains('back')) {
-          return Map<String, dynamic>.from(entry.value as Map? ?? {});
-        }
-        if (ek.contains('checkup') && lk.contains('checkup')) {
+        if (ClinicalConstants.complaintsReferToSameSymptom(entry.key, lk)) {
           return Map<String, dynamic>.from(entry.value as Map? ?? {});
         }
       }
@@ -854,88 +832,41 @@ class OcrRepository implements IOcrRepository {
         'options': optionsList,
       };
 
-      anamnesisMap[primaryKey] = entryData;
-      final lowerC = primaryKey.toLowerCase().trim();
-      final withSpaces = lowerC.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
-      final withUnderscores = lowerC.replaceAll(RegExp(r'[\s\-]+'), '_').trim();
-      anamnesisMap[lowerC] = entryData;
-      anamnesisMap[withSpaces] = entryData;
-      anamnesisMap[withUnderscores] = entryData;
-
-      if (lowerC.contains('mass') || lowerC.contains('vagina') || lowerC.contains('prolapse') || lowerC.contains('hanging')) {
-        anamnesisMap['prolapse'] = entryData;
-        anamnesisMap['something hanging out'] = entryData;
-        anamnesisMap['something_hanging_out'] = entryData;
-      }
-      if (lowerC.contains('discharge') || lowerC.contains('foul') || lowerC.contains('white') || lowerC.contains('itching')) {
-        anamnesisMap['discharge'] = entryData;
-        anamnesisMap['discharge and or itching'] = entryData;
-        anamnesisMap['discharge_and_or_itching'] = entryData;
-        anamnesisMap['discharge / itching'] = entryData;
-        anamnesisMap['discharge___itching'] = entryData;
-        anamnesisMap['discharge_itching'] = entryData;
-      }
-      if (lowerC.contains('micturition') || lowerC.contains('incontinence') || lowerC.contains('urine')) {
-        anamnesisMap['urine'] = entryData;
-        anamnesisMap['problems passing urine'] = entryData;
-        anamnesisMap['problems_passing_urine'] = entryData;
-      }
-      if (lowerC == 'pain') {
-        anamnesisMap['lower_abdomen_pain'] = entryData;
-        anamnesisMap['lower abdomen pain'] = entryData;
-      }
-      if (lowerC.contains('stool') || lowerC.contains('bowel')) {
-        anamnesisMap['stool'] = entryData;
-        anamnesisMap['problems passing stool'] = entryData;
-        anamnesisMap['problems_passing_stool'] = entryData;
-      }
-      if (lowerC.contains('menstrual')) {
-        anamnesisMap['menstrual'] = entryData;
-        anamnesisMap['menstrual problem'] = entryData;
-        anamnesisMap['menstrual_problem'] = entryData;
-      }
-      if (lowerC.contains('infertility')) {
-        anamnesisMap['infertility'] = entryData;
-      }
-      if (lowerC.contains('abdomen')) {
-        anamnesisMap['lower_abdomen_pain'] = entryData;
-        anamnesisMap['lower abdomen pain'] = entryData;
-      }
-      if (lowerC.contains('back')) {
-        anamnesisMap['lower_back_pain'] = entryData;
-        anamnesisMap['lower back pain'] = entryData;
-      }
-      if (lowerC.contains('checkup')) {
-        anamnesisMap['checkup'] = entryData;
+      for (final alias in ClinicalConstants.complaintDetailAliases(primaryKey)) {
+        anamnesisMap[alias] = entryData;
       }
     }
 
-    // Process all complaints in complaintsList
-    final processedComplaintKeys = <String>{};
+    // Process authoritative checked Station 1 complaints
+    final syncedClinicalComplaints = <String>{};
     for (final c in complaintsList) {
       final details = findDetails(c);
       storeAnamnesisItem(c, details);
-      processedComplaintKeys.add(c.toLowerCase().trim());
+      syncedClinicalComplaints.add(c);
     }
 
-    // Also include any complaint in complaintDetails that may have been missed
-    for (final entry in complaintDetails.entries) {
-      final k = entry.key.toLowerCase().trim();
-      if (!processedComplaintKeys.contains(k) && entry.value is Map) {
+    // Only infer from complaintDetails for legacy payloads that omit clinicalComplaints altogether.
+    // Never resurrect unchecked complaints when an explicit clinicalComplaints list was supplied.
+    if (!hasExplicitComplaintsList) {
+      for (final entry in complaintDetails.entries) {
+        if (entry.value is! Map) continue;
         final val = Map<String, dynamic>.from(entry.value as Map);
-        storeAnamnesisItem(entry.key, val);
+        final hasData = ClinicalConstants.hasMeaningfulComplaintDetail(val) ||
+            val['present'] == true ||
+            val['active'] == true;
+        if (!hasData) continue;
+        final alreadyMatched = syncedClinicalComplaints.any(
+          (c) => ClinicalConstants.complaintsReferToSameSymptom(c, entry.key),
+        );
+        if (!alreadyMatched) {
+          storeAnamnesisItem(entry.key, val);
+          syncedClinicalComplaints.add(entry.key.trim());
+        }
       }
     }
 
-    // Keep Station 1 clinicalComplaints strictly scoped to Station 1 complaints extracted from
-    // the form. Page 1 Section B (reasonsForVisit) stays on PatientModel.reasonsForVisit only
-    // and must never fabricate Station 1 anamnesis items or copy another complaint's duration.
-    final syncedClinicalComplaints = <String>{
-      for (final c in complaintsList)
-        if (c.trim().isNotEmpty) c.trim(),
-      for (final entry in complaintDetails.entries)
-        if (entry.value is Map && entry.key.trim().isNotEmpty) entry.key.trim(),
-    };
+    // Keep Station 1 clinicalComplaints strictly scoped to Station 1 complaints extracted/verified.
+    // Page 1 Section B (reasonsForVisit) stays on PatientModel.reasonsForVisit only.
     anamnesisMap['clinicalComplaints'] = syncedClinicalComplaints.toList();
 
     final defaultMedsLow = ClinicalConstants.defaultMedications.map((m) => m.toLowerCase()).toSet();

@@ -430,6 +430,46 @@ void main() {
       expect(queueVm.state.pendingOfflineQueue.single.isConflict, isTrue);
       expect((await patientRepo.getPatientsByCamp('camp-ktm-01')).length, 2);
     });
+
+    test('toggleClinicalComplaint removes aliases and complaintDetails cleanly when unchecking a complaint', () {
+      vm.state = OcrScanState(
+        scanResult: OcrScanResultModel(
+          pageNumber: 0,
+          isDualPage: true,
+          rawText: 'RADHA POUDEL',
+          demographics: const {
+            'patientId': '00111',
+            'firstName': 'RADHA',
+            'surname': 'POUDEL',
+            'reasonsForVisit': ['something hanging out'],
+          },
+          obstetrics: const {
+            'clinicalComplaints': ['prolapse', 'urine'],
+            'complaintDetails': {
+              'prolapse': {'duration': '', 'remarks': 'test'},
+              'something hanging out': {'duration': '', 'remarks': 'test'},
+              'urine': {'duration': '> 1 year', 'subOption': 'stress', 'remarks': 'leaks on cough'},
+            },
+          },
+          popStaging: const {'anteriorStage': 1, 'highestPopStage': 1},
+          vitals: const {},
+          diagnoses: const [],
+          medications: const [],
+          fieldConfidences: const {'firstName': 0.96},
+          overallConfidence: 0.96,
+          scannedAt: DateTime(2026, 11, 30),
+        ),
+      );
+
+      vm.toggleClinicalComplaint('prolapse');
+
+      final obs = vm.state.scanResult!.obstetrics;
+      expect(obs['clinicalComplaints'], equals(['urine']));
+      final details = obs['complaintDetails'] as Map<String, dynamic>;
+      expect(details.containsKey('prolapse'), isFalse);
+      expect(details.containsKey('something hanging out'), isFalse);
+      expect(details.containsKey('urine'), isTrue);
+    });
   });
 }
 

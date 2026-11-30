@@ -3467,6 +3467,33 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       ],
                     ),
                   ),
+                  if (ocrState.hasAnyCapturedImage) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      key: const ValueKey('rerun_ocr_btn'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 14),
+                      label: Text(
+                        isNarrow ? 'Re-scan' : 'Re-run OCR',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      onPressed: ocrState.isProcessing
+                          ? null
+                          : () {
+                              final camp = ref.read(userActiveCampProvider);
+                              ocrVm.extractCurrentSlotsNow(
+                                campId: camp?.id,
+                                campCode: camp?.campCode,
+                              );
+                            },
+                    ),
+                  ],
                   const SizedBox(width: 6),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(

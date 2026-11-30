@@ -323,11 +323,20 @@ ${page2.rawText}
       page2RawText: page2.rawText,
       demographics: mergedDemographics,
       obstetrics: () {
-        final mergedObs = _mergeMapNullAware(page1.obstetrics, page2.obstetrics);
+        final page2Obs = Map<String, dynamic>.from(page2.obstetrics);
+        if (page2.detectedPage == 2) {
+          page2Obs.remove('clinicalComplaints');
+          page2Obs.remove('complaintDetails');
+          page2Obs.remove('complaintsDuration');
+        }
+        // Page 1 (Front) owns Station 1 Anamnesis & Obstetric History, so page1 overlays page2.
+        final mergedObs = _mergeMapNullAware(page2Obs, page1.obstetrics);
         final c1 = (page1.obstetrics['clinicalComplaints'] as List?)?.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList() ?? [];
-        final c2 = (page2.obstetrics['clinicalComplaints'] as List?)?.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList() ?? [];
+        final c2 = page2.detectedPage == 2
+            ? const <String>[]
+            : ((page2.obstetrics['clinicalComplaints'] as List?)?.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList() ?? []);
         final combined = <String>{...c1, ...c2}.toList();
-        if (combined.isNotEmpty) {
+        if (combined.isNotEmpty || page1.obstetrics.containsKey('clinicalComplaints')) {
           mergedObs['clinicalComplaints'] = combined;
         }
         return mergedObs;

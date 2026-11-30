@@ -335,5 +335,104 @@ class ClinicalConstants {
     }
     return clean;
   }
+
+  /// Normalizes a Station 1 complaint string to its canonical key when known,
+  /// otherwise returns trimmed lowercase text.
+  static String canonicalComplaintKey(String raw) {
+    final s = raw.toLowerCase().trim();
+    if (s.isEmpty) return '';
+    if (s.contains('prolapse') || s.contains('hanging') || s.contains('पाठेघर') || s.contains('mass per vagina')) {
+      return 'prolapse';
+    }
+    if (s.contains('discharge') || s.contains('itching') || s.contains('स्राव') || s.contains('चिलाउने') || s.contains('पानी बग्ने')) {
+      return 'discharge';
+    }
+    if (s.contains('urine') || s.contains('micturition') || s.contains('incontinence') || s.contains('पिसाब')) {
+      return 'urine';
+    }
+    if (s.contains('stool') || s.contains('bowel') || s.contains('दिसा')) {
+      return 'stool';
+    }
+    if (s.contains('menstrual') || s.contains('महिनावारी')) {
+      return 'menstrual';
+    }
+    if (s.contains('infertility') || s.contains('बाँझोपन') || s.contains('निःसन्तान')) {
+      return 'infertility';
+    }
+    if (s == 'lower_abdomen_pain' ||
+        s.contains('abdomen') ||
+        s.contains('abdominal') ||
+        s.contains('pelvic heaviness') ||
+        s.contains('तल्लो पेट') ||
+        (s.contains('pain') && !s.contains('back'))) {
+      return 'lower_abdomen_pain';
+    }
+    if (s == 'lower_back_pain' || s.contains('back') || s.contains('ढाड') || s.contains('कम्मर')) {
+      return 'lower_back_pain';
+    }
+    if (s.contains('checkup') || s.contains('जाँच')) {
+      return 'checkup';
+    }
+    return raw.trim();
+  }
+
+  /// Returns all complaint detail alias keys associated with [complaint].
+  static Set<String> complaintDetailAliases(String complaint) {
+    final lowerC = complaint.toLowerCase().trim();
+    if (lowerC.isEmpty) return const {};
+    final withSpaces = lowerC.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
+    final withUnderscores = lowerC.replaceAll(RegExp(r'[\s\-]+'), '_').trim();
+    final aliases = <String>{complaint, lowerC, withSpaces, withUnderscores};
+    if (lowerC.contains('hanging') || lowerC.contains('prolapse') || lowerC.contains('mass per vagina')) {
+      aliases.addAll(['prolapse', 'something hanging out', 'something_hanging_out']);
+    } else if (lowerC.contains('discharge') || lowerC.contains('itching') || lowerC.contains('white') || lowerC.contains('foul')) {
+      aliases.addAll(['discharge', 'discharge and or itching', 'discharge_and_or_itching', 'discharge / itching', 'discharge___itching', 'discharge_itching']);
+    } else if (lowerC.contains('urine') || lowerC.contains('micturition') || lowerC.contains('incontinence')) {
+      aliases.addAll(['urine', 'problems passing urine', 'problems_passing_urine']);
+    } else if (lowerC.contains('stool') || lowerC.contains('bowel')) {
+      aliases.addAll(['stool', 'problems passing stool', 'problems_passing_stool']);
+    } else if (lowerC.contains('menstrual')) {
+      aliases.addAll(['menstrual', 'menstrual problem', 'menstrual_problem']);
+    } else if (lowerC.contains('infertility')) {
+      aliases.addAll(['infertility']);
+    } else if (lowerC.contains('abdomen') || lowerC.contains('abdominal') || lowerC.contains('pelvic heaviness')) {
+      aliases.addAll(['lower_abdomen_pain', 'lower abdomen pain', 'pain']);
+    } else if (lowerC.contains('back')) {
+      aliases.addAll(['lower_back_pain', 'lower back pain', 'pain']);
+    } else if (lowerC == 'pain') {
+      aliases.addAll(['pain', 'lower_abdomen_pain', 'lower_back_pain']);
+    } else if (lowerC.contains('checkup')) {
+      aliases.addAll(['checkup']);
+    }
+    return aliases;
+  }
+
+  /// Returns true when two complaint keys/labels refer to the same clinical symptom.
+  static bool complaintsReferToSameSymptom(String a, String b) {
+    final aLow = a.toLowerCase().trim();
+    final bLow = b.toLowerCase().trim();
+    if (aLow.isEmpty || bLow.isEmpty) return false;
+    if (aLow == bLow) return true;
+    final ca = canonicalComplaintKey(aLow).toLowerCase();
+    final cb = canonicalComplaintKey(bLow).toLowerCase();
+    return ca.isNotEmpty && ca == cb;
+  }
+
+  /// Returns true when a complaint detail map contains actual recorded findings
+  /// (duration, remarks, or sub-options), excluding empty placeholder objects.
+  static bool hasMeaningfulComplaintDetail(Map<dynamic, dynamic> detail) {
+    String cleanStr(dynamic v) {
+      final s = v?.toString().trim() ?? '';
+      return (s.isEmpty || s.toLowerCase() == 'null') ? '' : s;
+    }
+
+    if (cleanStr(detail['duration']).isNotEmpty) return true;
+    if (cleanStr(detail['remarks']).isNotEmpty) return true;
+    final rawSub = detail['subOption'] ?? detail['subOptions'] ?? detail['options'];
+    if (rawSub is List) {
+      return rawSub.any((e) => cleanStr(e).isNotEmpty);
+    }
+    return cleanStr(rawSub).isNotEmpty;
+  }
 }
 

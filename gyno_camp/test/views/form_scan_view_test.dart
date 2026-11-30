@@ -1129,6 +1129,128 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Review & Correction Mode keeps Section B intake-only prolapse unchecked while showing Re-run OCR and checked urine complaint',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 1000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const valid1x1PngBase64 =
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+        final scan = OcrScanResultModel(
+          pageNumber: 0,
+          isDualPage: true,
+          rawText: 'RADHA POUDEL Token 00111',
+          demographics: const {
+            'patientId': '00111',
+            'firstName': 'RADHA',
+            'surname': 'POUDEL',
+            'age': 42,
+            'ward': '02',
+            'reasonsForVisit': ['something hanging out'],
+          },
+          obstetrics: const {
+            'deliveries': 3,
+            'livingChildren': 3,
+            'abortions': 0,
+            'clinicalComplaints': ['urine'],
+            'complaintDetails': {
+              'urine': {
+                'duration': '> 1 year',
+                'subOption': 'stress',
+                'remarks': 'leaks on cough',
+              },
+            },
+          },
+          vitals: const {},
+          popStaging: const {
+            'anteriorStage': 1,
+            'middleStage': 0,
+            'posteriorStage': 0,
+            'highestPopStage': 1,
+          },
+          diagnoses: const ['stress incontinence', 'weak pelvic floor muscle'],
+          medications: const [],
+          fieldConfidences: const {'firstName': 0.97},
+          overallConfidence: 0.97,
+          scannedAt: DateTime(2026, 11, 30),
+        );
+
+        final archivedItem = OfflineScanQueueItem(
+          id: 'scanarch-pat-00111',
+          campId: 'camp-ktm-01',
+          campCode: '123',
+          page1ImageBase64: valid1x1PngBase64,
+          page2ImageBase64: valid1x1PngBase64,
+          status: 'completed',
+          reviewStatus: 'needs_review',
+          committedPatientUuid: 'pat-00111',
+          committedPatientId: '00111',
+          committedPatientName: 'RADHA POUDEL',
+          committedVisitId: 'vis-00111',
+          extractedJson: jsonEncode(scan.toMap()),
+          createdAt: DateTime(2026, 11, 30),
+          updatedAt: DateTime(2026, 11, 30),
+          createdByUserId: 'usr-1',
+          createdByUserName: 'Staff',
+          createdByUserRole: 'DataTaker',
+          deviceId: 'dev-1',
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const FormScanView(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        container.read(ocrScanProvider.notifier).state = OcrScanState(
+          offlineQueue: [archivedItem],
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Review & Correct'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('rerun_ocr_btn')), findsOneWidget);
+
+        await tester.tap(find.text('2. Obstetric History'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1 detected'), findsOneWidget);
+        expect(find.text('Reported in Intake'), findsOneWidget);
+
+        final prolapseTile = tester.widget<CheckboxListTile>(
+          find.ancestor(
+            of: find.text('Something hanging out / Prolapse (पाठेघर खस्ने समस्या)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        expect(prolapseTile.value, isFalse);
+
+        final urineTile = tester.widget<CheckboxListTile>(
+          find.ancestor(
+            of: find.text('Problems passing urine (पिसाब सम्बन्धी समस्या)'),
+            matching: find.byType(CheckboxListTile),
+          ),
+        );
+        expect(urineTile.value, isTrue);
+        expect(find.text('Clinical Remarks / टिप्पणी (prolapse)'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 
