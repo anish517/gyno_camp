@@ -20,6 +20,7 @@ import '../../models/user_model.dart';
 import '../../viewmodels/master_lookup_viewmodel.dart';
 import '../../viewmodels/patient_list_viewmodel.dart';
 import '../../viewmodels/patient_registration_viewmodel.dart';
+import '../../viewmodels/sync_viewmodel.dart';
 import 'clinical_assessment_view.dart';
 import 'patient_follow_up_slip_modal.dart';
 import '../shared/blank_form_download_dialog.dart';
@@ -425,10 +426,17 @@ class _PatientRegistrationViewState
       if (updated != null) {
         ref.read(patientListProvider.notifier).loadPatients(camp.id);
 
+        // Refresh sync badge and trigger immediate sync so edits reach other devices
+        ref.read(syncStateProvider.notifier).refreshPendingCounts();
+        ref.read(syncStateProvider.notifier).syncNow(
+          deviceId: device?.deviceId ?? 'dev-field',
+          userId: user?.id ?? 'usr-field',
+        );
+
         scaffoldMessenger.showSnackBar(
           SnackBar(
             content: Text(
-              'Patient updated: ${updated.fullName} (ID: ${updated.patientId})',
+              'Patient updated: ${updated.fullName} (ID: ${updated.patientId}) — syncing…',
             ),
             backgroundColor: AppTheme.successGreen,
           ),
@@ -468,13 +476,20 @@ class _PatientRegistrationViewState
       ref.read(campStateProvider.notifier).loadCamps();
       ref.read(patientListProvider.notifier).loadPatients(camp.id);
 
+      // Refresh sync badge and trigger immediate sync so new patient reaches other devices
+      ref.read(syncStateProvider.notifier).refreshPendingCounts();
+      ref.read(syncStateProvider.notifier).syncNow(
+        deviceId: device?.deviceId ?? 'dev-field',
+        userId: user?.id ?? 'usr-field',
+      );
+
       // Clean form immediately upon successful registration so subsequent registrations start fresh
       _clearForm();
 
       scaffoldMessenger.showSnackBar(
         SnackBar(
           content: Text(
-            'Registered: ${registered.fullName} (ID: ${registered.patientId})',
+            'Registered: ${registered.fullName} (ID: ${registered.patientId}) — syncing…',
           ),
           backgroundColor: AppTheme.successGreen,
         ),

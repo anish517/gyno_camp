@@ -16,6 +16,7 @@ import '../../viewmodels/clinical_assessment_viewmodel.dart';
 import '../../viewmodels/device_security_viewmodel.dart';
 import '../../viewmodels/master_lookup_viewmodel.dart';
 import '../../viewmodels/reporting_viewmodel.dart';
+import '../../viewmodels/sync_viewmodel.dart';
 
 class ClinicalAssessmentView extends ConsumerStatefulWidget {
   final PatientModel patient;
@@ -595,10 +596,17 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                                 if (!mounted) return;
 
                                 if (saved != null) {
+                                  // Refresh sync badge and trigger immediate sync so clinical data reaches other devices
+                                  ref.read(syncStateProvider.notifier).refreshPendingCounts();
+                                  ref.read(syncStateProvider.notifier).syncNow(
+                                    deviceId: device?.deviceId ?? 'dev-field',
+                                    userId: user?.id ?? 'usr-doc',
+                                  );
+
                                   scaffoldMessenger.clearSnackBars();
                                   scaffoldMessenger.showSnackBar(
                                     const SnackBar(
-                                      content: Text('Clinical Assessment successfully saved in local SQLite!'),
+                                      content: Text('Clinical Assessment saved — syncing to server…'),
                                       backgroundColor: AppTheme.successGreen,
                                     ),
                                   );
