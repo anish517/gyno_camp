@@ -28,7 +28,7 @@ class SseSyncService {
   /// Minimum gap between two consecutive SSE-triggered sync calls.
   /// Prevents a feedback loop where our own push causes an SSE event
   /// which triggers another sync which causes another SSE event…
-  static const Duration _sseDebounce = Duration(seconds: 10);
+  static const Duration _sseDebounce = Duration(seconds: 30);
   DateTime? _lastSseSyncAt;
 
   SseSyncService({
