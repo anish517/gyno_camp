@@ -4549,6 +4549,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                 vm.updateDemographic('surname', val, campId: campId),
           ),
           const SizedBox(height: 12),
+          _buildFieldWithConfidence(
+            label: 'Mobile Phone / महिलाको मोबाइल',
+            value: demo['mobile']?.toString() ?? '',
+            fieldKey: 'mobile',
+            result: result,
+            keyboardType: TextInputType.phone,
+            onChanged: (val) =>
+                vm.updateDemographic('mobile', val, campId: campId),
+          ),
+          const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
               final isNarrow = constraints.maxWidth < 550;
@@ -4884,55 +4894,23 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             },
           ),
           const SizedBox(height: 12),
-          _buildFieldWithConfidence(
-            label: 'Mobile Phone (मोबाइल नम्बर)',
-            value: demo['mobile']?.toString() ?? '',
-            fieldKey: 'mobile',
-            result: result,
-            keyboardType: TextInputType.phone,
-            onChanged: (val) =>
-                vm.updateDemographic('mobile', val, campId: campId),
-          ),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final isNarrow = constraints.maxWidth < 550;
-              final relativeNameField = _buildFieldWithConfidence(
-                label: 'Husband / Father Name (श्रीमान् / बुबाको नाम)',
-                value: demo['relativeName']?.toString() ?? '',
+          Builder(
+            builder: (context) {
+              final rawRelName = demo['relativeName']?.toString().trim() ?? '';
+              final rawRelSur = demo['relativeSurname']?.toString().trim() ?? '';
+              final combinedRelName = (rawRelSur.isNotEmpty &&
+                      !rawRelName
+                          .toLowerCase()
+                          .contains(rawRelSur.toLowerCase()))
+                  ? '$rawRelName $rawRelSur'.trim()
+                  : rawRelName;
+              return _buildFieldWithConfidence(
+                label: 'Relative Name (आफन्तको नाम)',
+                value: combinedRelName,
                 fieldKey: 'relativeName',
                 result: result,
                 onChanged: (val) =>
                     vm.updateDemographic('relativeName', val, campId: campId),
-              );
-              final relativeSurnameField = _buildFieldWithConfidence(
-                label: 'Relative Surname (थर)',
-                value: demo['relativeSurname']?.toString() ?? '',
-                fieldKey: 'relativeSurname',
-                result: result,
-                onChanged: (val) => vm.updateDemographic(
-                  'relativeSurname',
-                  val,
-                  campId: campId,
-                ),
-              );
-
-              if (isNarrow) {
-                return Column(
-                  children: [
-                    relativeNameField,
-                    const SizedBox(height: 12),
-                    relativeSurnameField,
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  Expanded(flex: 3, child: relativeNameField),
-                  const SizedBox(width: 12),
-                  Expanded(flex: 2, child: relativeSurnameField),
-                ],
               );
             },
           ),
@@ -9161,10 +9139,18 @@ class _FormScanViewState extends ConsumerState<FormScanView>
       },
       {
         'key': 'relativeName',
-        'label': 'Husband / Father',
+        'label': 'Relative Name',
         'section': 'Demographics',
         'tabIndex': 0,
-        'value': demo['relativeName']?.toString() ?? '—',
+        'value': () {
+          final rn = demo['relativeName']?.toString().trim() ?? '';
+          final rs = demo['relativeSurname']?.toString().trim() ?? '';
+          final full = (rs.isNotEmpty &&
+                  !rn.toLowerCase().contains(rs.toLowerCase()))
+              ? '$rn $rs'.trim()
+              : rn;
+          return full.isNotEmpty ? full : '—';
+        }(),
         'confKey': 'relative',
       },
       {

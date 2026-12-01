@@ -33,10 +33,15 @@ class OcrFormService {
 
     final bool hasExplicitP1Banner = lowerText.contains('yellow form - page 1') ||
         lowerText.contains('page 1 (front)') ||
-        lowerText.contains('patient registration & anamnesis');
+        lowerText.contains('patient registration & anamnesis') ||
+        RegExp(r'\b(?:token|patient\s*id)[^\r\n]{0,40}\bp1\b').hasMatch(lowerText);
     final bool hasExplicitP2Banner = lowerText.contains('yellow form - page 2') ||
         lowerText.contains('page 2 (back)') ||
-        lowerText.contains('clinical assessment & examination');
+        lowerText.contains('clinical assessment & examination') ||
+        lowerText.contains('station 2: pop') ||
+        lowerText.contains('station 3: point-of-care') ||
+        lowerText.contains('station 4: confirmed diagnoses') ||
+        RegExp(r'\b(?:token|patient\s*id)[^\r\n]{0,40}\bp2\b').hasMatch(lowerText);
     final int effectivePageNumber = (hasExplicitP1Banner && !hasExplicitP2Banner)
         ? 1
         : ((hasExplicitP2Banner && !hasExplicitP1Banner) ? 2 : pageNumber);
@@ -588,9 +593,17 @@ class OcrFormService {
       final relSurnameVal = findValueForLabel(['relative surname', 'आफन्तको थर']);
       if (relValue != null && relValue.isNotEmpty) {
         var relName = relValue.replaceAll(RegExp(r'\s*\(.*?\)\s*$'), '').trim();
-        relName = relName.replaceAll(RegExp(r'\s*(mobile|district|ward|age|उमेर|surname|थर).*$', caseSensitive: false), '').trim();
-        if (relSurnameVal != null && relSurnameVal.isNotEmpty) {
-          // Collapse intra-box single spaces while preserving 2+ space word boundaries
+        relName = relName
+            .replaceAll(
+              RegExp(
+                r'\s*(mobile|district|ward|age|उमेर|surname|थर|relation|नाता).*$',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+        // Collapse intra-box single spaces while preserving 2+ space word boundaries
+        if (relName.contains('  ')) {
           relName = relName
               .split(RegExp(r'\s{2,}'))
               .map((part) => part.replaceAll(RegExp(r'\s+'), ''))
@@ -657,9 +670,12 @@ class OcrFormService {
 
       // ── Mobile Number (Nepali standard 10 digits: 98... or 97...) ──
       String? extractedMobile;
-      final rawMobileVal = findValueForLabel(['mobile', 'phone', 'contact', 'सम्पर्क', 'फोन', 'मोबाइल']);
+      final rawMobileVal = findValueForLabel(['mobile w', 'mobile', 'phone', 'contact', 'सम्पर्क', 'फोन', 'मोबाइल']);
       if (rawMobileVal != null && rawMobileVal.isNotEmpty) {
-        var cleanMobile = rawMobileVal
+        final trimmedMobileSegment = rawMobileVal
+            .replaceAll(RegExp(r'\s*(ward|contact|वडा|सम्पर्क).*$', caseSensitive: false), '')
+            .trim();
+        var cleanMobile = trimmedMobileSegment
             .replaceAllMapped(RegExp(r'^[qgQG]([78])'), (m) => '9${m.group(1)}')
             .replaceAll(RegExp(r'[^0-9]'), '');
         if (cleanMobile.length >= 10) {

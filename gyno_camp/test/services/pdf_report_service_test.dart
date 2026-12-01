@@ -399,7 +399,14 @@ void main() {
       for (final m in streams) {
         try {
           final decoded = String.fromCharCodes(zlib.decode(m.group(1)!.codeUnits));
-          if (decoded.contains('CLINICAL') && decoded.toLowerCase().contains('station') && (decoded.contains('POP') || decoded.contains('EXAMINATION') || decoded.contains('ANAMNESIS'))) {
+          final unkerned = RegExp(r'\(((?:\\.|[^\\)])*)\)')
+              .allMatches(decoded)
+              .map((s) => s.group(1)!)
+              .join(' ');
+          if (unkerned.contains('Examination Date') &&
+              unkerned.contains('POP anterior wall') &&
+              unkerned.contains('Treatment Date') &&
+              unkerned.contains('Outtake Date')) {
             foundStationOnPage2 = true;
           }
         } catch (_) {}
@@ -1018,6 +1025,54 @@ void main() {
       expect(blankQrSquares, 0);
       expect(campBlankQrSquares, 0);
       expect(prenumberedQrSquares, greaterThan(100));
+    });
+
+    test('Yellow Form unifies Relative Name box, places Mobile W below Surname/Age, and removes Page 2 header banner while keeping Token + P2', () async {
+      final camp = CampModel(
+        id: 'camp-layout-01',
+        campCode: '11222',
+        name: 'Budhanilkantha, Kathmandu, Bagmati',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        ward: '02',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 11, 25),
+        endDate: DateTime(2026, 11, 28),
+        createdAt: DateTime(2026, 11, 25),
+      );
+      final blankBytes = await pdfService.generatePatientRegistrationFormPdf(
+        camp: camp,
+        organizationName: 'WOMEN FOR WOMEN SODESI',
+        blankDoctorLines: true,
+        blankNurseLines: true,
+      );
+      final pdfStr = latin1.decode(blankBytes);
+      expect(RegExp(r'/Type\s*/Page(?![A-Za-z])').allMatches(pdfStr).length, 2);
+
+      final blankText = decodePdfText(blankBytes);
+      // Unified Relative Name (no separate Relative Surname)
+      expect(blankText, contains('Relative Name:'));
+      expect(blankText, isNot(contains('Relative Surname')));
+      // Mobile W appears BEFORE Relative Name (just below First Name / Surname / Age)
+      final surnameIdx = blankText.indexOf('Surname:');
+      final mobileIdx = blankText.indexOf('Mobile W:');
+      final relNameIdx = blankText.indexOf('Relative Name:');
+      expect(surnameIdx, greaterThanOrEqualTo(0));
+      expect(mobileIdx, greaterThan(surnameIdx));
+      expect(relNameIdx, greaterThan(mobileIdx));
+
+      // Page 2 removes org header, CLINICAL ASSESSMENT & EXAMINATION — PAGE 2 (BACK), and Stations 2 - 6 subtitle
+      expect(blankText, isNot(contains('CLINICAL ASSESSMENT & EXAMINATION')));
+      expect(blankText, isNot(contains('Stations 2 - 6')));
+      expect(
+        RegExp('WOMEN FOR WOMEN SODESI').allMatches(blankText).length,
+        1,
+        reason: 'Organization header should appear only on Page 1, removed on Page 2',
+      );
+      // Both P1 and P2 badges + Token remain intact
+      expect(blankText, contains('P1'));
+      expect(blankText, contains('P2'));
+      expect(RegExp('Token:').allMatches(blankText).length, 2);
     });
   });
 }

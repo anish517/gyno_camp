@@ -205,19 +205,34 @@ Patient Age: 36
 
       final blankP2Res = ocr.parseFormText(
         '''
-CLINICAL ASSESSMENT & EXAMINATION — PAGE 2 (BACK)
 Token: [ ][ ][ ][ ][ ] P2
+STATION 2: POP & PHYSICAL EXAMINATION
 Blood Pressure: 120/80 mmHg
 Diagnoses:
 [x] POP
 ''',
-        pageNumber: 1, // Intentionally wrong slot hint — should self-correct to Page 2!
+        pageNumber: 1, // Intentionally wrong slot hint — should self-correct to Page 2 even without Page 2 title banner!
       );
       expect(blankP2Res.demographics['patientId'], isNull);
       expect(blankP2Res.detectedPage, 2);
       expect(blankP2Res.pageNumber, 2);
       expect(blankP2Res.vitals['systolicBp'], 120);
       expect(blankP2Res.diagnoses, contains('POP'));
+
+      final unifiedRelP1 = ocr.parseFormText(
+        '''
+PATIENT REGISTRATION & ANAMNESIS — PAGE 1 (FRONT)
+Token: 00115 P1
+First Name: SUNITA    Surname: ADHIKARI    Age: 36
+Mobile W: 9841000115   Ward: 05
+Relative Name: K I R A N   B A H A D U R   A D H I K A R I   Relation: [x] Husband
+''',
+        pageNumber: 1,
+      );
+      expect(unifiedRelP1.demographics['mobile'], '9841000115');
+      expect(unifiedRelP1.demographics['ward'], '05');
+      expect(unifiedRelP1.demographics['relativeName'], 'Kiran Bahadur Adhikari');
+      expect(unifiedRelP1.demographics['relativeType'], 'Husband');
     });
   });
 
