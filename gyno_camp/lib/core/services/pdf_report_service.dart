@@ -7519,15 +7519,6 @@ class PdfReportService {
                           mainAxisSize: pw.MainAxisSize.min,
                           crossAxisAlignment: pw.CrossAxisAlignment.center,
                           children: [
-                            pw.BarcodeWidget(
-                              barcode: pw.Barcode.qrCode(),
-                              data: FormPageIdentity.buildQrPayload(
-                                pageNumber: 1,
-                              ),
-                              width: 22,
-                              height: 22,
-                            ),
-                            pw.SizedBox(width: 5),
                             pw.Text(
                               'Token: ',
                               style: pw.TextStyle(
@@ -9267,15 +9258,6 @@ class PdfReportService {
                           mainAxisSize: pw.MainAxisSize.min,
                           crossAxisAlignment: pw.CrossAxisAlignment.center,
                           children: [
-                            pw.BarcodeWidget(
-                              barcode: pw.Barcode.qrCode(),
-                              data: FormPageIdentity.buildQrPayload(
-                                pageNumber: 2,
-                              ),
-                              width: 22,
-                              height: 22,
-                            ),
-                            pw.SizedBox(width: 5),
                             pw.Text(
                               'Token: ',
                               style: pw.TextStyle(

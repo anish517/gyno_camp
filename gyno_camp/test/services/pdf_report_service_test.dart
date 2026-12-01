@@ -926,6 +926,71 @@ void main() {
       );
       expect(String.fromCharCodes(prefilledBytes.take(5)), equals('%PDF-'));
     });
+
+    test('un-numbered blank Yellow Form omits QR code while keeping Token boxes and P1/P2 badges (pre-numbered keeps QR)', () async {
+      int countSmallSquareRects(List<int> pdfBytes) {
+        final raw = String.fromCharCodes(pdfBytes);
+        int count = 0;
+        final rePattern = RegExp(r'[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)\s+re\b');
+        for (final m in RegExp(r'stream[\r\n]+(.*?)[\r\n]+endstream', dotAll: true).allMatches(raw)) {
+          try {
+            final decompressed = String.fromCharCodes(zlib.decode(m.group(1)!.codeUnits));
+            for (final r in rePattern.allMatches(decompressed)) {
+              final w = double.tryParse(r.group(1)!) ?? 0;
+              final h = double.tryParse(r.group(2)!) ?? 0;
+              if (w > 0.3 && w < 2.0 && (w - h).abs() < 0.05) {
+                count++;
+              }
+            }
+          } catch (_) {}
+        }
+        return count;
+      }
+
+      final universalBlank = await pdfService.generatePatientRegistrationFormPdf(
+        camp: null,
+        blankDoctorLines: true,
+        blankNurseLines: true,
+      );
+      expect(String.fromCharCodes(universalBlank.take(5)), equals('%PDF-'));
+      final blankText = decodePdfText(universalBlank);
+      expect(blankText, contains('Token:'));
+      expect(blankText, contains('P1'));
+      expect(blankText, contains('P2'));
+
+      final camp = CampModel(
+        id: 'camp-blank-qr-check',
+        campCode: '0009',
+        name: 'Dudhauli Camp',
+        district: 'Sindhuli',
+        municipality: 'Dudhauli',
+        ward: '04',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 11, 20),
+        endDate: DateTime(2026, 11, 25),
+        createdAt: DateTime(2026, 11, 20),
+      );
+      final campBlank = await pdfService.generatePatientRegistrationFormPdf(
+        camp: camp,
+      );
+      expect(String.fromCharCodes(campBlank.take(5)), equals('%PDF-'));
+
+      final prenumbered = await pdfService.generatePreNumberedBlankFormsPdf(
+        camp: camp,
+        startSequence: 1,
+        count: 1,
+      );
+      expect(String.fromCharCodes(prenumbered.take(5)), equals('%PDF-'));
+
+      // Pre-numbered form renders 2 QR grids (P1 + P2) of dozens/hundreds of <2pt square rects;
+      // un-numbered universal and camp blank forms render 0 QR grids.
+      final blankQrSquares = countSmallSquareRects(universalBlank);
+      final campBlankQrSquares = countSmallSquareRects(campBlank);
+      final prenumberedQrSquares = countSmallSquareRects(prenumbered);
+      expect(blankQrSquares, 0);
+      expect(campBlankQrSquares, 0);
+      expect(prenumberedQrSquares, greaterThan(100));
+    });
   });
 }
 
