@@ -71,15 +71,18 @@ class _FormScanViewState extends ConsumerState<FormScanView>
       TextEditingController();
   final TextEditingController _archiveSearchController =
       TextEditingController();
+  final TextEditingController _pendingQueueSearchController =
+      TextEditingController();
   final TransformationController _previewTransformController =
       TransformationController();
   bool _showImageInPreview = true;
   int _previewRotationQuarterTurns = 0;
   String _archiveSearchQuery = '';
+  String _pendingQueueSearchQuery = '';
+  String _pendingQueueStatusFilter = 'all'; // 'all', 'pending', 'conflict', 'failed'
   bool _archiveNeedsReviewOnly = false;
   bool _isArchiveExpanded = true;
   int _archiveVisibleCount = 10;
-  int _pendingQueueVisibleCount = 10;
 
   @override
   void initState() {
@@ -100,6 +103,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     _offlineTokenHintController.dispose();
     _offlineDateHintController.dispose();
     _archiveSearchController.dispose();
+    _pendingQueueSearchController.dispose();
     _previewTransformController.dispose();
     _tabController.dispose();
     super.dispose();
@@ -133,6 +137,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             campCode: camp?.campCode,
           );
         }
+      }
+      if (next.pendingOfflinePreCheckWarning != null &&
+          next.pendingOfflinePreCheckWarning !=
+              previous?.pendingOfflinePreCheckWarning &&
+          mounted) {
+        final warningMsg = next.pendingOfflinePreCheckWarning!;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _showOfflineWrongPhotoWarningDialog(context, ocrVm, warningMsg);
+        });
       }
     });
 
@@ -929,6 +943,106 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     );
   }
 
+  Future<void> _openLazyFormPreview(
+    BuildContext context,
+    OcrScanViewModel ocrVm,
+    OfflineScanQueueItem item,
+  ) async {
+    final photos = await ocrVm.loadItemPhotos(item);
+    if (!context.mounted) return;
+    _showFullScreenFormPreviewDialog(
+      context,
+      page1Bytes: photos.page1,
+      page2Bytes: photos.page2,
+      initialPage: (photos.page1 != null && photos.page1!.isNotEmpty)
+          ? 1
+          : (item.hasPage1 ? 1 : 2),
+    );
+  }
+
+  Future<void> _showOfflineWrongPhotoWarningDialog(
+    BuildContext context,
+    OcrScanViewModel ocrVm,
+    String warningMessage,
+  ) async {
+    final activeCamp = ref.read(userActiveCampProvider);
+    final authState = ref.read(authStateProvider);
+    final deviceState = ref.read(deviceSecurityProvider);
+    final latestState = ref.read(ocrScanProvider);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        key: const ValueKey('offline_wrong_photo_warning_dialog'),
+        title: Row(
+          children: [
+            Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.amber.shade800,
+              size: 24,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Wrong Page / Form Check',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              warningMessage,
+              style: const TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Retake or replace the wrong page so invalid photos are not queued or uploaded.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.blueGrey.shade700,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (latestState.hasAnyCapturedImage && activeCamp != null)
+            TextButton(
+              key: const ValueKey('offline_warning_queue_anyway_btn'),
+              onPressed: () async {
+                Navigator.of(dialogCtx).pop();
+                ocrVm.clearOfflinePreCheckWarning();
+                final queued = await ocrVm.saveCurrentScanOffline(
+                  campId: activeCamp.id,
+                  campCode: activeCamp.campCode,
+                  userId: authState.currentUser?.id ?? 'usr-local',
+                  userName: authState.currentUser?.name ?? 'Field Staff',
+                  userRole: authState.currentUser?.role.toString() ?? 'DataTaker',
+                  deviceId: deviceState.device?.deviceId ?? 'dev-local',
+                );
+                if (queued != null && context.mounted) {
+                  ref.read(syncStateProvider.notifier).refreshPendingCounts();
+                }
+              },
+              child: const Text('Queue Anyway'),
+            ),
+          FilledButton(
+            key: const ValueKey('offline_warning_retake_btn'),
+            onPressed: () {
+              Navigator.of(dialogCtx).pop();
+              ocrVm.clearOfflinePreCheckWarning();
+            },
+            child: const Text('Retake / Replace'),
+          ),
+        ],
+      ),
+    );
+    ocrVm.clearOfflinePreCheckWarning();
+  }
+
   Widget _buildOfflineQueueAndArchiveSection(
     BuildContext context,
     OcrScanState ocrState,
@@ -944,7 +1058,304 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     final activeCamp = ref.watch(userActiveCampProvider);
 
     final pendingList = ocrState.pendingOfflineQueue;
-    final visiblePending = pendingList.take(_pendingQueueVisibleCount).toList();
+    final pendingOnlyCount =
+        pendingList.where((e) => e.status == 'pending' || e.status == 'processing').length;
+    final conflictCount = pendingList.where((e) => e.isConflict).length;
+    final failedCount = pendingList.where((e) => e.status == 'failed').length;
+    final pendingQueryLower = _pendingQueueSearchQuery.trim().toLowerCase();
+    final filteredPending = pendingList.where((item) {
+      if (_pendingQueueStatusFilter == 'pending' &&
+          item.status != 'pending' &&
+          item.status != 'processing') {
+        return false;
+      }
+      if (_pendingQueueStatusFilter == 'conflict' && !item.isConflict) {
+        return false;
+      }
+      if (_pendingQueueStatusFilter == 'failed' && item.status != 'failed') {
+        return false;
+      }
+      if (pendingQueryLower.isEmpty) return true;
+      final formNo = (item.resolvedFormNumber ?? '').toLowerCase();
+      final camp = item.campCode.toLowerCase();
+      final err = (item.errorMessage ?? '').toLowerCase();
+      final statusStr = item.status.toLowerCase();
+      return formNo.contains(pendingQueryLower) ||
+          camp.contains(pendingQueryLower) ||
+          err.contains(pendingQueryLower) ||
+          statusStr.contains(pendingQueryLower);
+    }).toList();
+
+    Widget buildPendingQueueRow(OfflineScanQueueItem item) {
+      final hasP1 = item.hasPage1;
+      final hasP2 = item.hasPage2;
+      final formNo = item.resolvedFormNumber;
+      final isItemSyncing = ocrState.syncingQueueItemIds.contains(item.id);
+      final isFailedOrConflict = item.status == 'failed' || item.isConflict;
+      final cleanedError = item.errorMessage
+          ?.replaceFirst(RegExp(r'^OcrServiceException:\s*'), '')
+          .replaceAll(' (status: null)', '')
+          .trim();
+      final statusLineText =
+          'Status: ${item.status.toUpperCase()}'
+          '${(cleanedError != null && cleanedError.isNotEmpty) ? " — $cleanedError" : ""}';
+
+      final leadingIcon = Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Icon(
+          isFailedOrConflict
+              ? Icons.warning_amber_rounded
+              : Icons.description_outlined,
+          size: 20,
+          color: isFailedOrConflict ? Colors.red.shade700 : AppTheme.primaryTeal,
+        ),
+      );
+
+      final detailsColumn = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '${item.campCode} • ${hasP1 && hasP2 ? "Dual-Page (P1+P2)" : (hasP1 ? "Page 1" : "Page 2")}'
+                '${item.intakeDateHint != null && item.intakeDateHint!.isNotEmpty ? " • Date: ${item.intakeDateHint}" : ""}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12.5,
+                ),
+              ),
+              if (formNo != null && formNo.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryTeal.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: AppTheme.primaryTeal.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    'Form #$formNo • ${item.pagePresenceBadge}',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryDark,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            statusLineText,
+            key: ValueKey('queue_status_text_${item.id}'),
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.3,
+              fontWeight:
+                  isFailedOrConflict ? FontWeight.w600 : FontWeight.normal,
+              color: isFailedOrConflict
+                  ? Colors.red.shade700
+                  : Colors.blueGrey.shade700,
+            ),
+            softWrap: true,
+          ),
+        ],
+      );
+
+      final actionButtons = <Widget>[
+        if (hasP1 && hasP2)
+          IconButton(
+            key: ValueKey('swap_queue_pages_btn_${item.id}'),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            tooltip: 'Swap Page 1 ↔ Page 2',
+            icon: const Icon(
+              Icons.swap_horiz_rounded,
+              size: 18,
+              color: Colors.deepPurple,
+            ),
+            onPressed: isItemSyncing
+                ? null
+                : () async {
+                    await ocrVm.swapQueuedItemPages(item.id);
+                  },
+          ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(6),
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          tooltip: 'Preview Stored Yellow Form',
+          icon: const Icon(
+            Icons.visibility_outlined,
+            size: 18,
+            color: AppTheme.primaryTeal,
+          ),
+          onPressed: () => _openLazyFormPreview(context, ocrVm, item),
+        ),
+        if (!item.isConflict)
+          IconButton(
+            key: ValueKey('sync_single_queue_btn_${item.id}'),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            tooltip: 'Sync & Commit This Scan (Background)',
+            icon: isItemSyncing
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(
+                    Icons.sync_rounded,
+                    size: 18,
+                    color: AppTheme.primaryTeal,
+                  ),
+            onPressed: (ocrState.isProcessing || isItemSyncing)
+                ? null
+                : () async {
+                    final ok = await ocrVm.syncSingleOfflineQueueItem(
+                      item,
+                      defaultUserId: authState.currentUser?.id ?? 'usr-local',
+                      defaultUserName:
+                          authState.currentUser?.name ?? 'Field Staff',
+                      defaultUserRole:
+                          authState.currentUser?.role.toString() ?? 'DataTaker',
+                      defaultDeviceId:
+                          deviceState.device?.deviceId ?? 'dev-local',
+                    );
+                    if (context.mounted) {
+                      if (ok && activeCamp != null) {
+                        ref
+                            .read(patientListProvider.notifier)
+                            .loadPatients(activeCamp.id);
+                        ref.read(campStateProvider.notifier).loadCamps();
+                      }
+                      ref
+                          .read(syncStateProvider.notifier)
+                          .refreshPendingCounts();
+                    }
+                  },
+          ),
+        IconButton(
+          key: ValueKey('review_single_queue_btn_${item.id}'),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(6),
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          tooltip: item.isConflict
+              ? 'Resolve Verification / Token Conflict'
+              : 'Extract & Review in Split-Screen',
+          icon: Icon(
+            item.isConflict
+                ? Icons.edit_note_rounded
+                : Icons.fact_check_outlined,
+            size: 18,
+            color: item.isConflict ? Colors.red.shade700 : Colors.indigo,
+          ),
+          onPressed: (ocrState.isProcessing || isItemSyncing)
+              ? null
+              : () async {
+                  final ok = await ocrVm.processSingleOfflineQueueItem(item);
+                  if (context.mounted) {
+                    if (ok && activeCamp != null) {
+                      ref
+                          .read(patientListProvider.notifier)
+                          .loadPatients(activeCamp.id);
+                      ref.read(campStateProvider.notifier).loadCamps();
+                    }
+                    ref.read(syncStateProvider.notifier).refreshPendingCounts();
+                  }
+                },
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(6),
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          tooltip: 'Delete Queued Scan',
+          icon: Icon(
+            Icons.delete_outline,
+            size: 18,
+            color: Colors.red.shade600,
+          ),
+          onPressed: isItemSyncing
+              ? null
+              : () async {
+                  await ocrVm.deleteOfflineQueueItem(item.id);
+                  ref.read(syncStateProvider.notifier).refreshPendingCounts();
+                },
+        ),
+      ];
+
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: isFailedOrConflict
+              ? const Color(0xFFFEF2F2)
+              : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isFailedOrConflict
+                ? Colors.red.shade200
+                : Colors.grey.shade200,
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (context, rowBox) {
+            final isNarrowQueueRow = rowBox.maxWidth < 520;
+            if (isNarrowQueueRow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      leadingIcon,
+                      const SizedBox(width: 10),
+                      Expanded(child: detailsColumn),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Divider(
+                    height: 1,
+                    color: isFailedOrConflict
+                        ? Colors.red.shade100
+                        : Colors.grey.shade200,
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.end,
+                      children: actionButtons,
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                leadingIcon,
+                const SizedBox(width: 10),
+                Expanded(child: detailsColumn),
+                const SizedBox(width: 8),
+                ...actionButtons,
+              ],
+            );
+          },
+        ),
+      );
+    }
 
     final allArchive = ocrState.completedScanArchive;
     final needsReviewCount = allArchive.where((e) => e.needsReview).length;
@@ -1083,6 +1494,38 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                               }
                             },
                     );
+                    final pauseBtn = ocrState.isQueueSyncing
+                        ? OutlinedButton.icon(
+                            key: const ValueKey('pause_bulk_sync_btn'),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: Colors.deepOrange.shade700,
+                              side: BorderSide(color: Colors.deepOrange.shade300),
+                            ),
+                            icon: const Icon(Icons.pause_rounded, size: 16),
+                            label: Text(
+                              ocrState.isBulkSyncPauseRequested
+                                  ? 'Pausing...'
+                                  : 'Pause',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            onPressed: ocrState.isBulkSyncPauseRequested
+                                ? null
+                                : () => ocrVm.pauseBulkSync(),
+                          )
+                        : null;
+                    final actionControls = Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        ?pauseBtn,
+                        syncBtn,
+                      ],
+                    );
                     if (isNarrowPendingHdr) {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1091,7 +1534,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                           const SizedBox(height: 8),
                           Align(
                             alignment: Alignment.centerRight,
-                            child: syncBtn,
+                            child: actionControls,
                           ),
                         ],
                       );
@@ -1100,7 +1543,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       children: [
                         Expanded(child: titleRow),
                         const SizedBox(width: 8),
-                        syncBtn,
+                        actionControls,
                       ],
                     );
                   },
@@ -1121,7 +1564,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Background digitization running (${ocrState.bulkSyncCompletedCount} of ${ocrState.bulkSyncTotalCount}) — capture slots above remain unlocked.',
+                    ocrState.bulkSyncStatusMessage ??
+                        'Background digitization running (${ocrState.bulkSyncCompletedCount} of ${ocrState.bulkSyncTotalCount}) — progress saves after every form; capture slots above remain unlocked.',
                     style: TextStyle(
                       fontSize: 11,
                       color: Colors.teal.shade800,
@@ -1129,367 +1573,135 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ),
                   ),
                 ],
-                const SizedBox(height: 10),
-                ...visiblePending.map((item) {
-                  final hasP1 = item.hasPage1;
-                  final hasP2 = item.hasPage2;
-                  final formNo = item.resolvedFormNumber;
-                  final isItemSyncing =
-                      ocrState.syncingQueueItemIds.contains(item.id);
-                  final isFailedOrConflict =
-                      item.status == 'failed' || item.isConflict;
-                  final cleanedError = item.errorMessage
-                      ?.replaceFirst(RegExp(r'^OcrServiceException:\s*'), '')
-                      .replaceAll(' (status: null)', '')
-                      .trim();
-                  final statusLineText =
-                      'Status: ${item.status.toUpperCase()}'
-                      '${(cleanedError != null && cleanedError.isNotEmpty) ? " — $cleanedError" : ""}';
-
-                  final leadingIcon = Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      isFailedOrConflict
-                          ? Icons.warning_amber_rounded
-                          : Icons.description_outlined,
-                      size: 20,
-                      color: isFailedOrConflict
-                          ? Colors.red.shade700
-                          : AppTheme.primaryTeal,
+                if (pendingList.length > 5) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const ValueKey('pending_queue_search_field'),
+                    controller: _pendingQueueSearchController,
+                    onChanged: (val) =>
+                        setState(() => _pendingQueueSearchQuery = val),
+                    decoration: InputDecoration(
+                      hintText: 'Search queued scans by Form #, camp, or error...',
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      suffixIcon: _pendingQueueSearchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close, size: 16),
+                              onPressed: () {
+                                _pendingQueueSearchController.clear();
+                                setState(() => _pendingQueueSearchQuery = '');
+                              },
+                            )
+                          : null,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: Colors.grey.shade300),
+                      ),
                     ),
-                  );
-
-                  final detailsColumn = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            '${item.campCode} • ${hasP1 && hasP2 ? "Dual-Page (P1+P2)" : (hasP1 ? "Page 1" : "Page 2")}'
-                            '${item.intakeDateHint != null && item.intakeDateHint!.isNotEmpty ? " • Date: ${item.intakeDateHint}" : ""}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                          if (formNo != null && formNo.isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppTheme.primaryTeal
-                                    .withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: AppTheme.primaryTeal
-                                      .withValues(alpha: 0.35),
-                                ),
-                              ),
-                              child: Text(
-                                'Form #$formNo • ${item.pagePresenceBadge}',
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.primaryDark,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        statusLineText,
-                        key: ValueKey('queue_status_text_${item.id}'),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          height: 1.3,
-                          fontWeight: isFailedOrConflict
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          color: isFailedOrConflict
-                              ? Colors.red.shade700
-                              : Colors.blueGrey.shade700,
+                      ChoiceChip(
+                        key: const ValueKey('pending_filter_all'),
+                        label: Text(
+                          'All (${pendingList.length})',
+                          style: const TextStyle(fontSize: 11),
                         ),
-                        softWrap: true,
+                        selected: _pendingQueueStatusFilter == 'all',
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) =>
+                            setState(() => _pendingQueueStatusFilter = 'all'),
                       ),
+                      ChoiceChip(
+                        key: const ValueKey('pending_filter_pending'),
+                        label: Text(
+                          'Pending ($pendingOnlyCount)',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        selected: _pendingQueueStatusFilter == 'pending',
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(
+                          () => _pendingQueueStatusFilter = 'pending',
+                        ),
+                      ),
+                      if (conflictCount > 0)
+                        ChoiceChip(
+                          key: const ValueKey('pending_filter_conflict'),
+                          label: Text(
+                            'Conflicts ($conflictCount)',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          selected: _pendingQueueStatusFilter == 'conflict',
+                          visualDensity: VisualDensity.compact,
+                          selectedColor: Colors.red.shade100,
+                          onSelected: (_) => setState(
+                            () => _pendingQueueStatusFilter = 'conflict',
+                          ),
+                        ),
+                      if (failedCount > 0)
+                        ChoiceChip(
+                          key: const ValueKey('pending_filter_failed'),
+                          label: Text(
+                            'Failed ($failedCount)',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          selected: _pendingQueueStatusFilter == 'failed',
+                          visualDensity: VisualDensity.compact,
+                          selectedColor: Colors.orange.shade100,
+                          onSelected: (_) => setState(
+                            () => _pendingQueueStatusFilter = 'failed',
+                          ),
+                        ),
                     ],
-                  );
-
-                  final actionButtons = <Widget>[
-                    if (hasP1 && hasP2)
-                      IconButton(
-                        key: ValueKey('swap_queue_pages_btn_${item.id}'),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        tooltip: 'Swap Page 1 ↔ Page 2',
-                        icon: const Icon(
-                          Icons.swap_horiz_rounded,
-                          size: 18,
-                          color: Colors.deepPurple,
-                        ),
-                        onPressed: isItemSyncing
-                            ? null
-                            : () async {
-                                await ocrVm.swapQueuedItemPages(item.id);
-                              },
-                      ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      tooltip: 'Preview Stored Yellow Form',
-                      icon: const Icon(
-                        Icons.visibility_outlined,
-                        size: 18,
-                        color: AppTheme.primaryTeal,
-                      ),
-                      onPressed: () => _showFullScreenFormPreviewDialog(
-                        context,
-                        page1Bytes: item.page1Bytes,
-                        page2Bytes: item.page2Bytes,
-                        initialPage: hasP1 ? 1 : 2,
-                      ),
-                    ),
-                    if (!item.isConflict)
-                      IconButton(
-                        key: ValueKey('sync_single_queue_btn_${item.id}'),
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.all(6),
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        tooltip: 'Sync & Commit This Scan (Background)',
-                        icon: isItemSyncing
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                Icons.sync_rounded,
-                                size: 18,
-                                color: AppTheme.primaryTeal,
-                              ),
-                        onPressed: (ocrState.isProcessing || isItemSyncing)
-                            ? null
-                            : () async {
-                                final ok = await ocrVm
-                                    .syncSingleOfflineQueueItem(
-                                      item,
-                                      defaultUserId:
-                                          authState.currentUser?.id ??
-                                          'usr-local',
-                                      defaultUserName:
-                                          authState.currentUser?.name ??
-                                          'Field Staff',
-                                      defaultUserRole:
-                                          authState.currentUser?.role
-                                              .toString() ??
-                                          'DataTaker',
-                                      defaultDeviceId:
-                                          deviceState.device?.deviceId ??
-                                          'dev-local',
-                                    );
-                                if (context.mounted) {
-                                  if (ok && activeCamp != null) {
-                                    ref
-                                        .read(patientListProvider.notifier)
-                                        .loadPatients(activeCamp.id);
-                                    ref
-                                        .read(campStateProvider.notifier)
-                                        .loadCamps();
-                                  }
-                                  ref
-                                      .read(syncStateProvider.notifier)
-                                      .refreshPendingCounts();
-                                }
-                              },
-                      ),
-                    IconButton(
-                      key: ValueKey('review_single_queue_btn_${item.id}'),
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      tooltip: item.isConflict
-                          ? 'Resolve Verification / Token Conflict'
-                          : 'Extract & Review in Split-Screen',
-                      icon: Icon(
-                        item.isConflict
-                            ? Icons.edit_note_rounded
-                            : Icons.fact_check_outlined,
-                        size: 18,
-                        color: item.isConflict
-                            ? Colors.red.shade700
-                            : Colors.indigo,
-                      ),
-                      onPressed: (ocrState.isProcessing || isItemSyncing)
-                          ? null
-                          : () async {
-                              final ok = await ocrVm
-                                  .processSingleOfflineQueueItem(item);
-                              if (context.mounted) {
-                                if (ok && activeCamp != null) {
-                                  ref
-                                      .read(patientListProvider.notifier)
-                                      .loadPatients(activeCamp.id);
-                                  ref
-                                      .read(campStateProvider.notifier)
-                                      .loadCamps();
-                                }
-                                ref
-                                    .read(syncStateProvider.notifier)
-                                    .refreshPendingCounts();
-                              }
-                            },
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      tooltip: 'Delete Queued Scan',
-                      icon: Icon(
-                        Icons.delete_outline,
-                        size: 18,
-                        color: Colors.red.shade600,
-                      ),
-                      onPressed: isItemSyncing
-                          ? null
-                          : () async {
-                              await ocrVm.deleteOfflineQueueItem(item.id);
-                              ref
-                                  .read(syncStateProvider.notifier)
-                                  .refreshPendingCounts();
-                            },
-                    ),
-                  ];
-
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isFailedOrConflict
-                          ? const Color(0xFFFEF2F2)
-                          : const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isFailedOrConflict
-                            ? Colors.red.shade200
-                            : Colors.grey.shade200,
-                      ),
-                    ),
-                    child: LayoutBuilder(
-                      builder: (context, rowBox) {
-                        final isNarrowQueueRow = rowBox.maxWidth < 520;
-                        if (isNarrowQueueRow) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  leadingIcon,
-                                  const SizedBox(width: 10),
-                                  Expanded(child: detailsColumn),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Divider(
-                                height: 1,
-                                color: isFailedOrConflict
-                                    ? Colors.red.shade100
-                                    : Colors.grey.shade200,
-                              ),
-                              const SizedBox(height: 4),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: Wrap(
-                                  spacing: 4,
-                                  runSpacing: 4,
-                                  alignment: WrapAlignment.end,
-                                  children: actionButtons,
-                                ),
-                              ),
-                            ],
-                          );
-                        }
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            leadingIcon,
-                            const SizedBox(width: 10),
-                            Expanded(child: detailsColumn),
-                            const SizedBox(width: 8),
-                            ...actionButtons,
-                          ],
-                        );
-                      },
-                    ),
-                  );
-                }),
-                if (pendingList.length > _pendingQueueVisibleCount ||
-                    _pendingQueueVisibleCount > 10)
+                  ),
+                ],
+                const SizedBox(height: 10),
+                if (filteredPending.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Wrap(
-                      spacing: 10,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Showing ${visiblePending.length} of ${pendingList.length} pending scans',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: Colors.blueGrey.shade600,
-                            fontWeight: FontWeight.w500,
-                          ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Center(
+                      child: Text(
+                        'No queued scans match your filter.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.blueGrey.shade600,
                         ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_pendingQueueVisibleCount > 10)
-                              TextButton(
-                                onPressed: () => setState(
-                                  () => _pendingQueueVisibleCount = 10,
-                                ),
-                                child: const Text('Show Less'),
-                              ),
-                            if (pendingList.length > _pendingQueueVisibleCount)
-                              OutlinedButton(
-                                onPressed: () => setState(
-                                  () => _pendingQueueVisibleCount += 20,
-                                ),
-                                child: const Text('Load More (+20)'),
-                              ),
-                          ],
-                        ),
-                      ],
+                      ),
+                    ),
+                  )
+                else if (filteredPending.length <= 10)
+                  ...filteredPending.map(buildPendingQueueRow)
+                else ...[
+                  // Virtualized scrolling viewport — handles 1,000–5,000+ scans at 60fps
+                  SizedBox(
+                    height: 440,
+                    child: ListView.builder(
+                      key: const ValueKey('pending_queue_virtual_list'),
+                      itemCount: filteredPending.length,
+                      itemBuilder: (_, idx) =>
+                          buildPendingQueueRow(filteredPending[idx]),
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Showing ${filteredPending.length} of ${pendingList.length} queued scans — scroll list to browse all items (low-memory mode).',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.blueGrey.shade600,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1739,10 +1951,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     )
                   else
                     ...visibleArchive.map((item) {
-                  final p1Bytes = item.page1Bytes;
-                  final p2Bytes = item.page2Bytes;
-                  final hasP1 = p1Bytes != null && p1Bytes.isNotEmpty;
-                  final hasP2 = p2Bytes != null && p2Bytes.isNotEmpty;
+                  final hasP1 = item.hasPage1;
+                  final hasP2 = item.hasPage2;
                   final patientTitle =
                       (item.committedPatientName != null &&
                           item.committedPatientName!.trim().isNotEmpty)
@@ -1778,58 +1988,12 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       builder: (context, itemBox) {
                         final isNarrowCard = itemBox.maxWidth < 520;
                         final thumbnailsWidget = InkWell(
-                          onTap: () => _showFullScreenFormPreviewDialog(
-                            context,
-                            page1Bytes: p1Bytes,
-                            page2Bytes: p2Bytes,
-                            initialPage: hasP1 ? 1 : 2,
-                          ),
+                          onTap: () => _openLazyFormPreview(context, ocrVm, item),
                           borderRadius: BorderRadius.circular(6),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (hasP1)
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: Image.memory(
-                                    p1Bytes,
-                                    width: 38,
-                                    height: 48,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Container(
-                                      width: 38,
-                                      height: 48,
-                                      color: Colors.grey.shade200,
-                                      child: const Icon(
-                                        Icons.image_outlined,
-                                        size: 18,
-                                        color: AppTheme.primaryTeal,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              if (hasP1 && hasP2) const SizedBox(width: 4),
-                              if (hasP2)
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: Image.memory(
-                                    p2Bytes,
-                                    width: 38,
-                                    height: 48,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Container(
-                                      width: 38,
-                                      height: 48,
-                                      color: Colors.grey.shade200,
-                                      child: const Icon(
-                                        Icons.image_outlined,
-                                        size: 18,
-                                        color: AppTheme.primaryTeal,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                          child: _LazyArchiveThumbnailPair(
+                            key: ValueKey('archive_thumb_${item.id}_${item.updatedAt.millisecondsSinceEpoch}'),
+                            item: item,
+                            ocrVm: ocrVm,
                           ),
                         );
 
@@ -1920,12 +2084,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 size: 18,
                                 color: AppTheme.primaryTeal,
                               ),
-                              onPressed: () => _showFullScreenFormPreviewDialog(
-                                context,
-                                page1Bytes: p1Bytes,
-                                page2Bytes: p2Bytes,
-                                initialPage: hasP1 ? 1 : 2,
-                              ),
+                              onPressed: () =>
+                                  _openLazyFormPreview(context, ocrVm, item),
                             ),
                             FilledButton.tonalIcon(
                               style: FilledButton.styleFrom(
@@ -10857,6 +11017,101 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Lazily hydrates thumbnails for visible archive rows only (with `cacheWidth: 96`
+/// so 1,000+ archived scans stay under a few MB of decoded image memory).
+class _LazyArchiveThumbnailPair extends StatefulWidget {
+  final OfflineScanQueueItem item;
+  final OcrScanViewModel ocrVm;
+
+  const _LazyArchiveThumbnailPair({
+    super.key,
+    required this.item,
+    required this.ocrVm,
+  });
+
+  @override
+  State<_LazyArchiveThumbnailPair> createState() =>
+      _LazyArchiveThumbnailPairState();
+}
+
+class _LazyArchiveThumbnailPairState extends State<_LazyArchiveThumbnailPair> {
+  Uint8List? _p1;
+  Uint8List? _p2;
+
+  @override
+  void initState() {
+    super.initState();
+    _p1 = widget.item.page1Bytes;
+    _p2 = widget.item.page2Bytes;
+    final needsP1 = widget.item.hasPage1 && (_p1 == null || _p1!.isEmpty);
+    final needsP2 = widget.item.hasPage2 && (_p2 == null || _p2!.isEmpty);
+    if (needsP1 || needsP2) {
+      _loadAsync();
+    }
+  }
+
+  Future<void> _loadAsync() async {
+    final photos = await widget.ocrVm.loadItemPhotos(widget.item);
+    if (!mounted) return;
+    setState(() {
+      _p1 = photos.page1;
+      _p2 = photos.page2;
+    });
+  }
+
+  Widget _thumbBox(Uint8List? bytes) {
+    if (bytes == null || bytes.isEmpty) {
+      return Container(
+        width: 38,
+        height: 48,
+        decoration: BoxDecoration(
+          color: Colors.grey.shade200,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Icon(
+          Icons.image_outlined,
+          size: 18,
+          color: AppTheme.primaryTeal,
+        ),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.memory(
+        bytes,
+        width: 38,
+        height: 48,
+        cacheWidth: 96,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Container(
+          width: 38,
+          height: 48,
+          color: Colors.grey.shade200,
+          child: const Icon(
+            Icons.image_outlined,
+            size: 18,
+            color: AppTheme.primaryTeal,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showP1 = widget.item.hasPage1;
+    final showP2 = widget.item.hasPage2;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showP1) _thumbBox(_p1),
+        if (showP1 && showP2) const SizedBox(width: 4),
+        if (showP2) _thumbBox(_p2),
+      ],
     );
   }
 }

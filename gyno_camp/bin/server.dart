@@ -131,9 +131,9 @@ class GynoCampSyncServer {
     }(),
   );
   late final OcrRateLimiter _ocrLimiter = OcrRateLimiter(
-    maxPerWindow: int.tryParse(_getEnv('OCR_MAX_PER_10MIN')) ?? 600,
+    maxPerWindow: int.tryParse(_getEnv('OCR_MAX_PER_10MIN')) ?? 1200,
     window: const Duration(minutes: 10),
-    maxPerDay: int.tryParse(_getEnv('OCR_MAX_PER_DAY')) ?? 5000,
+    maxPerDay: int.tryParse(_getEnv('OCR_MAX_PER_DAY')) ?? 10000,
   );
   final OcrRateLimiter _ocrAuthFailLimiter = OcrRateLimiter(maxPerWindow: 20, window: const Duration(minutes: 10), maxPerDay: 200);
   final Map<String, String> _deviceSecretHashes = {}; // device_id -> sha256(secret) (in-memory fallback)
@@ -3242,11 +3242,17 @@ class GynoCampSyncServer {
     // 2. Per-device rate limit.
     final wait = _ocrLimiter.tryAcquire('dev:$deviceId');
     if (wait != null) {
+      final retrySec = wait.inSeconds.clamp(1, 86400);
       await _ocrReply(
         request,
         HttpStatus.tooManyRequests,
-        {'success': false, 'code': 'RATE_LIMITED', 'error': 'OCR rate limit reached for this device. Try again later.'},
-        headers: {'Retry-After': wait.inSeconds.clamp(1, 86400).toString()},
+        {
+          'success': false,
+          'code': 'RATE_LIMITED',
+          'retryAfterSeconds': retrySec,
+          'error': 'OCR rate limit reached for this device. Auto-retry in ${retrySec}s.',
+        },
+        headers: {'Retry-After': retrySec.toString()},
       );
       return;
     }
