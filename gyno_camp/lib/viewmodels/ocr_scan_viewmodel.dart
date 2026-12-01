@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -65,6 +64,9 @@ class OcrScanState {
   final String? reviewingVisitId;
   final bool autoQueueDualPage;
   final bool isQueueSyncing;
+  final bool isBulkSyncPauseRequested;
+  final String? bulkSyncStatusMessage;
+  final String? pendingOfflinePreCheckWarning;
   final Set<String> syncingQueueItemIds;
   final int bulkSyncCompletedCount;
   final int bulkSyncTotalCount;
@@ -95,6 +97,9 @@ class OcrScanState {
     this.reviewingVisitId,
     this.autoQueueDualPage = true,
     this.isQueueSyncing = false,
+    this.isBulkSyncPauseRequested = false,
+    this.bulkSyncStatusMessage,
+    this.pendingOfflinePreCheckWarning,
     this.syncingQueueItemIds = const <String>{},
     this.bulkSyncCompletedCount = 0,
     this.bulkSyncTotalCount = 0,
@@ -160,6 +165,11 @@ class OcrScanState {
     bool clearScanResult = false,
     bool? autoQueueDualPage,
     bool? isQueueSyncing,
+    bool? isBulkSyncPauseRequested,
+    String? bulkSyncStatusMessage,
+    bool clearBulkSyncStatus = false,
+    String? pendingOfflinePreCheckWarning,
+    bool clearOfflinePreCheckWarning = false,
     Set<String>? syncingQueueItemIds,
     int? bulkSyncCompletedCount,
     int? bulkSyncTotalCount,
@@ -192,6 +202,13 @@ class OcrScanState {
       reviewingVisitId: clearReviewContext ? null : (reviewingVisitId ?? this.reviewingVisitId),
       autoQueueDualPage: autoQueueDualPage ?? this.autoQueueDualPage,
       isQueueSyncing: isQueueSyncing ?? this.isQueueSyncing,
+      isBulkSyncPauseRequested: isBulkSyncPauseRequested ?? this.isBulkSyncPauseRequested,
+      bulkSyncStatusMessage: clearBulkSyncStatus
+          ? null
+          : (bulkSyncStatusMessage ?? this.bulkSyncStatusMessage),
+      pendingOfflinePreCheckWarning: clearOfflinePreCheckWarning
+          ? null
+          : (pendingOfflinePreCheckWarning ?? this.pendingOfflinePreCheckWarning),
       syncingQueueItemIds: syncingQueueItemIds ?? this.syncingQueueItemIds,
       bulkSyncCompletedCount: bulkSyncCompletedCount ?? this.bulkSyncCompletedCount,
       bulkSyncTotalCount: bulkSyncTotalCount ?? this.bulkSyncTotalCount,
@@ -204,6 +221,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   final IPatientRepository _patientRepository;
   final DocumentCaptureService _captureService;
   String? _scopedCampId;
+  bool _bulkSyncCancelRequested = false;
 
   OcrScanViewModel({
     IOcrRepository? repository,
@@ -224,13 +242,74 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     state = state.copyWith(engineMode: OcrEngineMode.onlineGemini);
   }
 
+  /// Loads metadata-only offline scan queue when supported by [_repository]
+  /// (handles 1,000+ scans in < 2 MB RAM), falling back to full load for legacy fakes.
+  Future<List<OfflineScanQueueItem>> _fetchQueueSnapshot({String? campId}) async {
+    final repo = _repository;
+    if (repo is IScalableOfflineScanRepository) {
+      return (repo as IScalableOfflineScanRepository).getOfflineScanQueueMetadata(
+        campId: campId,
+      );
+    }
+    return repo.getOfflineScanQueue(campId: campId);
+  }
+
+  /// Lazily loads raw Page 1 / Page 2 image bytes for a single queue/archive item
+  /// on demand (from persistent disk file on Android/Desktop, or SQLite Base64 on Web/legacy).
+  Future<({Uint8List? page1, Uint8List? page2})> loadItemPhotos(
+    OfflineScanQueueItem item,
+  ) async {
+    final inlineP1 = item.page1Bytes;
+    final inlineP2 = item.page2Bytes;
+    if ((inlineP1 != null && inlineP1.isNotEmpty) ||
+        (inlineP2 != null && inlineP2.isNotEmpty)) {
+      if ((!item.hasPage1 || (inlineP1 != null && inlineP1.isNotEmpty)) &&
+          (!item.hasPage2 || (inlineP2 != null && inlineP2.isNotEmpty))) {
+        return (page1: inlineP1, page2: inlineP2);
+      }
+    }
+    final repo = _repository;
+    if (repo is IScalableOfflineScanRepository) {
+      return (repo as IScalableOfflineScanRepository).loadOfflineScanPhotos(item);
+    }
+    return (page1: inlineP1, page2: inlineP2);
+  }
+
+  /// Requests a clean pause of an in-progress bulk offline sync after active item(s) finish.
+  void pauseBulkSync() {
+    if (!state.isQueueSyncing) return;
+    _bulkSyncCancelRequested = true;
+    state = state.copyWith(
+      isBulkSyncPauseRequested: true,
+      bulkSyncStatusMessage: 'Pausing after current form(s) finish — progress is saved.',
+      errorMessage: state.errorMessage,
+      successMessage: state.successMessage,
+    );
+  }
+
+  void clearOfflinePreCheckWarning() {
+    if (state.pendingOfflinePreCheckWarning == null) return;
+    state = state.copyWith(
+      clearOfflinePreCheckWarning: true,
+      errorMessage: state.errorMessage,
+      successMessage: state.successMessage,
+    );
+  }
+
   /// Loads queued offline scans from SQLite (scoped to [campId] when supplied).
+  /// Also recovers any abandoned `processing` rows from prior interruptions.
   Future<void> loadOfflineQueue({String? campId}) async {
     if (campId != null) {
       _scopedCampId = campId.isEmpty ? null : campId;
     }
     try {
-      final items = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+      final repo = _repository;
+      if (repo is IScalableOfflineScanRepository && !state.isQueueSyncing) {
+        await (repo as IScalableOfflineScanRepository).resetStuckProcessingScans(
+          campId: _scopedCampId,
+        );
+      }
+      final items = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return;
       state = state.copyWith(offlineQueue: items);
     } catch (_) {}
@@ -297,7 +376,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         userRole: userRole,
         deviceId: deviceId,
       );
-      final updatedQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId ?? campId);
+      final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId ?? campId);
       if (!mounted) return item;
       state = state.copyWith(
         offlineQueue: updatedQueue,
@@ -363,7 +442,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     try {
       await _repository.swapOfflineQueueItemPages(id);
       final updatedQueue =
-          await _repository.getOfflineScanQueue(campId: _scopedCampId);
+          await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return;
       state = state.copyWith(
         offlineQueue: updatedQueue,
@@ -381,7 +460,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   Future<void> deleteScanPhoto(String id, {int? pageNumber}) async {
     try {
       await _repository.deleteScanPhoto(id, pageNumber: pageNumber);
-      final updatedQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+      final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return;
       if (state.activeArchiveItemId == id) {
         if (pageNumber == 1) {
@@ -450,7 +529,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     try {
       final targetCampId = campId ?? _scopedCampId;
       final deletedCount = await _repository.deleteAllScanPhotos(campId: targetCampId);
-      final updatedQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+      final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return deletedCount;
       final activeItemRemoved = state.activeArchiveItemId != null &&
           !updatedQueue.any((i) => i.id == state.activeArchiveItemId);
@@ -485,8 +564,9 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   /// Opens an already-committed or archived Yellow Form scan (Page 1 & Page 2 photos +
   /// cached extracted fields) in split-screen mode for review and correction.
   Future<bool> openArchivedScanForReview(OfflineScanQueueItem item) async {
-    final p1Bytes = item.page1Bytes;
-    final p2Bytes = item.page2Bytes;
+    final photos = await loadItemPhotos(item);
+    final p1Bytes = photos.page1;
+    final p2Bytes = photos.page2;
     final cachedResult = item.parsedExtractedResult;
 
     if (cachedResult != null) {
@@ -536,18 +616,9 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
 
   /// Loads a queued offline scan into the preview/verification slots and attempts Gemini Cloud OCR
   Future<bool> processSingleOfflineQueueItem(OfflineScanQueueItem item) async {
-    Uint8List? p1Bytes;
-    if (item.page1ImageBase64 != null && item.page1ImageBase64!.isNotEmpty) {
-      try {
-        p1Bytes = base64Decode(item.page1ImageBase64!);
-      } catch (_) {}
-    }
-    Uint8List? p2Bytes;
-    if (item.page2ImageBase64 != null && item.page2ImageBase64!.isNotEmpty) {
-      try {
-        p2Bytes = base64Decode(item.page2ImageBase64!);
-      } catch (_) {}
-    }
+    final initialPhotos = await loadItemPhotos(item);
+    final Uint8List? p1Bytes = initialPhotos.page1;
+    final Uint8List? p2Bytes = initialPhotos.page2;
 
     state = state.copyWith(
       isProcessing: true,
@@ -564,7 +635,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     );
     try {
       final extracted = await _repository.extractQueuedOfflineItem(item);
-      final updatedQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+      final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return true;
       OfflineScanQueueItem? refreshed;
       for (final q in updatedQueue) {
@@ -574,8 +645,9 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         }
       }
       final latestItem = refreshed ?? item;
-      final latestP1Bytes = latestItem.page1Bytes ?? p1Bytes;
-      final latestP2Bytes = latestItem.page2Bytes ?? p2Bytes;
+      final latestPhotos = await loadItemPhotos(latestItem);
+      final latestP1Bytes = latestPhotos.page1 ?? p1Bytes;
+      final latestP2Bytes = latestPhotos.page2 ?? p2Bytes;
       final resolvedExtracted = OcrRepository.applyOfflineScanDateFallback(
         extracted,
         latestItem.createdAt,
@@ -610,7 +682,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       return true;
     } on FormPageVerificationException catch (verifyErr) {
       final updatedQueue =
-          await _repository.getOfflineScanQueue(campId: _scopedCampId);
+          await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return false;
       state = state.copyWith(
         isProcessing: false,
@@ -658,7 +730,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         defaultUserRole: defaultUserRole,
         defaultDeviceId: defaultDeviceId,
       );
-      final updatedQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+      final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return ok;
       final remainingIds = {...state.syncingQueueItemIds}..remove(item.id);
       OfflineScanQueueItem? refreshedItem;
@@ -696,6 +768,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
 
   /// Processes and auto-commits all pending offline scans non-blockingly in the background
   /// so operators can keep capturing new forms while earlier forms digitize & sync.
+  /// Supports 1,000+ scans via O(1) incremental state updates, Pause/Resume, and 429/503 backoff.
   Future<int> syncAllOfflineScans({
     String? defaultUserId,
     String? defaultUserName,
@@ -703,67 +776,124 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     String? defaultDeviceId,
   }) async {
     if (state.isQueueSyncing) return 0;
+    _bulkSyncCancelRequested = false;
     final eligibleTotal = state.offlineQueue
-        .where((i) => i.status == 'pending' || i.status == 'failed')
+        .where((i) => i.status == 'pending' || i.status == 'failed' || i.status == 'processing')
         .length;
     state = state.copyWith(
       isQueueSyncing: true,
+      isBulkSyncPauseRequested: false,
+      clearBulkSyncStatus: true,
       bulkSyncCompletedCount: 0,
       bulkSyncTotalCount: eligibleTotal,
       errorMessage: null,
       successMessage: null,
     );
     try {
-      final count = await _repository.syncAndProcessAllOfflineScans(
-        campId: _scopedCampId,
-        defaultUserId: defaultUserId,
-        defaultUserName: defaultUserName,
-        defaultUserRole: defaultUserRole,
-        defaultDeviceId: defaultDeviceId,
-        onProgress: (completed, total, currentItemId) async {
-          if (!mounted) return;
-          if (completed > state.bulkSyncCompletedCount) {
-            final liveQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+      final repo = _repository;
+      final int count;
+      if (repo is IScalableOfflineScanRepository) {
+        count = await (repo as IScalableOfflineScanRepository)
+            .syncAndProcessAllOfflineScansResumable(
+          campId: _scopedCampId,
+          defaultUserId: defaultUserId,
+          defaultUserName: defaultUserName,
+          defaultUserRole: defaultUserRole,
+          defaultDeviceId: defaultDeviceId,
+          isCancelled: () => _bulkSyncCancelRequested || !mounted,
+          onProgress: (completed, total, currentItemId, updatedItem, statusMessage) {
             if (!mounted) return;
+            List<OfflineScanQueueItem> nextQueue = state.offlineQueue;
+            if (updatedItem != null) {
+              // O(1) single-item patch — never reloads 1,000+ rows from SQLite mid-sync
+              final idx = nextQueue.indexWhere((q) => q.id == updatedItem.id);
+              if (idx >= 0) {
+                nextQueue = List<OfflineScanQueueItem>.from(nextQueue);
+                nextQueue[idx] = updatedItem;
+              } else {
+                nextQueue = [updatedItem, ...nextQueue];
+              }
+            }
+            final nextSyncing = Set<String>.from(state.syncingQueueItemIds);
+            if (updatedItem != null || completed >= total) {
+              nextSyncing.remove(currentItemId);
+            } else {
+              nextSyncing.add(currentItemId);
+            }
             state = state.copyWith(
               isQueueSyncing: true,
-              offlineQueue: liveQueue,
+              offlineQueue: nextQueue,
               bulkSyncCompletedCount: completed,
               bulkSyncTotalCount: total,
-              syncingQueueItemIds: completed < total ? {currentItemId} : const <String>{},
+              bulkSyncStatusMessage: statusMessage,
+              clearBulkSyncStatus: statusMessage == null && !state.isBulkSyncPauseRequested,
+              syncingQueueItemIds: nextSyncing,
               errorMessage: state.errorMessage,
               successMessage: state.successMessage,
             );
-          } else {
-            state = state.copyWith(
-              isQueueSyncing: true,
-              bulkSyncCompletedCount: completed,
-              bulkSyncTotalCount: total,
-              syncingQueueItemIds: {currentItemId},
-              errorMessage: state.errorMessage,
-              successMessage: state.successMessage,
-            );
-          }
-        },
-      );
-      final updatedQueue = await _repository.getOfflineScanQueue(campId: _scopedCampId);
+          },
+        );
+      } else {
+        count = await repo.syncAndProcessAllOfflineScans(
+          campId: _scopedCampId,
+          defaultUserId: defaultUserId,
+          defaultUserName: defaultUserName,
+          defaultUserRole: defaultUserRole,
+          defaultDeviceId: defaultDeviceId,
+          onProgress: (completed, total, currentItemId) async {
+            if (!mounted) return;
+            if (completed > state.bulkSyncCompletedCount) {
+              final liveQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
+              if (!mounted) return;
+              state = state.copyWith(
+                isQueueSyncing: true,
+                offlineQueue: liveQueue,
+                bulkSyncCompletedCount: completed,
+                bulkSyncTotalCount: total,
+                syncingQueueItemIds: completed < total ? {currentItemId} : const <String>{},
+                errorMessage: state.errorMessage,
+                successMessage: state.successMessage,
+              );
+            } else {
+              state = state.copyWith(
+                isQueueSyncing: true,
+                bulkSyncCompletedCount: completed,
+                bulkSyncTotalCount: total,
+                syncingQueueItemIds: {currentItemId},
+                errorMessage: state.errorMessage,
+                successMessage: state.successMessage,
+              );
+            }
+          },
+        );
+      }
+      final wasPaused = _bulkSyncCancelRequested;
+      _bulkSyncCancelRequested = false;
+      final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return count;
       state = state.copyWith(
         isQueueSyncing: false,
+        isBulkSyncPauseRequested: false,
+        clearBulkSyncStatus: true,
         syncingQueueItemIds: const <String>{},
         bulkSyncCompletedCount: 0,
         bulkSyncTotalCount: 0,
         isOfflineModeDetected: false,
         offlineQueue: updatedQueue,
-        successMessage: count > 0
-            ? '$count offline scan(s) extracted and committed to camp database!'
-            : 'No offline scans were processed (check Internet connection).',
+        successMessage: wasPaused
+            ? 'Paused bulk sync after extracting $count scan(s). Remaining scans stay queued — resume anytime.'
+            : (count > 0
+                ? '$count offline scan(s) extracted and committed to camp database!'
+                : 'No offline scans were processed (check Internet connection).'),
       );
       return count;
     } catch (e) {
+      _bulkSyncCancelRequested = false;
       if (!mounted) return 0;
       state = state.copyWith(
         isQueueSyncing: false,
+        isBulkSyncPauseRequested: false,
+        clearBulkSyncStatus: true,
         syncingQueueItemIds: const <String>{},
         bulkSyncCompletedCount: 0,
         bulkSyncTotalCount: 0,
@@ -897,6 +1027,76 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       effHasNewP2 = true;
     }
 
+    // Fast on-device Android ML Kit offline pre-check (~250ms, no-op on Web/Desktop)
+    // Catches non-Yellow-Form photos, duplicate pages, swapped pages, or token mismatches
+    // immediately while offline before auto-queueing.
+    String? offlinePreCheckWarning;
+    String? mlkitInferredToken;
+    final repo = _repository;
+    if (preVerifyError == null && repo is IScalableOfflineScanRepository) {
+      final scalableRepo = repo as IScalableOfflineScanRepository;
+      OfflineFormClassification? cls1;
+      OfflineFormClassification? cls2;
+      if (effHasNewP1 && incomingP1Path != null && incomingP1Path.trim().isNotEmpty) {
+        cls1 = await scalableRepo.quickClassifyOfflinePhoto(
+          XFile(incomingP1Path),
+          campCode: campCode ?? '',
+        );
+      }
+      if (effHasNewP2 && incomingP2Path != null && incomingP2Path.trim().isNotEmpty) {
+        cls2 = await scalableRepo.quickClassifyOfflinePhoto(
+          XFile(incomingP2Path),
+          campCode: campCode ?? '',
+        );
+      }
+      if (!mounted) return null;
+
+      if (cls1 != null && cls2 != null) {
+        if (!cls1.isYellowForm && !cls2.isYellowForm) {
+          offlinePreCheckWarning =
+              'Neither photo looks like a Nepal MoHP Yellow Form. Please retake or replace the wrong photos.';
+        } else if (!cls1.isYellowForm) {
+          offlinePreCheckWarning =
+              'Page 1 (Slot 1) photo does not look like a Yellow Form. Please retake or replace Slot 1.';
+        } else if (!cls2.isYellowForm) {
+          offlinePreCheckWarning =
+              'Page 2 (Slot 2) photo does not look like a Yellow Form. Please retake or replace Slot 2.';
+        } else if (cls1.formNumber != null &&
+            cls2.formNumber != null &&
+            cls1.formNumber!.toUpperCase() != cls2.formNumber!.toUpperCase()) {
+          offlinePreCheckWarning =
+              'Form Number mismatch detected offline: Form #${cls1.formNumber} vs Form #${cls2.formNumber}. Please scan both pages of the same patient form.';
+        } else if ((cls1.detectedPage == 1 && cls2.detectedPage == 1) ||
+            (cls1.detectedPage == 2 && cls2.detectedPage == 2)) {
+          final dupLabel =
+              cls1.detectedPage == 1 ? 'Page 1 (Front)' : 'Page 2 (Back)';
+          offlinePreCheckWarning =
+              'Duplicate page detected offline: both photos look like $dupLabel. Please replace one slot with the other page.';
+        } else if (cls1.detectedPage == 2 && cls2.detectedPage == 1) {
+          final tmpB = incomingP1Bytes;
+          final tmpP = incomingP1Path;
+          incomingP1Bytes = incomingP2Bytes;
+          incomingP1Path = incomingP2Path;
+          incomingP2Bytes = tmpB;
+          incomingP2Path = tmpP;
+          autoSwappedByFilename = true;
+        }
+        mlkitInferredToken = cls1.formNumber ?? cls2.formNumber;
+      } else if (cls1 != null) {
+        if (!cls1.isYellowForm) {
+          offlinePreCheckWarning =
+              'Captured photo for Page 1 does not look like a Nepal MoHP Yellow Form. Please retake or confirm below.';
+        }
+        mlkitInferredToken = cls1.formNumber;
+      } else if (cls2 != null) {
+        if (!cls2.isYellowForm) {
+          offlinePreCheckWarning =
+              'Captured photo for Page 2 does not look like a Nepal MoHP Yellow Form. Please retake or confirm below.';
+        }
+        mlkitInferredToken = cls2.formNumber;
+      }
+    }
+
     final resolvedP1Bytes = effHasNewP1 ? incomingP1Bytes : state.page1ImageBytes;
     final resolvedP1Path = effHasNewP1 ? incomingP1Path : state.page1ImagePath;
     final resolvedP2Bytes = effHasNewP2 ? incomingP2Bytes : state.page2ImageBytes;
@@ -935,11 +1135,14 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       engineMode: state.engineMode,
       autoQueueDualPage: state.autoQueueDualPage,
       isQueueSyncing: state.isQueueSyncing,
+      isBulkSyncPauseRequested: state.isBulkSyncPauseRequested,
+      bulkSyncStatusMessage: state.bulkSyncStatusMessage,
+      pendingOfflinePreCheckWarning: offlinePreCheckWarning,
       syncingQueueItemIds: state.syncingQueueItemIds,
       bulkSyncCompletedCount: state.bulkSyncCompletedCount,
       bulkSyncTotalCount: state.bulkSyncTotalCount,
-      errorMessage: preVerifyError,
-      successMessage: preVerifyError != null
+      errorMessage: preVerifyError ?? offlinePreCheckWarning,
+      successMessage: (preVerifyError != null || offlinePreCheckWarning != null)
           ? null
           : ((nextHasP1 && nextHasP2)
               ? (autoSwappedByFilename
@@ -954,13 +1157,15 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         ? campId.trim()
         : _scopedCampId;
     if (preVerifyError == null &&
+        offlinePreCheckWarning == null &&
         nextHasP1 &&
         nextHasP2 &&
         state.autoQueueDualPage &&
         effectiveCampId != null &&
         effectiveCampId.isNotEmpty) {
       final inferredToken = FormPageIdentity.parseFromFilePath(resolvedP1Path).formNumber ??
-          FormPageIdentity.parseFromFilePath(resolvedP2Path).formNumber;
+          FormPageIdentity.parseFromFilePath(resolvedP2Path).formNumber ??
+          mlkitInferredToken;
       return saveCurrentScanOffline(
         campId: effectiveCampId,
         campCode: (campCode != null && campCode.trim().isNotEmpty)

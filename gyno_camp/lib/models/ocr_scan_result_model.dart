@@ -670,6 +670,10 @@ class OfflineScanQueueItem {
   final String? page1ImagePath;
   final String? page2ImageBase64;
   final String? page2ImagePath;
+  /// Metadata-only presence flags populated by lightweight SQLite queue queries
+  /// (`LENGTH(page1_image_base64) > 0`) so 1,000+ rows load without reading Base64 blobs into RAM.
+  final bool? hasPage1Blob;
+  final bool? hasPage2Blob;
   final String? patientTokenHint;
   final String? intakeDateHint;
   final String? examiningNurseHint;
@@ -698,6 +702,8 @@ class OfflineScanQueueItem {
     this.page1ImagePath,
     this.page2ImageBase64,
     this.page2ImagePath,
+    this.hasPage1Blob,
+    this.hasPage2Blob,
     this.patientTokenHint,
     this.intakeDateHint,
     this.examiningNurseHint,
@@ -719,8 +725,68 @@ class OfflineScanQueueItem {
     required this.updatedAt,
   });
 
-  bool get hasPage1 => (page1ImageBase64 != null && page1ImageBase64!.isNotEmpty) || (page1ImagePath != null && page1ImagePath!.isNotEmpty);
-  bool get hasPage2 => (page2ImageBase64 != null && page2ImageBase64!.isNotEmpty) || (page2ImagePath != null && page2ImagePath!.isNotEmpty);
+  bool get hasPage1 =>
+      (hasPage1Blob ?? false) ||
+      (page1ImageBase64 != null && page1ImageBase64!.isNotEmpty) ||
+      (page1ImagePath != null && page1ImagePath!.isNotEmpty);
+  bool get hasPage2 =>
+      (hasPage2Blob ?? false) ||
+      (page2ImageBase64 != null && page2ImageBase64!.isNotEmpty) ||
+      (page2ImagePath != null && page2ImagePath!.isNotEmpty);
+
+  OfflineScanQueueItem copyWith({
+    String? page1ImageBase64,
+    String? page1ImagePath,
+    String? page2ImageBase64,
+    String? page2ImagePath,
+    bool? hasPage1Blob,
+    bool? hasPage2Blob,
+    String? patientTokenHint,
+    String? intakeDateHint,
+    String? examiningNurseHint,
+    String? examiningDoctorHint,
+    String? status,
+    String? reviewStatus,
+    String? errorMessage,
+    bool clearErrorMessage = false,
+    String? committedPatientUuid,
+    String? committedPatientId,
+    String? committedPatientName,
+    String? committedVisitId,
+    String? extractedJson,
+    DateTime? updatedAt,
+  }) {
+    return OfflineScanQueueItem(
+      id: id,
+      campId: campId,
+      campCode: campCode,
+      page1ImageBase64: page1ImageBase64 ?? this.page1ImageBase64,
+      page1ImagePath: page1ImagePath ?? this.page1ImagePath,
+      page2ImageBase64: page2ImageBase64 ?? this.page2ImageBase64,
+      page2ImagePath: page2ImagePath ?? this.page2ImagePath,
+      hasPage1Blob: hasPage1Blob ?? this.hasPage1Blob,
+      hasPage2Blob: hasPage2Blob ?? this.hasPage2Blob,
+      patientTokenHint: patientTokenHint ?? this.patientTokenHint,
+      intakeDateHint: intakeDateHint ?? this.intakeDateHint,
+      examiningNurseHint: examiningNurseHint ?? this.examiningNurseHint,
+      examiningDoctorHint: examiningDoctorHint ?? this.examiningDoctorHint,
+      status: status ?? this.status,
+      reviewStatus: reviewStatus ?? this.reviewStatus,
+      errorMessage: clearErrorMessage ? null : (errorMessage ?? this.errorMessage),
+      committedPatientUuid: committedPatientUuid ?? this.committedPatientUuid,
+      committedPatientId: committedPatientId ?? this.committedPatientId,
+      committedPatientName: committedPatientName ?? this.committedPatientName,
+      committedVisitId: committedVisitId ?? this.committedVisitId,
+      extractedJson: extractedJson ?? this.extractedJson,
+      createdByUserId: createdByUserId,
+      createdByUserName: createdByUserName,
+      createdByUserRole: createdByUserRole,
+      deviceId: deviceId,
+      tenantId: tenantId,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
   bool get hasAnyImage => hasPage1 || hasPage2;
   bool get isCompleted => status == 'completed';
   bool get isConflict => status == 'conflict';
@@ -821,6 +887,13 @@ class OfflineScanQueueItem {
   }
 
   factory OfflineScanQueueItem.fromMap(Map<String, dynamic> map) {
+    bool? parseBlobFlag(dynamic rawFlag, dynamic rawLen) {
+      if (rawFlag is bool) return rawFlag;
+      if (rawFlag is num) return rawFlag > 0;
+      if (rawLen is num) return rawLen > 0;
+      return null;
+    }
+
     return OfflineScanQueueItem(
       id: map['id'] as String,
       campId: map['camp_id'] as String? ?? '',
@@ -829,6 +902,8 @@ class OfflineScanQueueItem {
       page1ImagePath: map['page1_image_path'] as String?,
       page2ImageBase64: map['page2_image_base64'] as String?,
       page2ImagePath: map['page2_image_path'] as String?,
+      hasPage1Blob: parseBlobFlag(map['has_p1_blob'], map['p1_len']),
+      hasPage2Blob: parseBlobFlag(map['has_p2_blob'], map['p2_len']),
       patientTokenHint: map['patient_token_hint'] as String?,
       intakeDateHint: map['intake_date_hint'] as String?,
       examiningNurseHint: map['examining_nurse_hint'] as String?,

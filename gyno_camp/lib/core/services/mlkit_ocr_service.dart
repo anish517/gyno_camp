@@ -22,6 +22,25 @@ class MlKitOcrService {
     return _devanagariRecognizer ??= TextRecognizer(script: TextRecognitionScript.devanagiri);
   }
 
+  /// Fast single-pass Latin-only OCR on Android/iOS (~200–350 ms) used for
+  /// instant offline Yellow Form page classification before queueing a snapped
+  /// photo. Returns empty string on Web/Desktop (zero overhead off-mobile).
+  Future<String> quickExtractLatinText(XFile imageFile) async {
+    if (kIsWeb) return '';
+    if (!Platform.isAndroid && !Platform.isIOS) return '';
+    try {
+      final inputImage = InputImage.fromFilePath(imageFile.path);
+      final latinRecognizer = _getLatinRecognizer();
+      final latinResult = await latinRecognizer.processImage(inputImage);
+      return latinResult.text;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[OCR] Quick Latin pre-check skipped: $e');
+      }
+      return '';
+    }
+  }
+
   /// Extracts raw text from [imageFile].
   /// Returns empty string if OCR is unavailable on this platform.
   Future<String> extractText(XFile imageFile) async {

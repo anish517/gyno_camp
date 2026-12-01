@@ -1251,6 +1251,107 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Locally Stored Offline Scans renders 1,050 metadata-only queued scans smoothly with virtualized list, search, status filter chips, and Pause button',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final now = DateTime(2026, 12, 1, 10, 0);
+        final hugeQueue = List<OfflineScanQueueItem>.generate(1050, (idx) {
+          final numStr = (idx + 1).toString().padLeft(5, '0');
+          final isConflict = idx == 500 || idx == 999;
+          final isFailed = idx == 750;
+          return OfflineScanQueueItem(
+            id: 'offscan-big-$numStr',
+            campId: 'camp-1',
+            campCode: '5',
+            hasPage1Blob: true,
+            hasPage2Blob: true,
+            patientTokenHint: numStr,
+            status: isConflict ? 'conflict' : (isFailed ? 'failed' : 'pending'),
+            errorMessage: isConflict
+                ? 'Wrong photo detected: not a Yellow Form'
+                : (isFailed ? 'Temporary timeout' : null),
+            createdByUserId: 'usr-1',
+            deviceId: 'dev-1',
+            createdAt: now,
+            updatedAt: now,
+          );
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            ocrRepositoryProvider.overrideWithValue(
+              _MemoryArchiveOcrRepository(hugeQueue),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const FormScanView(),
+            ),
+          ),
+        );
+        await tester.pump();
+        container.read(ocrScanProvider.notifier).state = OcrScanState(
+          offlineQueue: hugeQueue,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Locally Stored Offline Scans (1050)'), findsOneWidget);
+        expect(find.byKey(const ValueKey('pending_queue_virtual_list')), findsOneWidget);
+        expect(find.byKey(const ValueKey('pending_filter_conflict')), findsOneWidget);
+        expect(find.byKey(const ValueKey('pending_filter_failed')), findsOneWidget);
+        expect(find.text('Conflicts (2)'), findsOneWidget);
+        expect(find.text('Failed (1)'), findsOneWidget);
+
+        // Tap Conflicts filter -> narrows immediately to just the 2 conflict items
+        final conflictChip = find.byKey(const ValueKey('pending_filter_conflict'));
+        await tester.ensureVisible(conflictChip);
+        await tester.tap(conflictChip);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Form #00501 • P1+P2'), findsOneWidget);
+        expect(find.text('Form #01000 • P1+P2'), findsOneWidget);
+
+        // Search inside All filter jumps straight to scan #00987 out of 1,050
+        await tester.tap(find.byKey(const ValueKey('pending_filter_all')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('pending_queue_search_field')),
+          '00987',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Form #00987 • P1+P2'), findsOneWidget);
+
+        // Active bulk sync shows Pause button and status message without overflow
+        container.read(ocrScanProvider.notifier).state =
+            container.read(ocrScanProvider).copyWith(
+                  isQueueSyncing: true,
+                  bulkSyncCompletedCount: 250,
+                  bulkSyncTotalCount: 1050,
+                  bulkSyncStatusMessage:
+                      'Server busy / rate-limited — auto-resuming in 10s (retry 1/3)...',
+                );
+        await tester.pump();
+
+        expect(find.byKey(const ValueKey('pause_bulk_sync_btn')), findsOneWidget);
+        expect(find.text('Syncing (250/1050)...'), findsOneWidget);
+        expect(
+          find.textContaining('auto-resuming in 10s'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 

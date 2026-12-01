@@ -19,7 +19,14 @@ import 'session_service.dart';
 class GeminiOcrException implements Exception {
   final String message;
   final int? statusCode;
-  const GeminiOcrException(this.message, {this.statusCode});
+  final int? retryAfterSeconds;
+  const GeminiOcrException(
+    this.message, {
+    this.statusCode,
+    this.retryAfterSeconds,
+  });
+
+  bool get isRateLimitedOrBusy => statusCode == 429 || statusCode == 503;
 
   @override
   String toString() => 'OcrServiceException: $message (status: $statusCode)';
@@ -145,12 +152,23 @@ class GeminiOcrService {
 
         if (response.statusCode != 200) {
           var message = 'OCR service unavailable (status ${response.statusCode}).';
+          int? retryAfterSec = int.tryParse(
+            response.headers['retry-after']?.trim() ?? '',
+          );
           try {
             final err = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
             final serverMessage = err['error'];
             if (serverMessage is String && serverMessage.isNotEmpty) message = serverMessage;
+            final bodyRetry = (err['retryAfterSeconds'] as num?)?.toInt();
+            if (bodyRetry != null && bodyRetry > 0) {
+              retryAfterSec ??= bodyRetry;
+            }
           } catch (_) {}
-          throw GeminiOcrException(message, statusCode: response.statusCode);
+          throw GeminiOcrException(
+            message,
+            statusCode: response.statusCode,
+            retryAfterSeconds: retryAfterSec,
+          );
         }
 
         try {
@@ -346,7 +364,7 @@ class GeminiOcrService {
   }) {
     final int? explicitDetectedPage = () {
       final dp = (parsedData['detectedPage'] as num?)?.toInt();
-      if (dp == 1 || dp == 2) return dp;
+      if (dp == 0 || dp == 1 || dp == 2) return dp;
       final pn = (parsedData['pageNumber'] as num?)?.toInt();
       if (pn == 1 || pn == 2) return pn;
       return null;
@@ -1105,7 +1123,7 @@ class GeminiOcrService {
       pageNumber: detectedPage,
       detectedPage: explicitDetectedPage ?? parsedFormPageCode.pageNumber,
       imagePath: imagePath,
-      isDualPage: detectedPage == 0,
+      isDualPage: fallbackPageNumber == 0 && explicitDetectedPage == null,
       isSimulated: false,
       ocrEngine: AppConstants.ocrEngineGeminiFlash,
       demographics: demographics,
@@ -1144,9 +1162,13 @@ class GeminiOcrService {
     );
 
     final inferredPage = FormPageIdentity.inferPageNumber(initialScan);
-    final effectivePage = (fallbackPageNumber == 0 && explicitDetectedPage == null && parsedFormPageCode.pageNumber == null)
+    final effectivePage = (explicitDetectedPage == 0 && inferredPage == 0)
         ? 0
-        : (inferredPage ?? detectedPage);
+        : (fallbackPageNumber == 0 &&
+                explicitDetectedPage == null &&
+                parsedFormPageCode.pageNumber == null)
+            ? 0
+            : (inferredPage ?? detectedPage);
     return initialScan.copyWith(
       pageNumber: effectivePage,
       detectedPage: inferredPage,
