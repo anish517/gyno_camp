@@ -2902,8 +2902,11 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
   }
 
   void _showCreateCampDialog(BuildContext context, {CampStatus initialStatus = CampStatus.scheduled}) {
-    final codeCtrl = TextEditingController();
-    final defaultRoster = ref.read(campStateProvider).effectiveDefaultRoster;
+    final campState = ref.read(campStateProvider);
+    final autoCampCode = campState.effectiveNextCampCode;
+    final codeCtrl = TextEditingController(text: autoCampCode);
+    bool isCodeCustomized = false;
+    final defaultRoster = campState.effectiveDefaultRoster;
     final defaultDoctors = defaultRoster?.doctorProfiles ?? const <DoctorProfile>[];
     final defaultNurses = defaultRoster?.nurseProfiles ?? const <NurseProfile>[];
     final defaultStaffIdList = defaultRoster?.assignedStaffIds ?? const <String>[];
@@ -3239,22 +3242,40 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                                         }
                                       });
                                     }
+                                    final campCodeDecoration = _dialogInputDecoration(
+                                      labelText: 'Camp Code *',
+                                      errorText: codeError,
+                                      prefixIcon: const Icon(Icons.tag, size: 18, color: AppTheme.primaryDark),
+                                    ).copyWith(
+                                      suffixIcon: isCodeCustomized
+                                          ? IconButton(
+                                              tooltip: 'Reset to auto-increment code ($autoCampCode)',
+                                              icon: const Icon(Icons.autorenew_rounded, size: 18, color: AppTheme.primaryTeal),
+                                              onPressed: () => setDialogState(() {
+                                                codeCtrl.text = autoCampCode;
+                                                isCodeCustomized = false;
+                                                codeError = null;
+                                              }),
+                                            )
+                                          : null,
+                                    );
+                                    void handleCodeChanged(String val) {
+                                      final trimmed = val.trim();
+                                      setDialogState(() {
+                                        isCodeCustomized = trimmed.toUpperCase() != autoCampCode.toUpperCase();
+                                        if (codeError != null && trimmed.isNotEmpty) {
+                                          codeError = null;
+                                        }
+                                      });
+                                    }
                                     if (isCompact) {
                                       return Column(
                                         children: [
                                           TextField(
                                             controller: codeCtrl,
                                             textCapitalization: TextCapitalization.characters,
-                                            onChanged: (val) {
-                                              if (codeError != null && val.trim().isNotEmpty) {
-                                                setDialogState(() => codeError = null);
-                                              }
-                                            },
-                                            decoration: _dialogInputDecoration(
-                                              labelText: 'Camp Code *',
-                                              errorText: codeError,
-                                              prefixIcon: const Icon(Icons.tag, size: 18, color: AppTheme.primaryDark),
-                                            ),
+                                            onChanged: handleCodeChanged,
+                                            decoration: campCodeDecoration,
                                           ),
                                           const SizedBox(height: 12),
                                           TextField(
@@ -3269,20 +3290,12 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         SizedBox(
-                                          width: 150,
+                                          width: 165,
                                           child: TextField(
                                             controller: codeCtrl,
                                             textCapitalization: TextCapitalization.characters,
-                                            onChanged: (val) {
-                                              if (codeError != null && val.trim().isNotEmpty) {
-                                                setDialogState(() => codeError = null);
-                                              }
-                                            },
-                                            decoration: _dialogInputDecoration(
-                                              labelText: 'Camp Code *',
-                                              errorText: codeError,
-                                              prefixIcon: const Icon(Icons.tag, size: 18, color: AppTheme.primaryDark),
-                                            ),
+                                            onChanged: handleCodeChanged,
+                                            decoration: campCodeDecoration,
                                           ),
                                         ),
                                         const SizedBox(width: 12),
@@ -4019,7 +4032,7 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
 
     if (cleanCode.isEmpty || cleanName.isEmpty) {
       setIsSubmitting(false);
-      final codeErr = cleanCode.isEmpty ? 'Camp code is required (e.g. CAMP-001)' : null;
+      final codeErr = cleanCode.isEmpty ? 'Camp code is required (e.g. 1)' : null;
       final nameErr = cleanName.isEmpty ? 'Camp name is required' : null;
       if (onValidationFailed != null) {
         onValidationFailed(codeErr, nameErr);
@@ -4027,6 +4040,25 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please enter both Camp Code and Camp Name.'),
+          backgroundColor: AppTheme.dangerRose,
+        ),
+      );
+      return;
+    }
+
+    final existingCamps = ref.read(campStateProvider).camps;
+    final duplicateExists = existingCamps.any(
+      (c) => c.campCode.trim().toLowerCase() == cleanCode.toLowerCase(),
+    );
+    if (duplicateExists) {
+      setIsSubmitting(false);
+      final dupErr = 'Camp Code "${cleanCode.toUpperCase()}" already exists';
+      if (onValidationFailed != null) {
+        onValidationFailed(dupErr, null);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(dupErr),
           backgroundColor: AppTheme.dangerRose,
         ),
       );

@@ -751,4 +751,195 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'New Camp dialog auto-fills Camp Code starting at 1 (ignoring legacy 34567), supports edit + reset, and increments on next camp',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final fakeRepo = FakeCampRepository();
+      fakeRepo.camps.add(
+        CampModel(
+          id: 'c-legacy-high',
+          campCode: '34567',
+          name: 'Madi, Chitwan, Bagmati',
+          district: 'Chitwan',
+          municipality: 'Madi',
+          ward: '1',
+          venue: 'Bharatpur Hospital',
+          startDate: DateTime(2026, 11, 1),
+          endDate: DateTime(2026, 11, 5),
+          status: CampStatus.open,
+          createdAt: DateTime.now(),
+        ),
+      );
+
+      await tester.pumpWidget(createTestWidget(fakeRepo));
+      await tester.pumpAndSettle();
+
+      // 1. Open dialog -> pre-filled with '1' (not '34568')
+      await tester.tap(find.text('New Camp').first);
+      await tester.pumpAndSettle();
+
+      final codeFinder = find.widgetWithText(TextField, 'Camp Code *');
+      expect(tester.widget<TextField>(codeFinder).controller?.text, '1');
+      expect(find.byTooltip('Reset to auto-increment code (1)'), findsNothing);
+
+      // 2. Custom edit reveals reset button; tapping reset restores '1'
+      await tester.enterText(codeFinder, 'CUSTOM-9');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(codeFinder).controller?.text, 'CUSTOM-9');
+
+      final resetBtn = find.byTooltip('Reset to auto-increment code (1)');
+      expect(resetBtn, findsOneWidget);
+      await tester.tap(resetBtn);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(codeFinder).controller?.text, '1');
+
+      // 3. Save camp '1' without typing a code
+      await tester.tap(find.text('Schedule Camp'));
+      await tester.pumpAndSettle();
+      expect(fakeRepo.camps.any((c) => c.campCode == '1'), isTrue);
+
+      // 4. Reopen dialog -> auto-increments to '2'
+      await tester.tap(find.text('New Camp').first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.widgetWithText(TextField, 'Camp Code *')).controller?.text,
+        '2',
+      );
+    },
+  );
+
+  test(
+    'CampRepository SQLite dedicated camp code counter starts at 1, ignores high legacy codes, survives deletion, skips synced collisions, and rejects duplicates',
+    () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      final testDb = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      final dbService = DatabaseService();
+      await dbService.initializeTestDb(testDb);
+
+      final auditRepo = AuditRepository(databaseService: dbService);
+      final campRepo = CampRepository(
+        databaseService: dbService,
+        auditRepository: auditRepo,
+        enableCentralSync: false,
+      );
+
+      try {
+        // Seed a high legacy/test code ('34567') directly in SQLite
+        await campRepo.createCamp(
+          CampModel(
+            id: 'camp-legacy-34567',
+            campCode: '34567',
+            name: 'Legacy Camp',
+            district: 'Chitwan',
+            municipality: 'Madi',
+            ward: '1',
+            venue: 'Health Post',
+            startDate: DateTime(2026, 11, 1),
+            endDate: DateTime(2026, 11, 2),
+            status: CampStatus.open,
+            createdAt: DateTime.now(),
+          ),
+          createdByUserId: 'adm-1',
+          deviceId: 'dev-1',
+        );
+
+        // Counter starts at '1', ignoring '34567'
+        expect(await campRepo.getNextCampCode(), '1');
+
+        final camp1 = await campRepo.createCamp(
+          CampModel(
+            id: '',
+            campCode: '', // auto-assigned by repository
+            name: 'Camp One',
+            district: 'Kathmandu',
+            municipality: 'Budhanilkantha',
+            ward: '2',
+            venue: 'Post 1',
+            startDate: DateTime(2026, 11, 10),
+            endDate: DateTime(2026, 11, 12),
+            status: CampStatus.scheduled,
+            createdAt: DateTime.now(),
+          ),
+          createdByUserId: 'adm-1',
+          deviceId: 'dev-1',
+        );
+        expect(camp1.campCode, '1');
+        expect(await campRepo.getNextCampCode(), '2');
+
+        final camp2 = await campRepo.createCamp(
+          CampModel(
+            id: '',
+            campCode: '2',
+            name: 'Camp Two',
+            district: 'Lalitpur',
+            municipality: 'Godawari',
+            ward: '3',
+            venue: 'Post 2',
+            startDate: DateTime(2026, 11, 13),
+            endDate: DateTime(2026, 11, 15),
+            status: CampStatus.scheduled,
+            createdAt: DateTime.now(),
+          ),
+          createdByUserId: 'adm-1',
+          deviceId: 'dev-1',
+        );
+        expect(camp2.campCode, '2');
+        expect(await campRepo.getNextCampCode(), '3');
+
+        // Deleting camp '1' must NOT rewind the counter back to '1'
+        await campRepo.deleteCamp(camp1.id, adminUserId: 'adm-1', deviceId: 'dev-1');
+        expect(await campRepo.getNextCampCode(), '3');
+
+        // Simulate camp '3' arriving from another tablet via sync
+        await testDb.insert(
+          DatabaseTables.tableCamps,
+          CampModel(
+            id: 'camp-synced-3',
+            campCode: '3',
+            name: 'Synced Camp Three',
+            district: 'Bhaktapur',
+            municipality: 'Madhyapur',
+            ward: '4',
+            venue: 'Post 3',
+            startDate: DateTime(2026, 11, 16),
+            endDate: DateTime(2026, 11, 18),
+            status: CampStatus.scheduled,
+            createdAt: DateTime.now(),
+          ).toMap(),
+        );
+        // Must automatically skip occupied '3' and offer '4'
+        expect(await campRepo.getNextCampCode(), '4');
+
+        // Duplicate camp code must throw instead of silently overwriting camp '2'
+        await expectLater(
+          campRepo.createCamp(
+            CampModel(
+              id: '',
+              campCode: '2',
+              name: 'Duplicate Attempt',
+              district: 'Kathmandu',
+              municipality: 'Tokha',
+              ward: '1',
+              venue: 'Post Dup',
+              startDate: DateTime(2026, 11, 20),
+              endDate: DateTime(2026, 11, 21),
+              status: CampStatus.scheduled,
+              createdAt: DateTime.now(),
+            ),
+            createdByUserId: 'adm-1',
+            deviceId: 'dev-1',
+          ),
+          throwsA(isA<Exception>()),
+        );
+      } finally {
+        await testDb.close();
+      }
+    },
+  );
 }

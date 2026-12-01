@@ -13,6 +13,7 @@ class DatabaseTables {
 
   // Metadata keys
   static const String metaKeyDefaultCampRoster = 'default_camp_roster_v1';
+  static const String metaKeyNextCampCodeSeq = 'next_camp_code_seq_v1';
 
   // Users Table
   static const String createTableUsers = '''
