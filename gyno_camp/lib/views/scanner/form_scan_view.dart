@@ -1275,21 +1275,21 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                 },
         ),
         IconButton(
+          key: ValueKey('delete_single_queue_btn_${item.id}'),
           visualDensity: VisualDensity.compact,
           padding: const EdgeInsets.all(6),
           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-          tooltip: 'Delete Queued Scan',
+          tooltip: isItemSyncing
+              ? 'Sync in progress — Pause before deleting'
+              : 'Delete Queued Scan',
           icon: Icon(
             Icons.delete_outline,
             size: 18,
-            color: Colors.red.shade600,
+            color: isItemSyncing ? Colors.grey.shade400 : Colors.red.shade600,
           ),
           onPressed: isItemSyncing
               ? null
-              : () async {
-                  await ocrVm.deleteOfflineQueueItem(item.id);
-                  ref.read(syncStateProvider.notifier).refreshPendingCounts();
-                },
+              : () => _showDeleteQueuedScanDialog(context, ocrVm, item),
         ),
       ];
 
@@ -2554,6 +2554,101 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _showDeleteQueuedScanDialog(
+    BuildContext context,
+    OcrScanViewModel ocrVm,
+    OfflineScanQueueItem item,
+  ) async {
+    final formNo = item.resolvedFormNumber;
+    final pageSummary = (item.hasPage1 && item.hasPage2)
+        ? 'Dual-Page (P1+P2)'
+        : (item.hasPage1 ? 'Page 1 (Front)' : 'Page 2 (Back)');
+    final itemLabel = (formNo != null && formNo.isNotEmpty)
+        ? 'Camp ${item.campCode} • Form #$formNo ($pageSummary)'
+        : 'Camp ${item.campCode} • $pageSummary';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        key: const ValueKey('delete_queued_scan_confirm_dialog'),
+        title: const Row(
+          children: [
+            Icon(Icons.delete_forever_outlined, color: AppTheme.dangerRose),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Delete Queued Offline Scan?',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Are you sure you want to delete "$itemLabel" from the local offline queue?',
+              style: const TextStyle(fontSize: 13.5),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.red.shade200),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 18,
+                    color: AppTheme.dangerRose,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'This scan has NOT been committed to the database yet. Deleting it permanently removes the stored form photo(s) from this device.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF991B1B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('delete_queued_scan_cancel_btn'),
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton.icon(
+            key: const ValueKey('delete_queued_scan_confirm_btn'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.dangerRose,
+              foregroundColor: Colors.white,
+            ),
+            icon: const Icon(Icons.delete_forever_outlined, size: 16),
+            label: const Text('Delete Scan'),
+            onPressed: () async {
+              Navigator.of(dialogCtx).pop();
+              await ocrVm.deleteOfflineQueueItem(item.id);
+              if (mounted) {
+                ref.read(syncStateProvider.notifier).refreshPendingCounts();
+              }
+            },
+          ),
+        ],
       ),
     );
   }
