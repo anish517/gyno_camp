@@ -1709,7 +1709,7 @@ class PdfReportService {
 
             // 2. PATIENT DEMOGRAPHICS & INTAKE PROFILE
             _buildPdfSectionHeader(
-              '1. PATIENT DEMOGRAPHICS & SOCIAL INTAKE',
+              '1. PATIENT DEMOGRAPHICS',
               primaryColor,
               date: NepaliLocalizationService.formatDualCalendarDate(patient.intakeDate),
               dateLabel: 'Intake Date',
@@ -1813,7 +1813,7 @@ class PdfReportService {
 
             // 3. STRUCTURED YELLOW FORM CLINICAL ANAMNESIS
             _buildPdfSectionHeader(
-              '2. STRUCTURED CLINICAL ANAMNESIS (YELLOW FORM)',
+              '2. ANAMNESIS',
               primaryColor,
               date: visit?.anamnesisDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.anamnesisDate!) : null,
               dateLabel: 'Anamnesis Date',
@@ -1902,7 +1902,7 @@ class PdfReportService {
 
             // 4. OBSTETRIC HISTORY & PHYSICAL EXAMINATION
             _buildPdfSectionHeader(
-              '3. OBSTETRIC HISTORY & GYNECOLOGICAL EXAM',
+              '3. GYNECOLOGICAL EXAM',
               primaryColor,
               date: visit?.examDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.examDate!) : null,
               dateLabel: 'Exam Date',
@@ -1994,7 +1994,7 @@ class PdfReportService {
 
             // 5. CLINICAL VITALS & SCREENING LABS
             _buildPdfSectionHeader(
-              '4. CLINICAL VITALS & SCREENING LABS',
+              '4. LAB TEST',
               primaryColor,
               date: visit?.labTestDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.labTestDate!) : null,
               dateLabel: 'Lab Date',
@@ -2090,7 +2090,7 @@ class PdfReportService {
 
             // 5. POP STAGING MATRIX
             _buildPdfSectionHeader(
-              '5. POP STAGING (PELVIC ORGAN PROLAPSE)',
+              '5. POP STAGE',
               primaryColor,
               date: visit?.conclusionDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.conclusionDate!) : null,
               dateLabel: 'Conclusion Date',
@@ -2153,7 +2153,7 @@ class PdfReportService {
 
             // 7. DIAGNOSES & TREATMENT FORMULARY
             _buildPdfSectionHeader(
-              '6. CONFIRMED DIAGNOSES & FORMULARY',
+              '6. TREATMENT DIAGNOSIS',
               primaryColor,
               date: visit?.treatmentDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.treatmentDate!) : null,
               dateLabel: 'Treatment Date',
@@ -2210,7 +2210,7 @@ class PdfReportService {
 
             // 8. DISCHARGE, SURGICAL REFERRAL & CONTINUITY OF CARE
             _buildPdfSectionHeader(
-              '7. CONTINUITY OF CARE & REFERRAL',
+              '7. REFERRAL',
               primaryColor,
               date: visit?.outtakeDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.outtakeDate!) : null,
               dateLabel: 'Outtake Date',
