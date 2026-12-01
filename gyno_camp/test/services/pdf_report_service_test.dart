@@ -913,6 +913,13 @@ void main() {
         camp: camp,
       );
       final text = decodePdfText(dossierBytes);
+      expect(text, contains('1. PATIENT DEMOGRAPHICS'));
+      expect(text, contains('2. ANAMNESIS'));
+      expect(text, contains('3. GYNECOLOGICAL EXAM'));
+      expect(text, contains('4. LAB TEST'));
+      expect(text, contains('5. POP STAGE'));
+      expect(text, contains('6. TREATMENT DIAGNOSIS'));
+      expect(text, contains('7. REFERRAL'));
       expect(text, contains('Intake Complaints: something hanging out'));
       expect(text, contains('Problems Passing Urine'));
       expect(text, contains('> 1 year | stress | leaks on cough'));
