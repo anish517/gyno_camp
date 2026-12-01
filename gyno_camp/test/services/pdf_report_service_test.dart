@@ -823,15 +823,36 @@ void main() {
       expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(dossierBytes)).length, equals(1));
       expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(slipBytes)).length, equals(1));
 
-      for (final pdfText in [decodePdfText(dossierBytes), decodePdfText(slipBytes)]) {
-        expect(pdfText, contains('Visit Date (Treatment Date): 2083-04-15 BS'));
-        expect(pdfText, contains('Intake Date: 2083-04-10 BS'));
-        expect(pdfText, contains('Anamnesis Date: 2083-04-11 BS'));
-        expect(pdfText, contains('Exam Date: 2083-04-12 BS'));
-        expect(pdfText, contains('Lab Date: 2083-04-13 BS'));
-        expect(pdfText, contains('Conclusion Date: 2083-04-14 BS'));
-        expect(pdfText, contains('Treatment Date: 2083-04-15 BS'));
-        expect(pdfText, contains('Outtake Date: 2083-04-16 BS'));
+      final dossierText = decodePdfText(dossierBytes);
+      final slipText = decodePdfText(slipBytes);
+
+      // Dossier keeps ONLY the top-right Visit Date (Treatment Date) and ID under QR,
+      // hides duplicate Patient ID in Section 1, renames Permanent Address -> Address,
+      // and hides all section-header dates (1-7).
+      expect(dossierText, contains('Visit Date (Treatment Date): 2083-04-15 BS'));
+      expect(dossierText, contains('ID: GC-0007-2026-00112'));
+      expect(dossierText, contains('Address:'));
+      expect(dossierText, isNot(contains('Permanent Address')));
+      expect(dossierText, isNot(contains('Patient ID:')));
+      expect(dossierText, isNot(contains('Intake Date:')));
+      expect(dossierText, isNot(contains('Anamnesis Date:')));
+      expect(dossierText, isNot(contains('Exam Date:')));
+      expect(dossierText, isNot(contains('Lab Date:')));
+      expect(dossierText, isNot(contains('Conclusion Date:')));
+      expect(dossierText, isNot(contains('Outtake Date:')));
+      expect(dossierText, isNot(contains('Treatment Date:')));
+
+      // Encounter Slip continues to render top Visit Date and all 6 Station BS dates accurately.
+      expect(slipText, contains('Visit Date (Treatment Date): 2083-04-15 BS'));
+      expect(slipText, contains('Intake Date: 2083-04-10 BS'));
+      expect(slipText, contains('Anamnesis Date: 2083-04-11 BS'));
+      expect(slipText, contains('Exam Date: 2083-04-12 BS'));
+      expect(slipText, contains('Lab Date: 2083-04-13 BS'));
+      expect(slipText, contains('Conclusion Date: 2083-04-14 BS'));
+      expect(slipText, contains('Treatment Date: 2083-04-15 BS'));
+      expect(slipText, contains('Outtake Date: 2083-04-16 BS'));
+
+      for (final pdfText in [dossierText, slipText]) {
         expect(pdfText, contains('Prescribed Medications'));
         expect(pdfText, contains('Other Medications'));
         expect(pdfText, contains('70mm'));
@@ -845,7 +866,7 @@ void main() {
         expect(pdfText, isNot(contains('2083-04-01 BS')));
       }
       // Single-visit Encounter Slip has no Section 8, so Calcium + Vit D3 appears strictly once.
-      expect('Calcium + Vit D3'.allMatches(decodePdfText(slipBytes)).length, equals(1));
+      expect('Calcium + Vit D3'.allMatches(slipText).length, equals(1));
     });
 
     test('Patient Dossier PDF keeps Section B reasonsForVisit in Intake Complaints and renders only Station 1 items in Section 2 Structured Clinical Anamnesis', () async {
