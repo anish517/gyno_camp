@@ -133,12 +133,14 @@ class CampModel {
     this.organizationName = 'Community Health Outreach Mission',
     this.doctorName = '',
     this.doctorNames = const [],
-    this.showDoctorOnForms = true,
+    bool? showDoctorOnForms,
     this.nurseNames = const [],
     bool? showNurseOnForms,
     required this.createdAt,
     this.updatedAt,
-  }) : showNurseOnForms = showNurseOnForms ?? nurseNames.isNotEmpty;
+  })  : showDoctorOnForms =
+            showDoctorOnForms ?? (doctorNames.isNotEmpty || doctorName.trim().isNotEmpty),
+        showNurseOnForms = showNurseOnForms ?? nurseNames.isNotEmpty;
 
   bool get isOpen => status == CampStatus.open;
   bool isStaffAssigned(String userId) => assignedStaffIds.contains(userId);
@@ -219,10 +221,13 @@ class CampModel {
       }(),
       showDoctorOnForms: () {
         final raw = map['show_doctor_on_forms'];
-        if (raw == null) return true; // Default ON for backward compat
+        final rawDoctors = (map['doctor_names'] as String?)?.trim() ?? '';
+        final rawLegacyDoctor = (map['doctor_name'] as String?)?.trim() ?? '';
+        final hasAnyDoctor = rawDoctors.isNotEmpty || rawLegacyDoctor.isNotEmpty;
+        if (raw == null) return hasAnyDoctor;
         if (raw is bool) return raw;
         if (raw is int) return raw != 0;
-        return true;
+        return hasAnyDoctor;
       }(),
       nurseNames: () {
         final raw = map['nurse_names'] as String?;
@@ -310,7 +315,7 @@ class DefaultCampRoster {
 
   const DefaultCampRoster({
     this.doctorNames = const [],
-    this.showDoctorOnForms = true,
+    this.showDoctorOnForms = false,
     this.nurseNames = const [],
     this.showNurseOnForms = false,
     this.assignedStaffIds = const [],
@@ -333,7 +338,7 @@ class DefaultCampRoster {
       hasNurses ||
       hasStaff ||
       showNurseOnForms ||
-      !showDoctorOnForms;
+      showDoctorOnForms;
 
   DefaultCampRoster copyWith({
     List<String>? doctorNames,
@@ -425,7 +430,7 @@ class DefaultCampRoster {
 
       return DefaultCampRoster(
         doctorNames: readList(decoded['doctorNames']),
-        showDoctorOnForms: decoded['showDoctorOnForms'] as bool? ?? true,
+        showDoctorOnForms: decoded['showDoctorOnForms'] as bool? ?? false,
         nurseNames: readList(decoded['nurseNames']),
         showNurseOnForms: decoded['showNurseOnForms'] as bool? ?? false,
         assignedStaffIds: readList(decoded['assignedStaffIds']),

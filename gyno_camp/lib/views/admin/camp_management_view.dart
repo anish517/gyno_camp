@@ -940,7 +940,7 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                   ),
                 ],
               ),
-              if (camp.doctorNames.isNotEmpty || camp.doctorName.isNotEmpty) ...[
+              if (camp.showDoctorOnForms && (camp.doctorNames.isNotEmpty || camp.doctorName.isNotEmpty)) ...[
                 const SizedBox(height: 6),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2044,7 +2044,7 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                         '🇳🇵 ${NepaliDateHelper.formatBsRange(c.startDate, c.endDate, pureNepali: true)}   •   🌐 ${_formatDate(c.startDate)} to ${_formatDate(c.endDate)}',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppTheme.primaryDark),
                       ),
-                      if (c.doctorNames.isNotEmpty || c.doctorName.isNotEmpty) ...[
+                      if (c.showDoctorOnForms && (c.doctorNames.isNotEmpty || c.doctorName.isNotEmpty)) ...[
                         const SizedBox(height: 4),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2915,7 +2915,7 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
     final docNameCtrl = TextEditingController();
     final docNmcCtrl = TextEditingController();
     final assignedDoctors = List<DoctorProfile>.from(defaultDoctors);
-    bool showDoctorOnForms = defaultRoster?.showDoctorOnForms ?? true;
+    bool showDoctorOnForms = defaultRoster?.showDoctorOnForms ?? false;
     // Nurse roster state (camp-level, not login based) — pre-populated from sticky default roster
     final nurseNameCtrl = TextEditingController();
     final nurseRegCtrl = TextEditingController();
@@ -4012,7 +4012,7 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
     required String name,
     String doctorName = '',
     List<String>? doctorNames,
-    bool showDoctorOnForms = true,
+    bool showDoctorOnForms = false,
     List<String> nurseNames = const [],
     bool showNurseOnForms = false,
     required String province,
@@ -4893,10 +4893,14 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
           // Header
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: const BoxDecoration(
-              color: Color(0xFFEFFDF4),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-              border: Border(bottom: BorderSide(color: Color(0xFFD1FAE5))),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFFDF4),
+              borderRadius: showDoctorOnForms
+                  ? const BorderRadius.vertical(top: Radius.circular(12))
+                  : BorderRadius.circular(12),
+              border: showDoctorOnForms
+                  ? const Border(bottom: BorderSide(color: Color(0xFFD1FAE5)))
+                  : null,
             ),
             child: Row(
               children: [
@@ -4924,12 +4928,12 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                     ],
                   ),
                 ),
-                // Show on forms toggle
+                // Show in UI & Forms toggle
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     const Text(
-                      'Show on forms',
+                      'Show in UI & Forms',
                       style: TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w600),
                     ),
                     Transform.scale(
@@ -4947,7 +4951,8 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
             ),
           ),
 
-          Padding(
+          if (showDoctorOnForms)
+            Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

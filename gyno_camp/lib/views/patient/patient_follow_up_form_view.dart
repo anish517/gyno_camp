@@ -2772,14 +2772,6 @@ class _PatientFollowUpFormViewState
                 isDense: true,
               ),
             ),
-            const SizedBox(height: 14),
-            const Divider(height: 1),
-            const SizedBox(height: 12),
-            const Text(
-              'Attending / Examining Doctor(s) (जाँच गर्ने चिकित्सकहरू):',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
-            ),
-            const SizedBox(height: 6),
             Builder(
               builder: (context) {
                 final campState = ref.watch(campStateProvider);
@@ -2789,67 +2781,82 @@ class _PatientFollowUpFormViewState
                       (c) => c?.id == widget.patient.campId,
                       orElse: () => null,
                     );
+                if (!(cCamp?.showDoctorOnForms ?? false)) {
+                  return const SizedBox.shrink();
+                }
                 final doctors = cCamp?.doctorNames.isNotEmpty == true
                     ? cCamp!.doctorNames
                     : (cCamp?.doctorName.isNotEmpty == true
                           ? [cCamp!.doctorName]
                           : <String>[]);
 
-                if (doctors.isEmpty) {
-                  return const Text(
-                    'No specific doctors assigned to this camp. Default staff record will be logged.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                      color: Colors.blueGrey,
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 14),
+                    const Divider(height: 1),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Attending / Examining Doctor(s) (जाँच गर्ने चिकित्सकहरू):',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                     ),
-                  );
-                }
-
-                return Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: doctors.map((doc) {
-                    final isSelected = _selectedDoctors.contains(doc);
-                    return FilterChip(
-                      avatar: CircleAvatar(
-                        radius: 10,
-                        backgroundColor: isSelected
-                            ? Colors.white
-                            : AppTheme.primaryTeal.withValues(alpha: 0.2),
-                        child: Icon(
-                          Icons.person,
-                          size: 12,
-                          color: isSelected
-                              ? AppTheme.primaryTeal
-                              : Colors.blueGrey,
-                        ),
-                      ),
-                      label: Text(
-                        doc,
+                    const SizedBox(height: 6),
+                    if (doctors.isEmpty)
+                      const Text(
+                        'No specific doctors assigned to this camp. Default staff record will be logged.',
                         style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: isSelected
-                              ? FontWeight.bold
-                              : FontWeight.normal,
+                          fontSize: 11,
+                          fontStyle: FontStyle.italic,
+                          color: Colors.blueGrey,
                         ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: doctors.map((doc) {
+                          final isSelected = _selectedDoctors.contains(doc);
+                          return FilterChip(
+                            avatar: CircleAvatar(
+                              radius: 10,
+                              backgroundColor: isSelected
+                                  ? Colors.white
+                                  : AppTheme.primaryTeal.withValues(alpha: 0.2),
+                              child: Icon(
+                                Icons.person,
+                                size: 12,
+                                color: isSelected
+                                    ? AppTheme.primaryTeal
+                                    : Colors.blueGrey,
+                              ),
+                            ),
+                            label: Text(
+                              doc,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelected
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            selected: isSelected,
+                            selectedColor: AppTheme.primaryTeal.withValues(
+                              alpha: 0.2,
+                            ),
+                            checkmarkColor: AppTheme.primaryTeal,
+                            onSelected: (selected) {
+                              setState(() {
+                                if (selected) {
+                                  _selectedDoctors.add(doc);
+                                } else {
+                                  _selectedDoctors.remove(doc);
+                                }
+                              });
+                            },
+                          );
+                        }).toList(),
                       ),
-                      selected: isSelected,
-                      selectedColor: AppTheme.primaryTeal.withValues(
-                        alpha: 0.2,
-                      ),
-                      checkmarkColor: AppTheme.primaryTeal,
-                      onSelected: (selected) {
-                        setState(() {
-                          if (selected) {
-                            _selectedDoctors.add(doc);
-                          } else {
-                            _selectedDoctors.remove(doc);
-                          }
-                        });
-                      },
-                    );
-                  }).toList(),
+                  ],
                 );
               },
             ),

@@ -296,5 +296,110 @@ void main() {
         expect(find.text('Download 5000 Pre-Numbered Forms (20 PDFs)'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'hides Examining Doctor section when camp showDoctorOnForms is OFF and shows it when ON or Universal',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fakePatientRepo = _FakePatientRepository();
+        final campDoctorOff = CampModel(
+          id: 'camp-doc-off',
+          campCode: '2',
+          name: 'Budhanilkantha, Kathmandu, Bagmati',
+          province: 'Bagmati',
+          district: 'Kathmandu',
+          municipality: 'Budhanilkantha',
+          ward: '',
+          venue: 'Health Post',
+          startDate: DateTime(2026, 11, 25),
+          endDate: DateTime(2026, 11, 27),
+          createdAt: DateTime(2026, 11, 20),
+        );
+        expect(campDoctorOff.showDoctorOnForms, isFalse);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              patientRepositoryProvider.overrideWithValue(fakePatientRepo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: Scaffold(
+                body: Center(
+                  child: BlankFormDownloadDialog(
+                    key: const ValueKey('camp-doc-off'),
+                    camp: campDoctorOff,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('EXAMINING DOCTOR & NMC STAMP'),
+          findsNothing,
+        );
+
+        // Camp with showDoctorOnForms ON displays the Examining Doctor section
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              patientRepositoryProvider.overrideWithValue(fakePatientRepo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: Scaffold(
+                body: Center(
+                  child: BlankFormDownloadDialog(
+                    key: const ValueKey('camp-doc-on'),
+                    camp: _buildTestCamp(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('EXAMINING DOCTOR & NMC STAMP'),
+          findsOneWidget,
+        );
+
+        // Universal mode (camp: null) still displays the Examining Doctor section
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              patientRepositoryProvider.overrideWithValue(fakePatientRepo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: Scaffold(
+                body: Center(
+                  child: const BlankFormDownloadDialog(
+                    key: ValueKey('universal-mode'),
+                    camp: null,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('EXAMINING DOCTOR & NMC STAMP'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

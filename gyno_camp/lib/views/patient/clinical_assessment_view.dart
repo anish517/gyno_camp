@@ -2696,9 +2696,6 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
           ),
           onChanged: (val) => vm.setOuttake(notes: val),
         ),
-        const SizedBox(height: 20),
-        const Text('Attending / Examining Doctor(s) (जाँच गर्ने चिकित्सकहरू)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
         Builder(
           builder: (context) {
             final campState = ref.watch(campStateProvider);
@@ -2706,35 +2703,45 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
             try {
               pCamp = campState.camps.firstWhere((c) => c.id == widget.patient.campId);
             } catch (_) {}
+            if (!(pCamp?.showDoctorOnForms ?? false)) {
+              return const SizedBox.shrink();
+            }
             final doctors = pCamp?.doctorNames.isNotEmpty == true
                 ? pCamp!.doctorNames
                 : (pCamp?.doctorName.isNotEmpty == true ? [pCamp!.doctorName] : <String>[]);
 
-            if (doctors.isEmpty) {
-              return const Text(
-                'No doctors assigned to this camp in camp settings.',
-                style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.blueGrey),
-              );
-            }
-
-            return Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: doctors.map((doc) {
-                final isSelected = state.attendingDoctorNames.contains(doc);
-                return FilterChip(
-                  avatar: CircleAvatar(
-                    radius: 12,
-                    backgroundColor: isSelected ? Colors.white : AppTheme.primaryTeal.withValues(alpha: 0.2),
-                    child: Icon(Icons.person, size: 14, color: isSelected ? AppTheme.primaryTeal : Colors.blueGrey),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 20),
+                const Text('Attending / Examining Doctor(s) (जाँच गर्ने चिकित्सकहरू)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                if (doctors.isEmpty)
+                  const Text(
+                    'No doctors assigned to this camp in camp settings.',
+                    style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.blueGrey),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: doctors.map((doc) {
+                      final isSelected = state.attendingDoctorNames.contains(doc);
+                      return FilterChip(
+                        avatar: CircleAvatar(
+                          radius: 12,
+                          backgroundColor: isSelected ? Colors.white : AppTheme.primaryTeal.withValues(alpha: 0.2),
+                          child: Icon(Icons.person, size: 14, color: isSelected ? AppTheme.primaryTeal : Colors.blueGrey),
+                        ),
+                        label: Text(doc, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
+                        selected: isSelected,
+                        selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
+                        checkmarkColor: AppTheme.primaryTeal,
+                        onSelected: (_) => vm.toggleAttendingDoctor(doc),
+                      );
+                    }).toList(),
                   ),
-                  label: Text(doc, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
-                  selected: isSelected,
-                  selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
-                  checkmarkColor: AppTheme.primaryTeal,
-                  onSelected: (_) => vm.toggleAttendingDoctor(doc),
-                );
-              }).toList(),
+              ],
             );
           },
         ),

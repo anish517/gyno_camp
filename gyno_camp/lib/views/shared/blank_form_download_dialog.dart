@@ -316,15 +316,21 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
               ? _nurseMode == NurseSelectionMode.blankNurseField
               : _includeBlankNurseLine);
 
+      final bool showDoctorSetting = _selectedCamp?.showDoctorOnForms ?? false;
       final DoctorProfile? docToUse =
-          (doctors.isNotEmpty && _doctorMode == DoctorSelectionMode.specificDoctor)
+          (showDoctorSetting && doctors.isNotEmpty && _doctorMode == DoctorSelectionMode.specificDoctor)
               ? _selectedDoctor
               : null;
       final bool blankDoctor = _selectedCamp == null
           ? true
-          : (doctors.isNotEmpty
-              ? _doctorMode == DoctorSelectionMode.blankDoctorField
-              : true);
+          : (showDoctorSetting &&
+              (doctors.isNotEmpty
+                  ? _doctorMode == DoctorSelectionMode.blankDoctorField
+                  : true));
+      final bool useAllDoctorsChecklist =
+          showDoctorSetting && _doctorMode == DoctorSelectionMode.allDoctorsChecklist;
+      final bool useAllDoctorsBatch =
+          showDoctorSetting && _doctorMode == DoctorSelectionMode.allDoctorsBatch && doctors.isNotEmpty;
 
       Uint8List pdfBytes;
       String filename;
@@ -362,7 +368,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
                 nurse: nurseToUse,
                 blankNurseLines: blankNurse,
                 blankDoctorLines: blankDoctor,
-                allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+                allDoctorsChecklist: useAllDoctorsChecklist,
                 allNursesChecklist: _nurseMode == NurseSelectionMode.allNursesChecklist,
                 organizationName: orgName,
                 diagnoses: diagnoses,
@@ -393,7 +399,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
                 count: volCount,
                 doctor: docToUse,
                 blankDoctorLines: blankDoctor,
-                allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+                allDoctorsChecklist: useAllDoctorsChecklist,
                 nurse: nurseToUse,
                 blankNurseLines: blankNurse,
                 allNursesChecklist: _nurseMode == NurseSelectionMode.allNursesChecklist,
@@ -470,7 +476,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             nurse: nurseToUse,
             blankNurseLines: blankNurse,
             blankDoctorLines: blankDoctor,
-            allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+            allDoctorsChecklist: useAllDoctorsChecklist,
             allNursesChecklist: _nurseMode == NurseSelectionMode.allNursesChecklist,
             organizationName: orgName,
             diagnoses: diagnoses,
@@ -497,7 +503,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             count: count,
             doctor: docToUse,
             blankDoctorLines: blankDoctor,
-            allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+            allDoctorsChecklist: useAllDoctorsChecklist,
             nurse: nurseToUse,
             blankNurseLines: blankNurse,
             allNursesChecklist: _nurseMode == NurseSelectionMode.allNursesChecklist,
@@ -537,7 +543,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             chiefComplaints: chiefComplaints,
           );
           filename = 'Blank_Universal_YellowForm.pdf';
-        } else if (_doctorMode == DoctorSelectionMode.allDoctorsBatch && doctors.isNotEmpty) {
+        } else if (useAllDoctorsBatch) {
           // Batch download: generate combined multi-page PDF with 2 pages for each doctor
           messenger.showSnackBar(
             SnackBar(
@@ -586,7 +592,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             nurse: nurseToUse,
             blankNurseLines: blankNurse,
             blankDoctorLines: blankDoctor,
-            allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+            allDoctorsChecklist: useAllDoctorsChecklist,
             allNursesChecklist: _nurseMode == NurseSelectionMode.allNursesChecklist,
             organizationName: orgName,
             diagnoses: diagnoses,
@@ -596,7 +602,9 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             chiefComplaints: chiefComplaints,
           );
           final String docSlug;
-          if (_doctorMode == DoctorSelectionMode.allDoctorsChecklist) {
+          if (!showDoctorSetting) {
+            docSlug = '';
+          } else if (_doctorMode == DoctorSelectionMode.allDoctorsChecklist) {
             docSlug = '_DoctorsChecklist';
           } else if (_doctorMode == DoctorSelectionMode.blankDoctorField) {
             docSlug = '_BlankDoctor';
@@ -637,7 +645,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             referralHospitals: referralHospitals,
           );
           filename = 'Blank_Universal_FollowUpSlip.pdf';
-        } else if (_doctorMode == DoctorSelectionMode.allDoctorsBatch && doctors.isNotEmpty) {
+        } else if (useAllDoctorsBatch) {
           // Batch download: generate combined multi-page PDF with 1 page for each doctor
           messenger.showSnackBar(
             SnackBar(
@@ -670,7 +678,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             camp: _selectedCamp,
             doctor: docToUse,
             blankDoctorLines: blankDoctor,
-            allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+            allDoctorsChecklist: useAllDoctorsChecklist,
             organizationName: orgName,
             diagnoses: diagnoses,
             medications: medications,
@@ -682,7 +690,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             camp: _selectedCamp,
             doctor: docToUse,
             blankDoctorLines: blankDoctor,
-            allDoctorsChecklist: _doctorMode == DoctorSelectionMode.allDoctorsChecklist,
+            allDoctorsChecklist: useAllDoctorsChecklist,
             nurse: nurseToUse,
             blankNurseLines: blankNurse,
             allNursesChecklist: _nurseMode == NurseSelectionMode.allNursesChecklist,
@@ -692,7 +700,9 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
             referralHospitals: referralHospitals,
           );
           final String docSlug;
-          if (_doctorMode == DoctorSelectionMode.allDoctorsChecklist) {
+          if (!showDoctorSetting) {
+            docSlug = '';
+          } else if (_doctorMode == DoctorSelectionMode.allDoctorsChecklist) {
             docSlug = '_DoctorsChecklist';
           } else if (_doctorMode == DoctorSelectionMode.blankDoctorField) {
             docSlug = '_BlankDoctor';
@@ -800,7 +810,7 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
 
     final doctors = _selectedCamp?.doctorProfiles ?? [];
     final hasDoctors = doctors.isNotEmpty;
-    final showDoctorSetting = _selectedCamp?.showDoctorOnForms ?? true;
+    final showDoctorSetting = _selectedCamp?.showDoctorOnForms ?? false;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isCompactScreen = screenWidth < 500;
 
@@ -923,159 +933,140 @@ class _BlankFormDownloadDialogState extends ConsumerState<BlankFormDownloadDialo
                         ),
 
 
-                        const SizedBox(height: 22),
-                        const Divider(height: 1, color: Color(0xFFE2E8F0)),
-                        const SizedBox(height: 18),
+                        if (_selectedCamp == null || showDoctorSetting) ...[
+                          const SizedBox(height: 22),
+                          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                          const SizedBox(height: 18),
 
-                        // Doctor & NMC Selection
-                        const Text(
-                          '2. EXAMINING DOCTOR & NMC STAMP (चिकित्सक र NMC नं.)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.5,
-                            color: AppTheme.brandPurple,
+                          // Doctor & NMC Selection
+                          const Text(
+                            '2. EXAMINING DOCTOR & NMC STAMP (चिकित्सक र NMC नं.)',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.5,
+                              color: AppTheme.brandPurple,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
+                          const SizedBox(height: 10),
 
-                        if (_selectedCamp == null) ...[
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEFF6FF),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFFBFDBFE)),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.assignment_ind_outlined, color: Color(0xFF2563EB), size: 20),
-                                SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    'Universal Mode: Leaves Doctor Name, NMC Number, and Signature box blank with clean write-in lines for manual signing on-site.',
-                                    style: TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else if (!showDoctorSetting) ...[
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFEF3C7),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFFFDE68A)),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.info_outline_rounded, color: Color(0xFFB45309), size: 20),
-                                SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    'Camp setting has "Show Doctor Name on Forms" switched OFF. Doctor headers and signatures will be generated with blank lines for manual on-site signing.',
-                                    style: TextStyle(fontSize: 12, color: Color(0xFF92400E)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else if (!hasDoctors) ...[
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.person_off_outlined, color: Color(0xFF64748B), size: 20),
-                                SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    'No doctors currently assigned to this camp. Forms will be generated with blank lines for doctor name, NMC number, and physical signature.',
-                                    style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else ...[
-                          // Doctor Selection Options
-                          if (doctors.length > 1) ...[
-                            RadioListTile<DoctorSelectionMode>(
-                              dense: true,
-                              activeColor: AppTheme.brandPurple,
-                              contentPadding: EdgeInsets.zero,
-                              value: DoctorSelectionMode.allDoctorsChecklist,
-                              groupValue: _doctorMode,
-                              title: Text('All Camp Doctors Checklist (${doctors.length})', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                              subtitle: const Text('Prints every assigned doctor as a tick-box; tick one or more on paper', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                              onChanged: (val) => setState(() => _doctorMode = val!),
-                            ),
-                          ],
-                          RadioListTile<DoctorSelectionMode>(
-                            dense: true,
-                            activeColor: AppTheme.brandPurple,
-                            contentPadding: EdgeInsets.zero,
-                            value: DoctorSelectionMode.specificDoctor,
-                            groupValue: _doctorMode,
-                            title: const Text('Specific Doctor (तोकिएको चिकित्सक)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                            subtitle: const Text('Pre-prints the selected doctor\'s name and NMC number on the form', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                            onChanged: (val) => setState(() => _doctorMode = val!),
-                          ),
-                          if (_doctorMode == DoctorSelectionMode.specificDoctor) ...[
-                            Padding(
-                              padding: EdgeInsets.only(left: isNarrow ? 16 : 32, bottom: 8),
-                              child: DropdownButtonFormField<DoctorProfile>(
-                                value: _selectedDoctor,
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  labelText: 'Choose Doctor (चिकित्सक छान्नुहोस्)',
-                                  isDense: true,
-                                  filled: true,
-                                  fillColor: const Color(0xFFF8FAFC),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                ),
-                                items: doctors.map((doc) {
-                                  return DropdownMenuItem(
-                                    value: doc,
+                          if (_selectedCamp == null) ...[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFBFDBFE)),
+                              ),
+                              child: const Row(
+                                children: [
+                                  Icon(Icons.assignment_ind_outlined, color: Color(0xFF2563EB), size: 20),
+                                  SizedBox(width: 10),
+                                  Expanded(
                                     child: Text(
-                                      doc.formattedLabel,
-                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                                      overflow: TextOverflow.ellipsis,
+                                      'Universal Mode: Leaves Doctor Name, NMC Number, and Signature box blank with clean write-in lines for manual signing on-site.',
+                                      style: TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
                                     ),
-                                  );
-                                }).toList(),
-                                onChanged: (val) => setState(() => _selectedDoctor = val),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
-                          if (doctors.length > 1) ...[
+                          ] else if (!hasDoctors) ...[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: const Row(
+                                children: [
+                                  Icon(Icons.person_off_outlined, color: Color(0xFF64748B), size: 20),
+                                  SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'No doctors currently assigned to this camp. Forms will be generated with blank lines for doctor name, NMC number, and physical signature.',
+                                      style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ] else ...[
+                            // Doctor Selection Options
+                            if (doctors.length > 1) ...[
+                              RadioListTile<DoctorSelectionMode>(
+                                dense: true,
+                                activeColor: AppTheme.brandPurple,
+                                contentPadding: EdgeInsets.zero,
+                                value: DoctorSelectionMode.allDoctorsChecklist,
+                                groupValue: _doctorMode,
+                                title: Text('All Camp Doctors Checklist (${doctors.length})', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                subtitle: const Text('Prints every assigned doctor as a tick-box; tick one or more on paper', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                onChanged: (val) => setState(() => _doctorMode = val!),
+                              ),
+                            ],
                             RadioListTile<DoctorSelectionMode>(
                               dense: true,
                               activeColor: AppTheme.brandPurple,
                               contentPadding: EdgeInsets.zero,
-                              value: DoctorSelectionMode.allDoctorsBatch,
+                              value: DoctorSelectionMode.specificDoctor,
                               groupValue: _doctorMode,
-                              title: Text('All Assigned Doctors (${doctors.length} Doctors Batch)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                              subtitle: const Text('Generates separate doctor-wise copies for each doctor in the roster', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                              title: const Text('Specific Doctor (तोकिएको चिकित्सक)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              subtitle: const Text('Pre-prints the selected doctor\'s name and NMC number on the form', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                              onChanged: (val) => setState(() => _doctorMode = val!),
+                            ),
+                            if (_doctorMode == DoctorSelectionMode.specificDoctor) ...[
+                              Padding(
+                                padding: EdgeInsets.only(left: isNarrow ? 16 : 32, bottom: 8),
+                                child: DropdownButtonFormField<DoctorProfile>(
+                                  value: _selectedDoctor,
+                                  isExpanded: true,
+                                  decoration: InputDecoration(
+                                    labelText: 'Choose Doctor (चिकित्सक छान्नुहोस्)',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: const Color(0xFFF8FAFC),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  ),
+                                  items: doctors.map((doc) {
+                                    return DropdownMenuItem(
+                                      value: doc,
+                                      child: Text(
+                                        doc.formattedLabel,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    );
+                                  }).toList(),
+                                  onChanged: (val) => setState(() => _selectedDoctor = val),
+                                ),
+                              ),
+                            ],
+                            if (doctors.length > 1) ...[
+                              RadioListTile<DoctorSelectionMode>(
+                                dense: true,
+                                activeColor: AppTheme.brandPurple,
+                                contentPadding: EdgeInsets.zero,
+                                value: DoctorSelectionMode.allDoctorsBatch,
+                                groupValue: _doctorMode,
+                                title: Text('All Assigned Doctors (${doctors.length} Doctors Batch)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                subtitle: const Text('Generates separate doctor-wise copies for each doctor in the roster', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                onChanged: (val) => setState(() => _doctorMode = val!),
+                              ),
+                            ],
+                            RadioListTile<DoctorSelectionMode>(
+                              dense: true,
+                              activeColor: AppTheme.brandPurple,
+                              contentPadding: EdgeInsets.zero,
+                              value: DoctorSelectionMode.blankDoctorField,
+                              groupValue: _doctorMode,
+                              title: const Text('Blank Doctor Lines (हस्तलिखित / स्थानीय छाप)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              subtitle: const Text('Leaves doctor and NMC boxes blank with a signature line for manual signing on-site', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                               onChanged: (val) => setState(() => _doctorMode = val!),
                             ),
                           ],
-                          RadioListTile<DoctorSelectionMode>(
-                            dense: true,
-                            activeColor: AppTheme.brandPurple,
-                            contentPadding: EdgeInsets.zero,
-                            value: DoctorSelectionMode.blankDoctorField,
-                            groupValue: _doctorMode,
-                            title: const Text('Blank Doctor Lines (हस्तलिखित / स्थानीय छाप)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                            subtitle: const Text('Leaves doctor and NMC boxes blank with a signature line for manual signing on-site', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                            onChanged: (val) => setState(() => _doctorMode = val!),
-                          ),
                         ],
 
                         if (_selectedCamp?.showNurseOnForms == true) ...[

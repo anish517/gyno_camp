@@ -431,7 +431,39 @@ void main() {
     expect(savedCamp.name, 'Custom Gandaki Outreach Camp');
     expect(savedCamp.province, 'Gandaki');
     expect(savedCamp.ward, isEmpty);
+    expect(savedCamp.showDoctorOnForms, isFalse);
     expect(savedCamp.showNurseOnForms, isFalse);
+  });
+
+  testWidgets('Examining Doctors & NMC toggle defaults to OFF (inputs hidden) and reveals inputs when toggled ON', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final fakeRepo = FakeCampRepository();
+    await tester.pumpWidget(createTestWidget(fakeRepo));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('New Camp').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Examining Doctors & NMC Numbers'), findsOneWidget);
+    expect(find.text('Show in UI & Forms'), findsNWidgets(2));
+    // Default OFF: Doctor Name and NMC No. fields are hidden
+    expect(find.widgetWithText(TextField, 'Doctor Name'), findsNothing);
+    expect(find.widgetWithText(TextField, 'NMC No.'), findsNothing);
+
+    // Toggle Switch ON (1st Switch in dialog; 2nd is Attending Nurses)
+    final switches = find.byType(Switch);
+    expect(switches, findsNWidgets(2));
+    expect(tester.widget<Switch>(switches.at(0)).value, isFalse);
+
+    await tester.tap(switches.at(0));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<Switch>(switches.at(0)).value, isTrue);
+    expect(find.widgetWithText(TextField, 'Doctor Name'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'NMC No.'), findsOneWidget);
   });
 
   testWidgets('Attending Nurses & NNC toggle defaults to OFF (inputs hidden) and reveals inputs when toggled ON', (tester) async {
@@ -447,7 +479,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Attending Nurses & NNC Numbers'), findsOneWidget);
-    expect(find.text('Show in UI & Forms'), findsOneWidget);
+    expect(find.text('Show in UI & Forms'), findsNWidgets(2));
     // Default OFF: Nurse Name and NNC No. fields are hidden
     expect(find.widgetWithText(TextField, 'Nurse Name'), findsNothing);
     expect(find.widgetWithText(TextField, 'NNC No. (optional)'), findsNothing);
@@ -518,6 +550,9 @@ void main() {
     expect(find.text('Starts empty — select staff explicitly:'), findsOneWidget);
 
     await tester.enterText(find.widgetWithText(TextField, 'Camp Code *'), 'CAMP01');
+    // Enable Examining Doctors toggle (defaults OFF) before entering Dr. Anita Sharma
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Doctor Name'), 'Anita Sharma');
     await tester.enterText(find.widgetWithText(TextField, 'NMC No.'), '14256');
     await tester.tap(find.byIcon(Icons.add_rounded).first);
@@ -542,6 +577,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final camp1 = fakeRepo.camps.firstWhere((c) => c.campCode == 'CAMP01');
+    expect(camp1.showDoctorOnForms, isTrue);
     expect(camp1.doctorNames, ['Dr. Anita Sharma (NMC: 14256)']);
     expect(camp1.assignedStaffIds, containsAll(['u-dt', 'u-coord']));
     expect(camp1.assignedStaffIds.length, 2);

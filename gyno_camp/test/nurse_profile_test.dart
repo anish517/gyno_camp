@@ -114,6 +114,83 @@ void main() {
     });
   });
 
+  group('CampModel doctor toggle fields', () {
+    CampModel base() => CampModel(
+          id: 'c1',
+          campCode: 'KTM01',
+          name: 'Camp',
+          district: 'Kathmandu',
+          municipality: 'KMC',
+          ward: '1',
+          venue: 'Hall',
+          startDate: DateTime(2026, 1, 1),
+          endDate: DateTime(2026, 1, 2),
+          createdAt: DateTime(2026, 1, 1),
+        );
+
+    test('defaults: no doctors -> OFF by default, with doctors -> ON by default', () {
+      final c = base();
+      expect(c.doctorNames, isEmpty);
+      expect(c.showDoctorOnForms, isFalse);
+
+      final withDoctors = CampModel(
+        id: 'c2',
+        campCode: 'KTM02',
+        name: 'Camp 2',
+        district: 'Kathmandu',
+        municipality: 'KMC',
+        ward: '',
+        venue: 'Hall',
+        startDate: DateTime(2026, 1, 1),
+        endDate: DateTime(2026, 1, 2),
+        doctorNames: const ['Dr. Anita Sharma (NMC: 14256)'],
+        createdAt: DateTime(2026, 1, 1),
+      );
+      expect(withDoctors.showDoctorOnForms, isTrue);
+
+      final withLegacyDoctor = CampModel(
+        id: 'c3',
+        campCode: 'KTM03',
+        name: 'Camp 3',
+        district: 'Kathmandu',
+        municipality: 'KMC',
+        ward: '',
+        venue: 'Hall',
+        startDate: DateTime(2026, 1, 1),
+        endDate: DateTime(2026, 1, 2),
+        doctorName: 'Dr. Ram Karki',
+        createdAt: DateTime(2026, 1, 1),
+      );
+      expect(withLegacyDoctor.showDoctorOnForms, isTrue);
+    });
+
+    test('toMap/fromMap round trip keeps doctor toggle and handles legacy maps', () {
+      final c = base().copyWith(
+        doctorNames: ['Dr. Anita Sharma (NMC: 14256)'],
+        showDoctorOnForms: false,
+      );
+      final map = c.toMap();
+      expect(map['show_doctor_on_forms'], 0);
+      final back = CampModel.fromMap(map);
+      expect(back.showDoctorOnForms, isFalse);
+
+      final legacyNoDocs = base().toMap()
+        ..remove('doctor_names')
+        ..remove('doctor_name')
+        ..remove('show_doctor_on_forms');
+      expect(CampModel.fromMap(legacyNoDocs).showDoctorOnForms, isFalse);
+
+      final legacyWithDocs = base().toMap()
+        ..['doctor_names'] = 'Dr. Anita Sharma (NMC: 14256)'
+        ..remove('show_doctor_on_forms');
+      expect(CampModel.fromMap(legacyWithDocs).showDoctorOnForms, isTrue);
+
+      const emptyRoster = DefaultCampRoster();
+      expect(emptyRoster.showDoctorOnForms, isFalse);
+      expect(emptyRoster.hasAnyDefaults, isFalse);
+    });
+  });
+
   group('ClinicalVisitModel nurse fields', () {
     test('toMap/fromMap round trip', () {
       final v = ClinicalVisitModel(

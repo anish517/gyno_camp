@@ -8651,6 +8651,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           const SizedBox(height: 16),
 
           // ── 9. EXAMINING DOCTOR ASSIGNMENT (जाँच गर्ने चिकित्सक) ───
+          if (ref.watch(userActiveCampProvider)?.showDoctorOnForms ?? false) ...[
           Card(
             elevation: 1.5,
             shape: RoundedRectangleBorder(
@@ -8844,6 +8845,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             ),
           ),
           const SizedBox(height: 16),
+          ],
 
           // ── 10. ATTENDING NURSE ASSIGNMENT (सेवा दिने नर्स) ───
           if (ref.watch(userActiveCampProvider)?.showNurseOnForms ?? false) ...[
@@ -9511,14 +9513,15 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   : 'Unassigned'),
         'confKey': 'treatmentLevel',
       },
-      {
-        'key': 'examiningDoctor',
-        'label': 'Examining Doctor',
-        'section': 'Signatures',
-        'tabIndex': 3,
-        'value': result.examiningDoctor ?? 'Unassigned',
-        'confKey': 'diagnoses',
-      },
+      if (ref.watch(userActiveCampProvider)?.showDoctorOnForms ?? false)
+        {
+          'key': 'examiningDoctor',
+          'label': 'Examining Doctor',
+          'section': 'Signatures',
+          'tabIndex': 3,
+          'value': result.examiningDoctor ?? 'Unassigned',
+          'confKey': 'diagnoses',
+        },
       if (ref.watch(userActiveCampProvider)?.showNurseOnForms ?? false)
         {
           'key': 'attendingNurse',

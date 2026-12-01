@@ -434,6 +434,53 @@ void main() {
     expect(followUpText.contains('Examining'), isTrue);
     expect(followUpText.contains('Doctor'), isTrue);
   });
+
+  test('Camp with showDoctorOnForms OFF (default) omits Examining Doctor block from Yellow Form and Follow-Up Slip PDFs', () async {
+    final campDoctorOff = CampModel(
+      id: 'camp-doctor-off',
+      campCode: 'NO_DOC',
+      name: 'Madi, Chitwan, Bagmati',
+      province: 'Bagmati',
+      district: 'Chitwan',
+      municipality: 'Madi',
+      ward: '',
+      venue: 'Health Post',
+      startDate: DateTime(2026, 11, 24),
+      endDate: DateTime(2026, 11, 26),
+      status: CampStatus.open,
+      createdAt: DateTime(2026, 11, 24),
+    );
+    expect(campDoctorOff.showDoctorOnForms, isFalse);
+    expect(campDoctorOff.showNurseOnForms, isFalse);
+
+    final pdfService = PdfReportService();
+    final yellowBytes = await pdfService.generatePatientRegistrationFormPdf(
+      camp: campDoctorOff,
+      blankDoctorLines: false,
+    );
+    final yellowText = _extractPdfText(yellowBytes);
+    expect(yellowText.contains('Examining'), isFalse);
+    expect(yellowText.contains('NMC'), isFalse);
+    expect(yellowText.contains('Data'), isTrue);
+    expect(yellowText.contains('Operator'), isTrue);
+
+    final followUpBytes = await pdfService.generateBlankFollowUpSlipPdf(
+      camp: campDoctorOff,
+      blankDoctorLines: false,
+    );
+    final followUpText = _extractPdfText(followUpBytes);
+    expect(followUpText.contains('Examining'), isFalse);
+    expect(followUpText.contains('NMC'), isFalse);
+
+    // Universal Mode (camp: null, blankDoctorLines: true) still includes Examining Doctor write-in block
+    final universalYellowBytes = await pdfService.generatePatientRegistrationFormPdf(
+      camp: null,
+      blankDoctorLines: true,
+    );
+    final universalYellowText = _extractPdfText(universalYellowBytes);
+    expect(universalYellowText.contains('Examining'), isTrue);
+    expect(universalYellowText.contains('Doctor'), isTrue);
+  });
 }
 
 String _extractPdfText(List<int> bytes) {

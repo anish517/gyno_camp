@@ -4117,7 +4117,9 @@ class PdfReportService {
     final borderCheckbox = PdfColor.fromHex('334155');
     const boxBg = PdfColors.white;
 
-    final bool showDoctor = camp?.showDoctorOnForms ?? true;
+    final bool showDoctor =
+        blankDoctorLines ||
+        (camp?.showDoctorOnForms ?? (doctor != null || allDoctorsChecklist));
     final bool showNurse =
         blankNurseLines ||
         (camp?.showNurseOnForms ?? (nurse != null || allNursesChecklist));
@@ -4960,194 +4962,197 @@ class PdfReportService {
             ],
           );
 
-          final signaturesBlock = pw.Padding(
-            padding: const pw.EdgeInsets.only(top: 6),
-            child: pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: pw.CrossAxisAlignment.end,
-              children: [
-                if (showNurse)
-                  pw.SizedBox(
-                    width: 245,
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: nurseWidgets.isNotEmpty
-                          ? nurseWidgets
-                          : [
-                              pw.SizedBox(height: 18),
-                              pw.Container(
-                                width: 150,
-                                height: 0.85,
-                                color: PdfColors.black,
-                              ),
-                              pw.SizedBox(height: 3),
-                              pw.Text(
-                                'Attending / Assisting Nurse',
-                                style: bold(size: 8.4),
-                              ),
-                              pw.Text(
-                                'Nurse Signature & NNC No.: _______________',
-                                style: const pw.TextStyle(
-                                  fontSize: 7.5,
-                                  color: PdfColors.grey700,
-                                ),
-                              ),
-                            ],
-                    ),
-                  )
-                else
-                  pw.Spacer(),
-                pw.SizedBox(
-                  width: 300,
-                  child: pw.Column(
+          final signaturesBlock = (!showNurse && !showDoctor)
+              ? pw.SizedBox.shrink()
+              : pw.Padding(
+                  padding: const pw.EdgeInsets.only(top: 6),
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     crossAxisAlignment: pw.CrossAxisAlignment.end,
                     children: [
-                      if (!showDoctor || blankDoctorLines) ...[
-                        pw.SizedBox(height: 18),
-                        pw.Container(
-                          width: 160,
-                          height: 0.85,
-                          color: PdfColors.black,
-                        ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          'Attending / Examining Doctor',
-                          style: bold(size: 8.4),
-                        ),
-                        pw.Text(
-                          'Doctor Signature & NMC: ___________________',
-                          style: const pw.TextStyle(
-                            fontSize: 7.5,
-                            color: PdfColors.grey700,
+                      if (showNurse)
+                        pw.SizedBox(
+                          width: 245,
+                          child: pw.Column(
+                            crossAxisAlignment: pw.CrossAxisAlignment.start,
+                            children: nurseWidgets.isNotEmpty
+                                ? nurseWidgets
+                                : [
+                                    pw.SizedBox(height: 18),
+                                    pw.Container(
+                                      width: 150,
+                                      height: 0.85,
+                                      color: PdfColors.black,
+                                    ),
+                                    pw.SizedBox(height: 3),
+                                    pw.Text(
+                                      'Attending / Assisting Nurse',
+                                      style: bold(size: 8.4),
+                                    ),
+                                    pw.Text(
+                                      'Nurse Signature & NNC No.: _______________',
+                                      style: const pw.TextStyle(
+                                        fontSize: 7.5,
+                                        color: PdfColors.grey700,
+                                      ),
+                                    ),
+                                  ],
+                          ),
+                        )
+                      else
+                        pw.Spacer(),
+                      if (showDoctor)
+                        pw.SizedBox(
+                          width: 300,
+                          child: pw.Column(
+                            crossAxisAlignment: pw.CrossAxisAlignment.end,
+                            children: [
+                              if (blankDoctorLines) ...[
+                                pw.SizedBox(height: 18),
+                                pw.Container(
+                                  width: 160,
+                                  height: 0.85,
+                                  color: PdfColors.black,
+                                ),
+                                pw.SizedBox(height: 3),
+                                pw.Text(
+                                  'Attending / Examining Doctor',
+                                  style: bold(size: 8.4),
+                                ),
+                                pw.Text(
+                                  'Doctor Signature & NMC: ___________________',
+                                  style: const pw.TextStyle(
+                                    fontSize: 7.5,
+                                    color: PdfColors.grey700,
+                                  ),
+                                ),
+                              ] else if (effectiveDoctor != null) ...[
+                                pw.SizedBox(height: 18),
+                                pw.Container(
+                                  width: 155,
+                                  height: 0.85,
+                                  color: PdfColors.black,
+                                ),
+                                pw.SizedBox(height: 3),
+                                pw.Text(
+                                  effectiveDoctor.displayName,
+                                  style: bold(size: 8.6),
+                                ),
+                                pw.Text(
+                                  effectiveDoctor.hasNmc
+                                      ? 'Attending Doctor | NMC No: ${effectiveDoctor.nmcNumber}'
+                                      : 'Attending Doctor | NMC Certified',
+                                  style: const pw.TextStyle(
+                                    fontSize: 7.6,
+                                    color: PdfColors.grey700,
+                                  ),
+                                ),
+                              ] else if (campDoctors.isNotEmpty &&
+                                  (allDoctorsChecklist || campDoctors.length > 1)) ...[
+                                pw.Row(
+                                  mainAxisSize: pw.MainAxisSize.min,
+                                  children: [
+                                    pw.Text(
+                                      'Attending Doctor(s) (',
+                                      style: bold(size: 8.2, color: secondary),
+                                    ),
+                                    ne(
+                                      'जाँच गर्ने चिकित्सक',
+                                      size: 8.2,
+                                      bold: true,
+                                      color: 0xFF81005D,
+                                    ),
+                                    pw.Text(
+                                      '):',
+                                      style: bold(size: 8.2, color: secondary),
+                                    ),
+                                  ],
+                                ),
+                                pw.SizedBox(height: 2.0),
+                                pw.Wrap(
+                                  spacing: 4,
+                                  runSpacing: 1.5,
+                                  alignment: pw.WrapAlignment.end,
+                                  children: [
+                                    ...campDoctors.map(
+                                      (doc) => cb(
+                                        DoctorProfile.parse(doc).formattedLabel,
+                                        right: 5,
+                                        bottom: 1.5,
+                                        boxSize: 9.8,
+                                        fontSize: 8.0,
+                                      ),
+                                    ),
+                                    cb(
+                                      'Other: _____',
+                                      right: 0,
+                                      bottom: 1.5,
+                                      boxSize: 9.8,
+                                      fontSize: 8.0,
+                                    ),
+                                  ],
+                                ),
+                                pw.SizedBox(height: 14),
+                                pw.Container(
+                                  width: 155,
+                                  height: 0.85,
+                                  color: PdfColors.black,
+                                ),
+                                pw.SizedBox(height: 3),
+                                pw.Text(
+                                  'Doctor Signature & NMC: ______________',
+                                  style: const pw.TextStyle(
+                                    fontSize: 7.5,
+                                    color: PdfColors.grey700,
+                                  ),
+                                ),
+                              ] else if (campDoctors.length == 1) ...[
+                                pw.SizedBox(height: 18),
+                                pw.Container(
+                                  width: 155,
+                                  height: 0.85,
+                                  color: PdfColors.black,
+                                ),
+                                pw.SizedBox(height: 3),
+                                pw.Text(
+                                  DoctorProfile.parse(campDoctors.first).displayName,
+                                  style: bold(size: 8.6),
+                                ),
+                                pw.Text(
+                                  DoctorProfile.parse(campDoctors.first).hasNmc
+                                      ? 'Attending Doctor | NMC No: ${DoctorProfile.parse(campDoctors.first).nmcNumber}'
+                                      : 'Attending Doctor | NMC Certified',
+                                  style: const pw.TextStyle(
+                                    fontSize: 7.6,
+                                    color: PdfColors.grey700,
+                                  ),
+                                ),
+                              ] else ...[
+                                pw.SizedBox(height: 18),
+                                pw.Container(
+                                  width: 160,
+                                  height: 0.85,
+                                  color: PdfColors.black,
+                                ),
+                                pw.SizedBox(height: 3),
+                                pw.Text(
+                                  'Attending / Examining Doctor',
+                                  style: bold(size: 8.4),
+                                ),
+                                pw.Text(
+                                  'Doctor Signature & NMC No.: _______________',
+                                  style: const pw.TextStyle(
+                                    fontSize: 7.5,
+                                    color: PdfColors.grey700,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ] else if (effectiveDoctor != null) ...[
-                        pw.SizedBox(height: 18),
-                        pw.Container(
-                          width: 155,
-                          height: 0.85,
-                          color: PdfColors.black,
-                        ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          effectiveDoctor.displayName,
-                          style: bold(size: 8.6),
-                        ),
-                        pw.Text(
-                          effectiveDoctor.hasNmc
-                              ? 'Attending Doctor | NMC No: ${effectiveDoctor.nmcNumber}'
-                              : 'Attending Doctor | NMC Certified',
-                          style: const pw.TextStyle(
-                            fontSize: 7.6,
-                            color: PdfColors.grey700,
-                          ),
-                        ),
-                      ] else if (campDoctors.isNotEmpty &&
-                          (allDoctorsChecklist || campDoctors.length > 1)) ...[
-                        pw.Row(
-                          mainAxisSize: pw.MainAxisSize.min,
-                          children: [
-                            pw.Text(
-                              'Attending Doctor(s) (',
-                              style: bold(size: 8.2, color: secondary),
-                            ),
-                            ne(
-                              'जाँच गर्ने चिकित्सक',
-                              size: 8.2,
-                              bold: true,
-                              color: 0xFF81005D,
-                            ),
-                            pw.Text(
-                              '):',
-                              style: bold(size: 8.2, color: secondary),
-                            ),
-                          ],
-                        ),
-                        pw.SizedBox(height: 2.0),
-                        pw.Wrap(
-                          spacing: 4,
-                          runSpacing: 1.5,
-                          alignment: pw.WrapAlignment.end,
-                          children: [
-                            ...campDoctors.map(
-                              (doc) => cb(
-                                DoctorProfile.parse(doc).formattedLabel,
-                                right: 5,
-                                bottom: 1.5,
-                                boxSize: 9.8,
-                                fontSize: 8.0,
-                              ),
-                            ),
-                            cb(
-                              'Other: _____',
-                              right: 0,
-                              bottom: 1.5,
-                              boxSize: 9.8,
-                              fontSize: 8.0,
-                            ),
-                          ],
-                        ),
-                        pw.SizedBox(height: 14),
-                        pw.Container(
-                          width: 155,
-                          height: 0.85,
-                          color: PdfColors.black,
-                        ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          'Doctor Signature & NMC: ______________',
-                          style: const pw.TextStyle(
-                            fontSize: 7.5,
-                            color: PdfColors.grey700,
-                          ),
-                        ),
-                      ] else if (campDoctors.length == 1) ...[
-                        pw.SizedBox(height: 18),
-                        pw.Container(
-                          width: 155,
-                          height: 0.85,
-                          color: PdfColors.black,
-                        ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          DoctorProfile.parse(campDoctors.first).displayName,
-                          style: bold(size: 8.6),
-                        ),
-                        pw.Text(
-                          DoctorProfile.parse(campDoctors.first).hasNmc
-                              ? 'Attending Doctor | NMC No: ${DoctorProfile.parse(campDoctors.first).nmcNumber}'
-                              : 'Attending Doctor | NMC Certified',
-                          style: const pw.TextStyle(
-                            fontSize: 7.6,
-                            color: PdfColors.grey700,
-                          ),
-                        ),
-                      ] else ...[
-                        pw.SizedBox(height: 18),
-                        pw.Container(
-                          width: 160,
-                          height: 0.85,
-                          color: PdfColors.black,
-                        ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          'Attending / Examining Doctor',
-                          style: bold(size: 8.4),
-                        ),
-                        pw.Text(
-                          'Doctor Signature & NMC No.: _______________',
-                          style: const pw.TextStyle(
-                            fontSize: 7.5,
-                            color: PdfColors.grey700,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
-                ),
-              ],
-            ),
-          );
+                );
 
           return pw.FittedBox(
             fit: pw.BoxFit.scaleDown,
@@ -5506,7 +5511,8 @@ class PdfReportService {
     const double dynamicTokenBoxMargin = 1.5;
 
     // ── Resolve Doctor Information ──
-    final bool showDoctor = camp?.showDoctorOnForms ?? true;
+    final bool showDoctor =
+        camp?.showDoctorOnForms ?? (doctor != null || allDoctorsChecklist || blankDoctorLines);
     final List<String> campDoctors = camp?.doctorNames.isNotEmpty == true
         ? camp!.doctorNames
               .map(
@@ -8932,107 +8938,109 @@ class PdfReportService {
                     ),
                   ),
                 ],
-                pw.SizedBox(width: 10),
-                // 3. Examining Doctor
-                pw.SizedBox(
-                  width: 199,
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.end,
-                    children: [
-                      pw.SizedBox(height: 22.0), // Clear pen signing zone
-                      pw.Container(
-                        width: 130,
-                        height: 0.8,
-                        color: PdfColor.fromHex('1E293B'),
-                      ),
-                      pw.SizedBox(height: 3.5),
-                      if (!showDoctor || blankDoctorLines) ...[
-                        pw.Text('Examining Doctor', style: bold(size: 8.4)),
-                        pw.Text(
-                          'Signature & NMC No.',
-                          style: pw.TextStyle(
-                            fontSize: 7.8,
-                            color: inkMuted,
+                if (showDoctor) ...[
+                  pw.SizedBox(width: 10),
+                  // 3. Examining Doctor
+                  pw.SizedBox(
+                    width: 199,
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.end,
+                      children: [
+                        pw.SizedBox(height: 22.0), // Clear pen signing zone
+                        pw.Container(
+                          width: 130,
+                          height: 0.8,
+                          color: PdfColor.fromHex('1E293B'),
+                        ),
+                        pw.SizedBox(height: 3.5),
+                        if (blankDoctorLines) ...[
+                          pw.Text('Examining Doctor', style: bold(size: 8.4)),
+                          pw.Text(
+                            'Signature & NMC No.',
+                            style: pw.TextStyle(
+                              fontSize: 7.8,
+                              color: inkMuted,
+                            ),
                           ),
-                        ),
-                      ] else if (allDoctorsChecklist || (effectiveDoctors.length > 1 && doctor == null && (visit == null || visit.attendingDoctorNames.length > 1))) ...[
-                        pw.Text('Examining Doctor (Tick on Paper):', style: bold(size: 8.0)),
-                        pw.SizedBox(height: 2.0),
-                        pw.Wrap(
-                          alignment: pw.WrapAlignment.end,
-                          spacing: 4,
-                          runSpacing: 2,
-                          children: effectiveDoctors.map((p) {
-                            final label = p.hasNmc ? '${p.displayName} (${p.nmcNumber})' : p.displayName;
-                            final isDocSelected = visit != null &&
-                                visit.attendingDoctorNames.any((vd) {
-                                  final vLow = vd
-                                      .toLowerCase()
-                                      .replaceAll(RegExp(r'^dr\.?\s*'), '')
-                                      .trim();
-                                  final pLow = p.name.toLowerCase().trim();
-                                  return vLow.isNotEmpty &&
-                                      (vLow.contains(pLow) || pLow.contains(vLow));
-                                });
-                            return cb(label, isDocSelected, bottom: 0, boxSize: 9.8, fontSize: 7.8);
-                          }).toList(),
-                        ),
-                      ] else if (doctor != null) ...[
-                        pw.Text(sanitizeText(doctor.displayName), style: bold(size: 8.4)),
-                        pw.Text(
-                          doctor.hasNmc
-                              ? 'NMC No: ${doctor.nmcNumber}'
-                              : 'Examining Doctor Signature',
-                          style: pw.TextStyle(
-                            fontSize: 7.8,
-                            color: inkMuted,
+                        ] else if (allDoctorsChecklist || (effectiveDoctors.length > 1 && doctor == null && (visit == null || visit.attendingDoctorNames.length > 1))) ...[
+                          pw.Text('Examining Doctor (Tick on Paper):', style: bold(size: 8.0)),
+                          pw.SizedBox(height: 2.0),
+                          pw.Wrap(
+                            alignment: pw.WrapAlignment.end,
+                            spacing: 4,
+                            runSpacing: 2,
+                            children: effectiveDoctors.map((p) {
+                              final label = p.hasNmc ? '${p.displayName} (${p.nmcNumber})' : p.displayName;
+                              final isDocSelected = visit != null &&
+                                  visit.attendingDoctorNames.any((vd) {
+                                    final vLow = vd
+                                        .toLowerCase()
+                                        .replaceAll(RegExp(r'^dr\.?\s*'), '')
+                                        .trim();
+                                    final pLow = p.name.toLowerCase().trim();
+                                    return vLow.isNotEmpty &&
+                                        (vLow.contains(pLow) || pLow.contains(vLow));
+                                  });
+                              return cb(label, isDocSelected, bottom: 0, boxSize: 9.8, fontSize: 7.8);
+                            }).toList(),
                           ),
-                        ),
-                      ] else if (visit != null &&
-                          visit.primaryDoctorName != null &&
-                          visit.primaryDoctorName!.isNotEmpty) ...[
-                        () {
-                          final doc = DoctorProfile.parse(visit.primaryDoctorName!);
-                          return pw.Column(
-                            crossAxisAlignment: pw.CrossAxisAlignment.end,
-                            children: [
-                              pw.Text(sanitizeText(doc.displayName), style: bold(size: 8.4)),
-                              pw.Text(
-                                doc.hasNmc
-                                    ? 'NMC No: ${doc.nmcNumber}'
-                                    : 'Examining Doctor Signature',
-                                style: pw.TextStyle(
-                                  fontSize: 7.8,
-                                  color: inkMuted,
+                        ] else if (doctor != null) ...[
+                          pw.Text(sanitizeText(doctor.displayName), style: bold(size: 8.4)),
+                          pw.Text(
+                            doctor.hasNmc
+                                ? 'NMC No: ${doctor.nmcNumber}'
+                                : 'Examining Doctor Signature',
+                            style: pw.TextStyle(
+                              fontSize: 7.8,
+                              color: inkMuted,
+                            ),
+                          ),
+                        ] else if (visit != null &&
+                            visit.primaryDoctorName != null &&
+                            visit.primaryDoctorName!.isNotEmpty) ...[
+                          () {
+                            final doc = DoctorProfile.parse(visit.primaryDoctorName!);
+                            return pw.Column(
+                              crossAxisAlignment: pw.CrossAxisAlignment.end,
+                              children: [
+                                pw.Text(sanitizeText(doc.displayName), style: bold(size: 8.4)),
+                                pw.Text(
+                                  doc.hasNmc
+                                      ? 'NMC No: ${doc.nmcNumber}'
+                                      : 'Examining Doctor Signature',
+                                  style: pw.TextStyle(
+                                    fontSize: 7.8,
+                                    color: inkMuted,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          );
-                        }(),
-                      ] else if (effectiveDoctors.isNotEmpty) ...[
-                        pw.Text(sanitizeText(effectiveDoctors.first.displayName), style: bold(size: 8.4)),
-                        pw.Text(
-                          effectiveDoctors.first.hasNmc
-                              ? 'NMC No: ${effectiveDoctors.first.nmcNumber}'
-                              : 'Examining Doctor Signature',
-                          style: pw.TextStyle(
-                            fontSize: 7.8,
-                            color: inkMuted,
+                              ],
+                            );
+                          }(),
+                        ] else if (effectiveDoctors.isNotEmpty) ...[
+                          pw.Text(sanitizeText(effectiveDoctors.first.displayName), style: bold(size: 8.4)),
+                          pw.Text(
+                            effectiveDoctors.first.hasNmc
+                                ? 'NMC No: ${effectiveDoctors.first.nmcNumber}'
+                                : 'Examining Doctor Signature',
+                            style: pw.TextStyle(
+                              fontSize: 7.8,
+                              color: inkMuted,
+                            ),
                           ),
-                        ),
-                      ] else ...[
-                        pw.Text('Examining Doctor', style: bold(size: 8.4)),
-                        pw.Text(
-                          'Signature & NMC No.',
-                          style: pw.TextStyle(
-                            fontSize: 7.8,
-                            color: inkMuted,
+                        ] else ...[
+                          pw.Text('Examining Doctor', style: bold(size: 8.4)),
+                          pw.Text(
+                            'Signature & NMC No.',
+                            style: pw.TextStyle(
+                              fontSize: 7.8,
+                              color: inkMuted,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           );
