@@ -277,6 +277,8 @@ class FormPageIdentity {
     }
     if (rawUpper.contains('PAGE 2 (BACK)') ||
         rawUpper.contains('CLINICAL ASSESSMENT & EXAMINATION') ||
+        rawUpper.contains('STATION 2: POP') ||
+        rawUpper.contains('POINT-OF-CARE LABS') ||
         rawUpper.contains('POP ANTERIOR') ||
         rawUpper.contains('CONFIRMED DIAGNOSES')) {
       p2Score += 4;

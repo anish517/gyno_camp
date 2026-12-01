@@ -1377,6 +1377,10 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     if (state.scanResult == null) return;
     final updatedDemo = Map<String, dynamic>.from(state.scanResult!.demographics);
     updatedDemo[key] = value;
+    if (key == 'relativeName') {
+      // Clear any legacy split surname so edits in the unified Relative Name box are canonical at commit time.
+      updatedDemo['relativeSurname'] = '';
+    }
     if (key == 'patientId' || key == 'patientTokenId') {
       updatedDemo['patientId'] = value;
       updatedDemo['patientTokenId'] = value;

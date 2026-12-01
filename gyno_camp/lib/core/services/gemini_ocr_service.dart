@@ -676,8 +676,18 @@ class GeminiOcrService {
         return raw;
       }(),
       'relativeName': () {
-        final v = rawDemo['relativeName']?.toString().trim() ?? (rawDemo['spouseOrFatherName']?.toString().trim() ?? '');
-        return v.toLowerCase() == 'null' ? '' : v;
+        final rawRelName =
+            rawDemo['relativeName']?.toString().trim() ??
+            (rawDemo['spouseOrFatherName']?.toString().trim() ?? '');
+        final relName = rawRelName.toLowerCase() == 'null' ? '' : rawRelName;
+        final rawRelSur = rawDemo['relativeSurname']?.toString().trim() ?? '';
+        final relSur = rawRelSur.toLowerCase() == 'null' ? '' : rawRelSur;
+        if (relName.isEmpty) return relSur;
+        if (relSur.isNotEmpty &&
+            !relName.toLowerCase().contains(relSur.toLowerCase())) {
+          return '$relName $relSur'.trim();
+        }
+        return relName;
       }(),
       'relativeType': () {
         // Read strictly from ticked/circled label on form; preserve null if unselected
@@ -689,11 +699,8 @@ class GeminiOcrService {
         }
         return null;
       }(),
-      'relativeSurname': () {
-        final relSur = rawDemo['relativeSurname']?.toString().trim() ?? '';
-        if (relSur.isNotEmpty && relSur.toLowerCase() != 'null') return relSur;
-        return '';
-      }(),
+      // Legacy relativeSurname values are merged into relativeName above; keep key empty for backward compatibility.
+      'relativeSurname': '',
       'mobile': cleanHandwrittenDigits(rawDemo['mobile']),
       'maritalAge': parseHandwrittenInt(rawDemo['maritalAge']) ??
           parseHandwrittenInt(rawObs['ageAtMarriage']),

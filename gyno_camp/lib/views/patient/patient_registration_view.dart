@@ -48,8 +48,6 @@ class _PatientRegistrationViewState
   final _districtController = TextEditingController();
   final _municipalityController = TextEditingController();
   final _spouseOrFatherController = TextEditingController();
-  final _relativeNameController = TextEditingController();
-  final _relativeSurnameController = TextEditingController();
   final _maritalAgeController = TextEditingController();
   final _contactPersonController = TextEditingController();
   final _contactMobileController = TextEditingController();
@@ -62,8 +60,6 @@ class _PatientRegistrationViewState
   final _municipalityFocus = FocusNode();
   final _mobileFocus = FocusNode();
   final _spouseFocus = FocusNode();
-  final _relativeNameFocus = FocusNode();
-  final _relativeSurnameFocus = FocusNode();
   final _contactPersonFocus = FocusNode();
   final _contactMobileFocus = FocusNode();
 
@@ -122,19 +118,8 @@ class _PatientRegistrationViewState
     _wardController.text = patient.ward;
     _districtController.text = patient.district.toUpperCase();
     _municipalityController.text = patient.municipality.toUpperCase();
-    final rel = (patient.spouseOrFatherName ?? '').trim();
-    if (rel.contains(' ')) {
-      _relativeNameController.text = rel.split(' ').first.toUpperCase();
-      _relativeSurnameController.text = rel
-          .split(' ')
-          .skip(1)
-          .join(' ')
-          .toUpperCase();
-    } else {
-      _relativeNameController.text = rel.toUpperCase();
-      _relativeSurnameController.text = '';
-    }
-    _spouseOrFatherController.text = rel.toUpperCase();
+    final rel = (patient.spouseOrFatherName ?? '').trim().toUpperCase();
+    _spouseOrFatherController.text = rel;
     _maritalAgeController.text = patient.maritalAge?.toString() ?? '';
     _mobileController.text = patient.mobile;
     _contactPersonController.text = (patient.contactPerson ?? '').toUpperCase();
@@ -156,8 +141,6 @@ class _PatientRegistrationViewState
     _ageController.clear();
     _mobileController.clear();
     _spouseOrFatherController.clear();
-    _relativeNameController.clear();
-    _relativeSurnameController.clear();
     _maritalAgeController.clear();
     _contactPersonController.clear();
     _contactMobileController.clear();
@@ -193,11 +176,10 @@ class _PatientRegistrationViewState
     final maritalAgeText = _maritalAgeController.text.trim();
     final maritalAgeInt = int.tryParse(maritalAgeText);
 
-    final relName = _relativeNameController.text.trim().toUpperCase();
-    final relSur = _relativeSurnameController.text.trim().toUpperCase();
-    final combinedSpouse = (relName.isNotEmpty || relSur.isNotEmpty)
-        ? '$relName $relSur'.trim()
-        : _spouseOrFatherController.text.trim().toUpperCase();
+    final combinedSpouse = _spouseOrFatherController.text
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .toUpperCase();
     _spouseOrFatherController.text = combinedSpouse;
 
     vm.updateField(
@@ -220,10 +202,10 @@ class _PatientRegistrationViewState
   }
 
   void _updateCombinedRelativeName(PatientRegistrationViewModel vm) {
-    final name = _relativeNameController.text.trim().toUpperCase();
-    final surname = _relativeSurnameController.text.trim().toUpperCase();
-    final combined = '$name $surname'.trim();
-    _spouseOrFatherController.text = combined;
+    final combined = _spouseOrFatherController.text
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .toUpperCase();
     vm.updateField(spouseOrFatherName: combined);
     _triggerLiveDuplicateCheck();
   }
@@ -255,8 +237,6 @@ class _PatientRegistrationViewState
     _districtController.dispose();
     _municipalityController.dispose();
     _spouseOrFatherController.dispose();
-    _relativeNameController.dispose();
-    _relativeSurnameController.dispose();
     _maritalAgeController.dispose();
     _contactPersonController.dispose();
     _contactMobileController.dispose();
@@ -267,8 +247,6 @@ class _PatientRegistrationViewState
     _municipalityFocus.dispose();
     _mobileFocus.dispose();
     _spouseFocus.dispose();
-    _relativeNameFocus.dispose();
-    _relativeSurnameFocus.dispose();
     _contactPersonFocus.dispose();
     _contactMobileFocus.dispose();
     super.dispose();
@@ -1173,6 +1151,21 @@ class _PatientRegistrationViewState
                                   _triggerLiveDuplicateCheck();
                                 },
                               ),
+                              const SizedBox(height: 10),
+                              _buildBlockGrid(
+                                _mobileController.text,
+                                10,
+                                label:
+                                    "Woman's Mobile (महिलाको मोबाइल) — 10 digits",
+                                controller: _mobileController,
+                                focusNode: _mobileFocus,
+                                keyboardType: TextInputType.phone,
+                                inputFormatters: [],
+                                onChanged: (val) {
+                                  vm.updateField(mobile: val);
+                                  _triggerLiveDuplicateCheck();
+                                },
+                              ),
                               const SizedBox(height: 12),
                               Row(
                                 children: [
@@ -1445,6 +1438,21 @@ class _PatientRegistrationViewState
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 14),
+                              _buildBlockGrid(
+                                _mobileController.text,
+                                10,
+                                label:
+                                    "Woman's Mobile (महिलाको मोबाइल) — 10 digits",
+                                controller: _mobileController,
+                                focusNode: _mobileFocus,
+                                keyboardType: TextInputType.phone,
+                                inputFormatters: [],
+                                onChanged: (val) {
+                                  vm.updateField(mobile: val);
+                                  _triggerLiveDuplicateCheck();
+                                },
                               ),
                               const SizedBox(height: 14),
                               Row(
@@ -1926,64 +1934,16 @@ class _PatientRegistrationViewState
                                 return Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    // Relative Name & Surname 14-box grids matching Blank Yellow Form Row 2
-                                    if (isMobile) ...[
-                                      _buildBlockGrid(
-                                        _relativeNameController.text,
-                                        14,
-                                        label:
-                                            '$relativeLabel (आफन्तको पहिलो नाम) [14 BOXES]',
-                                        controller: _relativeNameController,
-                                        focusNode: _relativeNameFocus,
-                                        onChanged: (val) =>
-                                            _updateCombinedRelativeName(vm),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      _buildBlockGrid(
-                                        _relativeSurnameController.text,
-                                        14,
-                                        label: 'Relative Surname (आफन्तको थर) [14 BOXES]',
-                                        controller: _relativeSurnameController,
-                                        focusNode: _relativeSurnameFocus,
-                                        onChanged: (val) =>
-                                            _updateCombinedRelativeName(vm),
-                                      ),
-                                    ] else ...[
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: _buildBlockGrid(
-                                              _relativeNameController.text,
-                                              14,
-                                              label:
-                                                  '$relativeLabel (आफन्तको पहिलो नाम) [14 BOXES]',
-                                              controller:
-                                                  _relativeNameController,
-                                              focusNode: _relativeNameFocus,
-                                              onChanged: (val) =>
-                                                  _updateCombinedRelativeName(
-                                                    vm,
-                                                  ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: _buildBlockGrid(
-                                              _relativeSurnameController.text,
-                                              14,
-                                              label: 'Relative Surname (आफन्तको थर) [14 BOXES]',
-                                              controller:
-                                                  _relativeSurnameController,
-                                              focusNode: _relativeSurnameFocus,
-                                              onChanged: (val) =>
-                                                  _updateCombinedRelativeName(
-                                                    vm,
-                                                  ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                    // Unified single-row Relative Name 26-box grid matching Blank Yellow Form
+                                    _buildBlockGrid(
+                                      _spouseOrFatherController.text,
+                                      26,
+                                      label: '$relativeLabel [26 BOXES]',
+                                      controller: _spouseOrFatherController,
+                                      focusNode: _spouseFocus,
+                                      onChanged: (val) =>
+                                          _updateCombinedRelativeName(vm),
+                                    ),
                                     const SizedBox(height: 12),
 
                                     // Relation & Marriage Age
@@ -2218,21 +2178,6 @@ class _PatientRegistrationViewState
                               ],
                             ),
                             const SizedBox(height: 14),
-                            _buildBlockGrid(
-                              _mobileController.text,
-                              10,
-                              label:
-                                  "Woman's Mobile (मोबाइल नम्बर) — 10 digits",
-                              controller: _mobileController,
-                              focusNode: _mobileFocus,
-                              keyboardType: TextInputType.phone,
-                              inputFormatters: [],
-                              onChanged: (val) {
-                                vm.updateField(mobile: val);
-                                _triggerLiveDuplicateCheck();
-                              },
-                            ),
-                            const SizedBox(height: 10),
                             if (isMobile) ...[
                               _buildBlockGrid(
                                 _contactPersonController.text,

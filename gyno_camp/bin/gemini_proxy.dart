@@ -414,7 +414,7 @@ CRITICAL PAGE & FORM NUMBER VERIFICATION RULES:
 - Operators may upload Page 1 and Page 2 in reverse order or upload the same page twice. Do NOT blindly trust Target Page when setting `detectedPage`!
 - Inspect the actual image to determine `detectedPage`:
   * Page 1 (Front) has the header "PATIENT REGISTRATION & ANAMNESIS — PAGE 1 (FRONT)", a "P1" badge beside the top-right Token/Patient ID, "Section A: Patient Demographics", "Section B: Reasons for Visit", and "Station 1: Anamnesis & Obstetric History". -> detectedPage = 1.
-  * Page 2 (Back) has the header "CLINICAL ASSESSMENT & EXAMINATION — PAGE 2 (BACK)", a "P2" badge beside the top-right Token/Patient ID, and "Stations 2 - 6" (POP Exam, Labs/Vitals/ECG, Confirmed Diagnoses, Treatment/Medications, Discharge & Clinician Signatures). -> detectedPage = 2.
+  * Page 2 (Back) has a "P2" badge beside the top-right Token/Patient ID (with or without a "CLINICAL ASSESSMENT & EXAMINATION — PAGE 2 (BACK)" banner) and Stations 2 - 6 ("STATION 2: POP & PHYSICAL EXAMINATION", "STATION 3: POINT-OF-CARE LABS, VITALS & ECG", "STATION 4: CONFIRMED DIAGNOSES", "STATION 5: TREATMENT & PRESCRIPTIONS", "STATION 6: DISCHARGE & CONTINUITY OF CARE", and Clinician Signatures). -> detectedPage = 2.
   * If the image is completely unrelated / not a Yellow Form at all -> detectedPage = 0.
 - Read the 5-digit Form / Patient Token Number from the top-right "Token:" boxes or "PATIENT ID:" text on BOTH Page 1 AND Page 2 (whether pre-printed or handwritten, e.g. "00101") into `demographics.patientTokenId` (return null if the 5 Token boxes are blank/empty). Also return `formPageCode` combining the token (if present) and page badge (e.g. "00101-P1", "00101-P2", "P1", or "P2").
 
@@ -462,19 +462,18 @@ PAGE 1 (FRONT) — PATIENT REGISTRATION & ANAMNESIS:
 2. Section A: Patient Demographics / बिरामी विवरण:
    - "First Name: पहिलो नाम" (letter boxes)
    - "Surname: थर" (letter boxes)
-   - "Patient Age: उमेर" (numeric digit boxes)
-   - "Marital Status / वैवाहिक स्थिति" (4 checkboxes: Married, Unmarried, Widow, Divorced)
-   - "Relative Name: आपन्तको नाम" (letter boxes -> relativeName, e.g. BHIM BAHADUR)
-   - "Relative Surname: थर" (letter boxes directly to the right of Relative Name -> relativeSurname, e.g. THAPA)
-   - "Relation: नाता" -> relationType: "Husband" or "Father" (from checked checkbox)
-   - "Mobile W.: महिलाको मोबाइल" (10 digit boxes -> mobile)
-   - "Age at Marriage / विवाह उमेर" (numeric digit boxes -> maritalAge)
+   - "Age: उमेर (वर्ष)" / "Patient Age: उमेर" (numeric digit boxes)
+   - "Mobile W.: महिलाको मोबाइल" (10 digit boxes, directly below First Name/Surname -> mobile)
+   - "Ward / वडा" (digit boxes -> ward)
    - "Contact Person / सम्पर्क व्यक्ति" (letter boxes -> contactPerson)
    - "Contact Mobile / सम्पर्क मोबाइल" (10 digit boxes -> contactMobile)
+   - "Relative Name: आफन्तको नाम" (single combined letter-box row -> full relative name in relativeName, e.g. BHIM BAHADUR THAPA; on older pre-printed forms with a separate "Relative Surname: थर" box to its right, extract first/middle into relativeName and surname into relativeSurname)
+   - "Relation: नाता" -> relationType: "Husband" or "Father" (from checked checkbox)
+   - "Marital Status / वैवाहिक स्थिति" (4 checkboxes: Married, Unmarried, Widow, Divorced)
+   - "Marital Age / विवाह उमेर" / "Age at Marriage" (numeric digit boxes -> maritalAge)
+   - "Palika / गाउँ / न.पा." (letter boxes -> municipality)
    - "District / जिल्ला" (letter boxes)
    - "Province / प्रदेश" (letter boxes)
-   - "Palika / गाउँ / न.पा." (letter boxes -> municipality)
-   - "Ward / वडा" (digit boxes -> ward)
 3. Section B: Reasons for Visit & Consent / शिविरमा आउनुको कारण तथा सहमति:
    - Reasons for visit (8 exact checkboxes):
      - "Something Hanging Out / Prolapse (पाठेघर खस्ने)"
@@ -589,8 +588,8 @@ Extract the information accurately into this EXACT JSON structure:
     "surname": "Surname (e.g. TAMANG) or null",
     "age": number or null,
     "maritalStatus": "married or widow or unmarried or divorced or null",
-    "relativeName": "Relative first name from 'Relative Name: आपन्तको नाम' letter boxes (e.g. BHIM BAHADUR) or null",
-    "relativeSurname": "Relative surname from 'Relative Surname: थर' letter boxes directly adjacent (e.g. THAPA) or null",
+    "relativeName": "Full relative name from 'Relative Name: आफन्तको नाम' letter boxes (e.g. BHIM BAHADUR THAPA) or null",
+    "relativeSurname": "Only if an older form prints a separate 'Relative Surname: थर' box, else null",
     "relationType": "Husband or Father or null (from checked 'Relation: नाता' checkbox)",
     "mobile": "10-digit phone number or null",
     "maritalAge": number or null,

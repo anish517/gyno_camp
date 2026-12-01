@@ -6341,87 +6341,7 @@ class PdfReportService {
                   ),
                 ],
               ),
-              // Row 2: Relative Name, Surname, Relation Type
-              () {
-                final relName = patient?.spouseOrFatherName?.trim() ?? '';
-                return pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Expanded(
-                      flex: 37,
-                      child: field(
-                        'Relative Name',
-                        'आफन्तको नाम',
-                        relName.isNotEmpty ? relName.split(' ').first : '',
-                        minBoxes: 14,
-                        maxBoxes: 14,
-                        boxSize: 12.0,
-                      ),
-                    ),
-                    pw.SizedBox(width: 6),
-                    pw.Expanded(
-                      flex: 36,
-                      child: field(
-                        'Relative Surname',
-                        'थर',
-                        relName.contains(' ')
-                            ? relName.split(' ').skip(1).join(' ')
-                            : '',
-                        minBoxes: 14,
-                        maxBoxes: 14,
-                        boxSize: 12.0,
-                      ),
-                    ),
-                    pw.SizedBox(width: 6),
-                    pw.Expanded(
-                      flex: 27,
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: [
-                          pw.SizedBox(
-                            height: 12.5,
-                            child: pw.Row(
-                              crossAxisAlignment: pw.CrossAxisAlignment.center,
-                              children: [
-                                pw.Text(
-                                  'Relation: ',
-                                  style: pw.TextStyle(
-                                    fontSize: 8.5,
-                                    fontWeight: pw.FontWeight.bold,
-                                    color: dark,
-                                  ),
-                                ),
-                                ne('नाता', size: 8.0, color: 0xFF1E293B),
-                              ],
-                            ),
-                          ),
-                          pw.SizedBox(height: 2.5),
-                          pw.Row(
-                            children: [
-                              cb(
-                                'Husband / श्रीमान्',
-                                (patient?.relationshipType ?? '').toLowerCase().contains('husband'),
-                                bottom: 0,
-                                boxSize: 10.5,
-                                fontSize: 8.0,
-                              ),
-                              pw.SizedBox(width: 2),
-                              cb(
-                                'Father / बुबा',
-                                (patient?.relationshipType ?? '').toLowerCase().contains('father'),
-                                bottom: 0,
-                                boxSize: 10.5,
-                                fontSize: 8.0,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              }(),
-              // Row 3: Mobile, Ward, Contact Person (15 boxes), Contact Mobile
+              // Row 2: Mobile W (just below First Name / Surname), Ward, Contact Person, Contact Mobile
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
@@ -6470,6 +6390,73 @@ class PdfReportService {
                       minBoxes: 10,
                       maxBoxes: 10,
                       boxSize: 12.0,
+                    ),
+                  ),
+                ],
+              ),
+              // Row 3: Combined Relative Name (single box row) + Relation Type
+              pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Expanded(
+                    flex: 73,
+                    child: field(
+                      'Relative Name',
+                      'आफन्तको नाम',
+                      patient?.spouseOrFatherName?.trim() ?? '',
+                      minBoxes: 26,
+                      maxBoxes: 28,
+                      boxSize: 12.0,
+                    ),
+                  ),
+                  pw.SizedBox(width: 6),
+                  pw.Expanded(
+                    flex: 27,
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.SizedBox(
+                          height: 12.5,
+                          child: pw.Row(
+                            crossAxisAlignment: pw.CrossAxisAlignment.center,
+                            children: [
+                              pw.Text(
+                                'Relation: ',
+                                style: pw.TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: dark,
+                                ),
+                              ),
+                              ne('नाता', size: 8.0, color: 0xFF1E293B),
+                            ],
+                          ),
+                        ),
+                        pw.SizedBox(height: 2.5),
+                        pw.Row(
+                          children: [
+                            cb(
+                              'Husband / श्रीमान्',
+                              (patient?.relationshipType ?? '')
+                                  .toLowerCase()
+                                  .contains('husband'),
+                              bottom: 0,
+                              boxSize: 10.5,
+                              fontSize: 8.0,
+                            ),
+                            pw.SizedBox(width: 2),
+                            cb(
+                              'Father / बुबा',
+                              (patient?.relationshipType ?? '')
+                                  .toLowerCase()
+                                  .contains('father'),
+                              bottom: 0,
+                              boxSize: 10.5,
+                              fontSize: 8.0,
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -9059,53 +9046,11 @@ class PdfReportService {
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  // Page 2 Header Strip
+                  // Page 2 Top Token Strip (no logo/heading/subtitle; keep Token + P2 alignment)
                   pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.end,
                     crossAxisAlignment: pw.CrossAxisAlignment.center,
                     children: [
-                      if (logo != null)
-                        pw.Padding(
-                          padding: const pw.EdgeInsets.only(right: 8),
-                          child: pw.Image(logo, width: 32, height: 32),
-                        ),
-                      pw.Expanded(
-                        child: pw.Column(
-                          crossAxisAlignment: pw.CrossAxisAlignment.start,
-                          children: [
-                            pw.Text(
-                              sanitizeText(organizationName.toUpperCase()),
-                              style: pw.TextStyle(
-                                fontSize: 12.0,
-                                fontWeight: pw.FontWeight.bold,
-                                color: primary,
-                              ),
-                            ),
-                            pw.Text(
-                              'CLINICAL ASSESSMENT & EXAMINATION — PAGE 2 (BACK)',
-                              style: pw.TextStyle(
-                                fontSize: 9.0,
-                                fontWeight: pw.FontWeight.bold,
-                                color: dark,
-                              ),
-                            ),
-                            if (camp != null)
-                              pw.Text(
-                                'Stations 2 - 6 | Camp: ${sanitizeText(camp.name)} (${camp.campCode})',
-                                style: pw.TextStyle(
-                                  fontSize: 7.8,
-                                  color: inkMuted,
-                                ),
-                              )
-                            else
-                              ne(
-                                'Stations 2 - 6 | Universal Clinical Intake & Examination Form (सार्वभौमिक फाराम)',
-                                size: 7.8,
-                                color: 0xFF334155,
-                              ),
-                          ],
-                        ),
-                      ),
-                      pw.SizedBox(width: 6),
                       if (hasPatient)
                         pw.Column(
                           crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -9279,17 +9224,17 @@ class PdfReportService {
                         ),
                     ],
                   ),
-                  pw.SizedBox(height: 4.5),
+                  pw.SizedBox(height: 6.5),
                   station2,
-                  pw.SizedBox(height: 4.5),
+                  pw.SizedBox(height: 7.0),
                   station3,
-                  pw.SizedBox(height: 4.5),
+                  pw.SizedBox(height: 7.0),
                   station4,
-                  pw.SizedBox(height: 4.5),
+                  pw.SizedBox(height: 7.0),
                   station5,
-                  pw.SizedBox(height: 4.5),
+                  pw.SizedBox(height: 7.0),
                   station6,
-                  pw.SizedBox(height: 4.5),
+                  pw.SizedBox(height: 7.0),
                   signaturesBlock,
                 ],
               ),
