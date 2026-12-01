@@ -633,12 +633,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     }
 
     for (final camp in relevantCamps) {
-      if (camp.doctorNames.isNotEmpty) {
-        for (final d in camp.doctorNames) {
-          addDoctorRaw(d);
+      if (camp.showDoctorOnForms) {
+        if (camp.doctorNames.isNotEmpty) {
+          for (final d in camp.doctorNames) {
+            addDoctorRaw(d);
+          }
+        } else if (camp.doctorName.trim().isNotEmpty) {
+          addDoctorRaw(camp.doctorName);
         }
-      } else if (camp.doctorName.trim().isNotEmpty) {
-        addDoctorRaw(camp.doctorName);
       }
     }
     final docSummary = reportState.unfilteredSummary ?? reportState.summary;

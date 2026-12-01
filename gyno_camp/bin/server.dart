@@ -411,7 +411,8 @@ class GynoCampSyncServer {
       await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS province TEXT DEFAULT \'Bagmati\';');
       await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS doctor_name TEXT DEFAULT \'\';');
       await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS doctor_names TEXT DEFAULT \'\';');
-      await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS show_doctor_on_forms INTEGER DEFAULT 1;');
+      await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS show_doctor_on_forms INTEGER DEFAULT 0;');
+      await _connection!.execute('ALTER TABLE camps ALTER COLUMN show_doctor_on_forms SET DEFAULT 0;');
       await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS nurse_names TEXT DEFAULT \'\';');
       await _connection!.execute('ALTER TABLE camps ADD COLUMN IF NOT EXISTS show_nurse_on_forms INTEGER DEFAULT 0;');
       await _connection!.execute('ALTER TABLE camps ALTER COLUMN show_nurse_on_forms SET DEFAULT 0;');
@@ -431,6 +432,17 @@ class GynoCampSyncServer {
         );
         await _connection!.execute(
           "INSERT INTO app_metadata (key, value, updated_at) VALUES ('nurse_default_off_migrated_v1', 'true', NOW()::text) ON CONFLICT (key) DO NOTHING;",
+        );
+      }
+      final doctorMigRows = await _connection!.execute(
+        "SELECT value FROM app_metadata WHERE key = 'doctor_default_off_migrated_v1' LIMIT 1;",
+      );
+      if (doctorMigRows.isEmpty) {
+        await _connection!.execute(
+          "UPDATE camps SET show_doctor_on_forms = 0 WHERE (doctor_names IS NULL OR TRIM(doctor_names) = '') AND (doctor_name IS NULL OR TRIM(doctor_name) = '') AND show_doctor_on_forms = 1;",
+        );
+        await _connection!.execute(
+          "INSERT INTO app_metadata (key, value, updated_at) VALUES ('doctor_default_off_migrated_v1', 'true', NOW()::text) ON CONFLICT (key) DO NOTHING;",
         );
       }
       await _connection!.execute('''
@@ -1042,7 +1054,11 @@ class GynoCampSyncServer {
               'doctor_names': map['doctor_names'] ?? '',
               'show_doctor_on_forms': (map['show_doctor_on_forms'] is bool)
                   ? (map['show_doctor_on_forms'] == true ? 1 : 0)
-                  : (map['show_doctor_on_forms'] ?? 1),
+                  : (map['show_doctor_on_forms'] ??
+                      (((map['doctor_names']?.toString().trim().isNotEmpty ?? false) ||
+                              (map['doctor_name']?.toString().trim().isNotEmpty ?? false))
+                          ? 1
+                          : 0)),
               'nurse_names': map['nurse_names'] ?? '',
               'show_nurse_on_forms': (map['show_nurse_on_forms'] is bool)
                   ? (map['show_nurse_on_forms'] == true ? 1 : 0)
@@ -1696,9 +1712,18 @@ class GynoCampSyncServer {
             'province': row[16] ?? 'Bagmati',
             'doctor_name': row[17] ?? '',
             'doctor_names': row[18] ?? '',
-            'show_doctor_on_forms': row[19] is int ? row[19] : (row[19] == false ? 0 : 1),
+            'show_doctor_on_forms': row[19] is int
+                ? row[19]
+                : (row[19] == true
+                    ? 1
+                    : (row[19] == false
+                        ? 0
+                        : (((row[18]?.toString().trim().isNotEmpty ?? false) ||
+                                (row[17]?.toString().trim().isNotEmpty ?? false))
+                            ? 1
+                            : 0))),
             'nurse_names': row[20] ?? '',
-            'show_nurse_on_forms': row[21] is int ? row[21] : (row[21] == false ? 0 : 1),
+            'show_nurse_on_forms': row[21] is int ? row[21] : (row[21] == true ? 1 : 0),
           });
         }
 
@@ -2073,9 +2098,18 @@ class GynoCampSyncServer {
             'province': row[16] ?? 'Bagmati',
             'doctor_name': row[17] ?? '',
             'doctor_names': row[18] ?? '',
-            'show_doctor_on_forms': row[19] is int ? row[19] : (row[19] == false ? 0 : 1),
+            'show_doctor_on_forms': row[19] is int
+                ? row[19]
+                : (row[19] == true
+                    ? 1
+                    : (row[19] == false
+                        ? 0
+                        : (((row[18]?.toString().trim().isNotEmpty ?? false) ||
+                                (row[17]?.toString().trim().isNotEmpty ?? false))
+                            ? 1
+                            : 0))),
             'nurse_names': row[20] ?? '',
-            'show_nurse_on_forms': row[21] is int ? row[21] : (row[21] == false ? 0 : 1),
+            'show_nurse_on_forms': row[21] is int ? row[21] : (row[21] == true ? 1 : 0),
           });
         }
       } catch (e) {
@@ -2217,7 +2251,11 @@ class GynoCampSyncServer {
             'doctor_names': map['doctor_names'] ?? '',
             'show_doctor_on_forms': (map['show_doctor_on_forms'] is bool)
                 ? (map['show_doctor_on_forms'] == true ? 1 : 0)
-                : (map['show_doctor_on_forms'] ?? 1),
+                : (map['show_doctor_on_forms'] ??
+                    (((map['doctor_names']?.toString().trim().isNotEmpty ?? false) ||
+                            (map['doctor_name']?.toString().trim().isNotEmpty ?? false))
+                        ? 1
+                        : 0)),
             'nurse_names': map['nurse_names'] ?? '',
             'show_nurse_on_forms': (map['show_nurse_on_forms'] is bool)
                 ? (map['show_nurse_on_forms'] == true ? 1 : 0)

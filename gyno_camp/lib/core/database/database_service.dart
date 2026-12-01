@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Directory, Platform;
 
 import 'package:flutter/foundation.dart';
@@ -70,7 +71,7 @@ class DatabaseService {
         {'name': 'province', 'def': "province TEXT DEFAULT 'Bagmati'"},
         {'name': 'doctor_name', 'def': "doctor_name TEXT DEFAULT ''"},
         {'name': 'doctor_names', 'def': "doctor_names TEXT DEFAULT ''"},
-        {'name': 'show_doctor_on_forms', 'def': 'show_doctor_on_forms INTEGER DEFAULT 1'},
+        {'name': 'show_doctor_on_forms', 'def': 'show_doctor_on_forms INTEGER DEFAULT 0'},
         {'name': 'nurse_names', 'def': "nurse_names TEXT DEFAULT ''"},
         {'name': 'show_nurse_on_forms', 'def': 'show_nurse_on_forms INTEGER DEFAULT 0'},
       ],
@@ -178,6 +179,63 @@ class DatabaseService {
           DatabaseTables.tableMetadata,
           {
             'key': 'nurse_default_off_migrated_v1',
+            'value': 'true',
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    } catch (_) {}
+
+    // One-time migration: turn show_doctor_on_forms OFF by default for existing camps that have no doctors assigned
+    try {
+      final migratedDocRows = await db.query(
+        DatabaseTables.tableMetadata,
+        where: 'key = ?',
+        whereArgs: ['doctor_default_off_migrated_v1'],
+        limit: 1,
+      );
+      if (migratedDocRows.isEmpty) {
+        await db.rawUpdate(
+          "UPDATE ${DatabaseTables.tableCamps} SET show_doctor_on_forms = 0 WHERE (doctor_names IS NULL OR TRIM(doctor_names) = '') AND (doctor_name IS NULL OR TRIM(doctor_name) = '')",
+        );
+        // Also normalize any stored sticky default roster that had showDoctorOnForms: true with no doctors assigned
+        try {
+          final rosterRows = await db.query(
+            DatabaseTables.tableMetadata,
+            columns: ['value'],
+            where: 'key = ?',
+            whereArgs: [DatabaseTables.metaKeyDefaultCampRoster],
+            limit: 1,
+          );
+          if (rosterRows.isNotEmpty) {
+            final rawJson = rosterRows.first['value'] as String?;
+            if (rawJson != null && rawJson.trim().isNotEmpty) {
+              final decoded = jsonDecode(rawJson);
+              if (decoded is Map<String, dynamic>) {
+                final rawDocs = decoded['doctorNames'];
+                final hasDocs = rawDocs is List &&
+                    rawDocs.any((d) => d.toString().trim().isNotEmpty);
+                if (!hasDocs && decoded['showDoctorOnForms'] == true) {
+                  decoded['showDoctorOnForms'] = false;
+                  await db.insert(
+                    DatabaseTables.tableMetadata,
+                    {
+                      'key': DatabaseTables.metaKeyDefaultCampRoster,
+                      'value': jsonEncode(decoded),
+                      'updated_at': DateTime.now().toUtc().toIso8601String(),
+                    },
+                    conflictAlgorithm: ConflictAlgorithm.replace,
+                  );
+                }
+              }
+            }
+          }
+        } catch (_) {}
+        await db.insert(
+          DatabaseTables.tableMetadata,
+          {
+            'key': 'doctor_default_off_migrated_v1',
             'value': 'true',
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           },

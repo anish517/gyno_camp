@@ -74,6 +74,7 @@ class DatabaseTables {
       organization_name TEXT DEFAULT 'Community Health Outreach Mission',
       doctor_name TEXT DEFAULT '',
       doctor_names TEXT DEFAULT '',
+      show_doctor_on_forms INTEGER DEFAULT 0,
       nurse_names TEXT DEFAULT '',
       show_nurse_on_forms INTEGER DEFAULT 0,
       created_at TEXT NOT NULL,

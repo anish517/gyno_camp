@@ -168,6 +168,7 @@ class PostgresDatabaseService {
         organization_name TEXT DEFAULT 'Community Health Outreach Mission',
         doctor_name TEXT DEFAULT '',
         doctor_names TEXT DEFAULT '',
+        show_doctor_on_forms INTEGER DEFAULT 0,
         nurse_names TEXT DEFAULT '',
         show_nurse_on_forms INTEGER DEFAULT 0,
         created_at TEXT NOT NULL,
@@ -270,7 +271,7 @@ class PostgresDatabaseService {
       await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS province TEXT DEFAULT 'Bagmati';");
       await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS doctor_name TEXT DEFAULT '';");
       await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS doctor_names TEXT DEFAULT '';");
-      await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS show_doctor_on_forms INTEGER DEFAULT 1;");
+      await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS show_doctor_on_forms INTEGER DEFAULT 0;");
       await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS nurse_names TEXT DEFAULT '';");
       await conn.execute("ALTER TABLE camps ADD COLUMN IF NOT EXISTS show_nurse_on_forms INTEGER DEFAULT 0;");
       await conn.execute("ALTER TABLE patients ADD COLUMN IF NOT EXISTS province TEXT DEFAULT 'Bagmati';");
@@ -467,7 +468,12 @@ class PostgresDatabaseService {
             'organization_name': c['organization_name']?.toString(),
             'doctor_name': c['doctor_name']?.toString() ?? '',
             'doctor_names': c['doctor_names']?.toString() ?? '',
-            'show_doctor_on_forms': (c['show_doctor_on_forms'] is int ? c['show_doctor_on_forms'] : 1),
+            'show_doctor_on_forms': (c['show_doctor_on_forms'] is int
+                ? c['show_doctor_on_forms']
+                : (((c['doctor_names']?.toString().trim().isNotEmpty ?? false) ||
+                        (c['doctor_name']?.toString().trim().isNotEmpty ?? false))
+                    ? 1
+                    : 0)),
             'nurse_names': c['nurse_names']?.toString() ?? '',
             'show_nurse_on_forms': (c['show_nurse_on_forms'] is int
                 ? c['show_nurse_on_forms']
