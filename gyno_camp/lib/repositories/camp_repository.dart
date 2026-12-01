@@ -30,7 +30,17 @@ abstract class IDefaultCampRosterRepository {
   Future<void> saveDefaultCampRoster(DefaultCampRoster roster);
 }
 
-class CampRepository implements ICampRepository, IDefaultCampRosterRepository {
+/// Optional capability implemented by repositories that manage a dedicated
+/// auto-incrementing camp code sequence starting at 1.
+abstract class ICampCodeSequenceRepository {
+  Future<String> getNextCampCode();
+}
+
+class CampRepository
+    implements
+        ICampRepository,
+        IDefaultCampRosterRepository,
+        ICampCodeSequenceRepository {
   final DatabaseService _databaseService;
   final AuditRepository _auditRepository;
   final bool enableCentralSync;
@@ -100,6 +110,76 @@ class CampRepository implements ICampRepository, IDefaultCampRosterRepository {
   Future<void> saveDefaultCampRoster(DefaultCampRoster roster) async {
     final db = await _databaseService.database;
     await _writeStoredDefaultRoster(db, roster);
+  }
+
+  /// Pure helper computing the next unused plain numeric camp code starting at
+  /// [startFrom] (minimum 1), skipping any code already present in [existingCampCodes].
+  /// High legacy/test codes (e.g. '34567') are ignored until reached sequentially.
+  static String computeNextAutoCampCode({
+    required int startFrom,
+    required Iterable<String> existingCampCodes,
+  }) {
+    final usedLower = existingCampCodes
+        .map((c) => c.trim().toLowerCase())
+        .where((c) => c.isNotEmpty)
+        .toSet();
+    int candidate = startFrom < 1 ? 1 : startFrom;
+    while (usedLower.contains(candidate.toString())) {
+      candidate++;
+    }
+    return candidate.toString();
+  }
+
+  Future<int> _readStoredNextCampCodeSeq(DatabaseExecutor db) async {
+    try {
+      final rows = await db.query(
+        DatabaseTables.tableMetadata,
+        columns: ['value'],
+        where: 'key = ?',
+        whereArgs: [DatabaseTables.metaKeyNextCampCodeSeq],
+        limit: 1,
+      );
+      if (rows.isEmpty) return 1;
+      final parsed = int.tryParse((rows.first['value'] as String? ?? '').trim());
+      return (parsed != null && parsed >= 1) ? parsed : 1;
+    } catch (e) {
+      debugPrint('[CampRepo] Read next camp code seq error: $e');
+      return 1;
+    }
+  }
+
+  Future<void> _writeStoredNextCampCodeSeq(DatabaseExecutor db, int nextSeq) async {
+    final normalized = nextSeq < 1 ? 1 : nextSeq;
+    try {
+      await db.insert(
+        DatabaseTables.tableMetadata,
+        {
+          'key': DatabaseTables.metaKeyNextCampCodeSeq,
+          'value': normalized.toString(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      debugPrint('[CampRepo] Write next camp code seq error: $e');
+    }
+  }
+
+  @override
+  Future<String> getNextCampCode() async {
+    final db = await _databaseService.database;
+    final storedNext = await _readStoredNextCampCodeSeq(db);
+    final rows = await db.query(
+      DatabaseTables.tableCamps,
+      columns: ['camp_code'],
+    );
+    final existingCodes = rows
+        .map((r) => (r['camp_code'] as String? ?? '').trim())
+        .where((c) => c.isNotEmpty);
+    return computeNextAutoCampCode(
+      startFrom: storedNext,
+      existingCampCodes: existingCodes,
+    );
   }
 
   /// Synchronizes `users.assigned_camp_ids` in SQLite (and broadcasts updated
@@ -430,7 +510,41 @@ class CampRepository implements ICampRepository, IDefaultCampRosterRepository {
     final db = await _databaseService.database;
     final campId = camp.id.isEmpty ? 'camp-${_uuid.v4().substring(0, 8)}' : camp.id;
     final now = DateTime.now().toUtc();
-    final newCamp = camp.copyWith(id: campId, createdAt: now, updatedAt: now);
+
+    final existingRows = await db.query(
+      DatabaseTables.tableCamps,
+      columns: ['id', 'camp_code'],
+    );
+    final existingCodes = existingRows
+        .map((r) => (r['camp_code'] as String? ?? '').trim())
+        .where((c) => c.isNotEmpty)
+        .toList();
+    final storedNext = await _readStoredNextCampCodeSeq(db);
+
+    final trimmedInputCode = camp.campCode.trim().toUpperCase();
+    final effectiveCampCode = trimmedInputCode.isNotEmpty
+        ? trimmedInputCode
+        : computeNextAutoCampCode(
+            startFrom: storedNext,
+            existingCampCodes: existingCodes,
+          );
+
+    // Guard against overwriting another camp when a duplicate camp_code is submitted
+    final hasDuplicateCode = existingRows.any((r) {
+      final rowId = (r['id'] as String? ?? '').trim();
+      final rowCode = (r['camp_code'] as String? ?? '').trim().toLowerCase();
+      return rowId != campId && rowCode == effectiveCampCode.toLowerCase();
+    });
+    if (hasDuplicateCode) {
+      throw Exception('Camp Code "$effectiveCampCode" is already in use by another camp.');
+    }
+
+    final newCamp = camp.copyWith(
+      id: campId,
+      campCode: effectiveCampCode,
+      createdAt: now,
+      updatedAt: now,
+    );
 
     // Remove from deleted_camp_ids tombstone if re-created
     await _removeDeletedCampId(db, campId);
@@ -440,6 +554,19 @@ class CampRepository implements ICampRepository, IDefaultCampRosterRepository {
       newCamp.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+
+    // Advance the dedicated auto-increment sequence past contiguous occupied numbers
+    // starting at storedNext (keeps high manual codes like '34567' from jumping the counter).
+    final updatedCodes = <String>[...existingCodes, newCamp.campCode];
+    final nextAvailable = int.parse(
+      computeNextAutoCampCode(
+        startFrom: storedNext,
+        existingCampCodes: updatedCodes,
+      ),
+    );
+    if (nextAvailable != storedNext) {
+      await _writeStoredNextCampCodeSeq(db, nextAvailable);
+    }
 
     // Update sticky default roster for subsequent camps
     final existingDefault = await _readStoredDefaultRoster(db);

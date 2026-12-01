@@ -10,6 +10,7 @@ class CampState {
   final CampModel? activeCamp; // Current open camp for data entry
   final CampModel? selectedCamp;
   final DefaultCampRoster? defaultRoster;
+  final String? nextAutoCampCode;
   final bool isLoading;
   final String? errorMessage;
 
@@ -18,6 +19,7 @@ class CampState {
     this.activeCamp,
     this.selectedCamp,
     this.defaultRoster,
+    this.nextAutoCampCode,
     this.isLoading = false,
     this.errorMessage,
   });
@@ -29,11 +31,22 @@ class CampState {
   DefaultCampRoster? get effectiveDefaultRoster =>
       defaultRoster ?? DefaultCampRoster.deriveFromCamps(camps);
 
+  /// Resolves the next auto-increment camp code (starting at 1), honoring the
+  /// dedicated persisted counter when loaded and skipping any occupied code.
+  String get effectiveNextCampCode {
+    final startFrom = int.tryParse((nextAutoCampCode ?? '').trim()) ?? 1;
+    return CampRepository.computeNextAutoCampCode(
+      startFrom: startFrom,
+      existingCampCodes: camps.map((c) => c.campCode),
+    );
+  }
+
   CampState copyWith({
     List<CampModel>? camps,
     CampModel? activeCamp,
     CampModel? selectedCamp,
     DefaultCampRoster? defaultRoster,
+    String? nextAutoCampCode,
     bool? isLoading,
     String? errorMessage,
     bool clearActiveCamp = false,
@@ -44,6 +57,7 @@ class CampState {
       activeCamp: clearActiveCamp ? null : (activeCamp ?? this.activeCamp),
       selectedCamp: selectedCamp ?? this.selectedCamp,
       defaultRoster: defaultRoster ?? this.defaultRoster,
+      nextAutoCampCode: nextAutoCampCode ?? this.nextAutoCampCode,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -68,6 +82,17 @@ class CampViewModel extends StateNotifier<CampState> {
     return DefaultCampRoster.deriveFromCamps(camps);
   }
 
+  Future<String> _resolveNextCampCode(List<CampModel> camps) async {
+    final repo = _campRepository;
+    if (repo is ICampCodeSequenceRepository) {
+      return await (repo as ICampCodeSequenceRepository).getNextCampCode();
+    }
+    return CampRepository.computeNextAutoCampCode(
+      startFrom: 1,
+      existingCampCodes: camps.map((c) => c.campCode),
+    );
+  }
+
   Future<void> loadCamps({bool silent = false}) async {
     if (!silent) {
       state = state.copyWith(isLoading: true, clearError: true);
@@ -75,6 +100,7 @@ class CampViewModel extends StateNotifier<CampState> {
     try {
       final camps = await _campRepository.getAllCamps();
       final resolvedDefaultRoster = await _resolveDefaultRoster(camps);
+      final resolvedNextCampCode = await _resolveNextCampCode(camps);
 
       // ── Active camp resolution (stable across syncs) ───────────────────
       // Priority 1: the camp the user explicitly chose (saved in session).
@@ -114,6 +140,7 @@ class CampViewModel extends StateNotifier<CampState> {
         activeCamp: active,
         clearActiveCamp: active == null,
         defaultRoster: resolvedDefaultRoster,
+        nextAutoCampCode: resolvedNextCampCode,
         selectedCamp: state.selectedCamp != null
             ? camps.firstWhere((c) => c.id == state.selectedCamp!.id, orElse: () => active ?? (camps.isNotEmpty ? camps.first : state.selectedCamp!))
             : (active ?? (camps.isNotEmpty ? camps.first : null)),
