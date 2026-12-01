@@ -494,20 +494,36 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
   }) {
     final hasSearchText =
         _searchController.text.isNotEmpty || patientState.searchQuery.isNotEmpty;
+
+    void submitSearch() {
+      vm.search(
+        isAllCamps ? 'all' : effectiveCampId,
+        _searchController.text.trim(),
+        allowedCampIds: _resolveAllowedCampIds(),
+      );
+      FocusScope.of(context).unfocus();
+    }
+
     final searchField = TextField(
       key: const ValueKey('patient_list_search_field'),
       controller: _searchController,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
-        hintText: 'Search by Patient ID, Name, Phone, Guardian, Ward…',
+        hintText: isWide
+            ? 'Search by Patient ID, Name, Phone, Guardian, Ward…'
+            : 'Search ID, Name, Phone, Ward…',
         hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
         prefixIcon: const Padding(
           padding: EdgeInsets.only(left: 14, right: 10),
           child: Icon(Icons.search_rounded, color: AppTheme.primaryTeal, size: 20),
         ),
         prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
-        suffixIcon: hasSearchText
-            ? IconButton(
+        suffixIcon: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasSearchText)
+              IconButton(
+                key: const ValueKey('patient_list_clear_search_btn'),
                 icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF94A3B8)),
                 tooltip: 'Clear Search',
                 onPressed: () {
@@ -519,8 +535,30 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                     allowedCampIds: _resolveAllowedCampIds(),
                   );
                 },
-              )
-            : null,
+              ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('patient_list_submit_search_btn'),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: AppTheme.primaryTeal.withValues(alpha: 0.12),
+                  foregroundColor: AppTheme.primaryTeal,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                icon: const Icon(Icons.search_rounded, size: 16),
+                label: const Text(
+                  'Search',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                onPressed: submitSearch,
+              ),
+            ),
+          ],
+        ),
         filled: true,
         fillColor: const Color(0xFFF8FAFC),
         contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
@@ -538,21 +576,9 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         ),
       ),
       onChanged: (val) {
-        setState(() {}); // keeps clear (✕) button visibility reactive
-        vm.search(
-          isAllCamps ? 'all' : effectiveCampId,
-          val,
-          allowedCampIds: _resolveAllowedCampIds(),
-        );
+        setState(() {}); // keeps clear (✕) button visibility reactive without filtering per keystroke
       },
-      onSubmitted: (val) {
-        vm.search(
-          isAllCamps ? 'all' : effectiveCampId,
-          val.trim(),
-          allowedCampIds: _resolveAllowedCampIds(),
-        );
-        FocusScope.of(context).unfocus();
-      },
+      onSubmitted: (_) => submitSearch(),
     );
 
     final filterButton = OutlinedButton.icon(

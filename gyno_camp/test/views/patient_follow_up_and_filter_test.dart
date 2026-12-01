@@ -396,7 +396,7 @@ void main() {
       expect(find.textContaining('Surgical Referral (शल्यक्रिया सिफारिस)'), findsOneWidget);
     });
 
-    testWidgets('Live keystroke search, District pill removal, and blank OCR age/ward/married-husband labels render accurately', (tester) async {
+    testWidgets('Click/submit search, District pill removal, and blank OCR age/ward/married-husband labels render accurately', (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -472,15 +472,20 @@ void main() {
       expect(find.text("HUSBAND'S NAME"), findsNWidgets(2));
       expect(find.text("FATHER'S NAME"), findsNothing);
 
-      // Live keystroke search filters immediately WITHOUT pressing Enter
+      // Typing does NOT filter per keystroke; clicking Search (or pressing Enter) triggers search
       final searchField = find.byKey(const ValueKey('patient_list_search_field'));
       await tester.enterText(searchField, 'Kamala');
+      await tester.pumpAndSettle();
+      expect(find.text('Sunita Tamang'), findsOneWidget);
+      expect(find.text('Kamala Gurung'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('patient_list_submit_search_btn')));
       await tester.pumpAndSettle();
       expect(find.text('Kamala Gurung'), findsOneWidget);
       expect(find.text('Sunita Tamang'), findsNothing);
 
-      // Clear search restores both rows
-      await tester.enterText(searchField, '');
+      // Clear search (✕) restores both rows
+      await tester.tap(find.byKey(const ValueKey('patient_list_clear_search_btn')));
       await tester.pumpAndSettle();
       expect(find.text('Sunita Tamang'), findsOneWidget);
       expect(find.text('Kamala Gurung'), findsOneWidget);
