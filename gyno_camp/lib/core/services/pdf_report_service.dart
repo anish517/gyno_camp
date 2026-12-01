@@ -1711,8 +1711,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '1. PATIENT DEMOGRAPHICS',
               primaryColor,
-              date: NepaliLocalizationService.formatDualCalendarDate(patient.intakeDate),
-              dateLabel: 'Intake Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
@@ -1727,16 +1725,10 @@ class PdfReportService {
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
                       pw.Expanded(
+                        flex: 2,
                         child: _buildPdfField(
                           'Full Name',
                           patient.fullName,
-                          isBold: true,
-                        ),
-                      ),
-                      pw.Expanded(
-                        child: _buildPdfField(
-                          'Patient ID',
-                          patient.patientId,
                           isBold: true,
                         ),
                       ),
@@ -1781,7 +1773,7 @@ class PdfReportService {
                     children: [
                       pw.Expanded(
                         child: _buildPdfField(
-                          'Permanent Address',
+                          'Address',
                           () {
                             final parts = <String>[];
                             if (patient.ward.isNotEmpty) parts.add('Ward ${patient.ward}');
@@ -1815,8 +1807,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '2. ANAMNESIS',
               primaryColor,
-              date: visit?.anamnesisDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.anamnesisDate!) : null,
-              dateLabel: 'Anamnesis Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
@@ -1904,8 +1894,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '3. GYNECOLOGICAL EXAM',
               primaryColor,
-              date: visit?.examDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.examDate!) : null,
-              dateLabel: 'Exam Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
@@ -1996,8 +1984,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '4. LAB TEST',
               primaryColor,
-              date: visit?.labTestDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.labTestDate!) : null,
-              dateLabel: 'Lab Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
@@ -2092,8 +2078,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '5. POP STAGE',
               primaryColor,
-              date: visit?.conclusionDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.conclusionDate!) : null,
-              dateLabel: 'Conclusion Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
@@ -2155,8 +2139,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '6. TREATMENT DIAGNOSIS',
               primaryColor,
-              date: visit?.treatmentDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.treatmentDate!) : null,
-              dateLabel: 'Treatment Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
@@ -2212,8 +2194,6 @@ class PdfReportService {
             _buildPdfSectionHeader(
               '7. REFERRAL',
               primaryColor,
-              date: visit?.outtakeDate != null ? NepaliLocalizationService.formatDualCalendarDate(visit!.outtakeDate!) : null,
-              dateLabel: 'Outtake Date',
             ),
             pw.SizedBox(height: 2),
             pw.Container(
