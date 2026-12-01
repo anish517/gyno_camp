@@ -1352,6 +1352,95 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Tapping Delete Queued Scan asks for confirmation before deleting (Cancel keeps item, Delete Scan removes it)',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        final now = DateTime(2026, 12, 1, 10, 0);
+        final queuedItem = OfflineScanQueueItem(
+          id: 'offscan-del-confirm-1',
+          campId: 'camp-1',
+          campCode: '5',
+          hasPage1Blob: true,
+          hasPage2Blob: true,
+          patientTokenHint: '00042',
+          status: 'failed',
+          errorMessage: 'Form digitization timed out.',
+          createdByUserId: 'usr-1',
+          deviceId: 'dev-1',
+          createdAt: now,
+          updatedAt: now,
+        );
+
+        final repo = _MemoryArchiveOcrRepository([queuedItem]);
+        final container = ProviderContainer(
+          overrides: [
+            ocrRepositoryProvider.overrideWithValue(repo),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const FormScanView(),
+            ),
+          ),
+        );
+        await tester.pump();
+        container.read(ocrScanProvider.notifier).state = OcrScanState(
+          offlineQueue: [queuedItem],
+        );
+        await tester.pumpAndSettle();
+
+        final deleteBtn = find.byKey(
+          const ValueKey('delete_single_queue_btn_offscan-del-confirm-1'),
+        );
+        expect(deleteBtn, findsOneWidget);
+
+        // 1. Tap delete icon -> opens confirmation dialog, item NOT deleted yet
+        await tester.tap(deleteBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('delete_queued_scan_confirm_dialog')),
+          findsOneWidget,
+        );
+        expect(find.text('Delete Queued Offline Scan?'), findsOneWidget);
+        expect(repo.items.length, 1);
+
+        // 2. Tap Cancel -> dialog closes and item stays in queue
+        await tester.tap(
+          find.byKey(const ValueKey('delete_queued_scan_cancel_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('delete_queued_scan_confirm_dialog')),
+          findsNothing,
+        );
+        expect(find.text('Locally Stored Offline Scans (1)'), findsOneWidget);
+        expect(repo.items.length, 1);
+
+        // 3. Tap delete icon again -> tap Delete Scan -> item is permanently removed
+        await tester.tap(deleteBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('delete_queued_scan_confirm_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Locally Stored Offline Scans (1)'), findsNothing);
+        expect(repo.items, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 
