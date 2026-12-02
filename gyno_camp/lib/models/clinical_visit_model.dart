@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../core/constants/clinical_constants.dart';
 import '../core/utils/nepali_date_helper.dart';
+import 'doctor_profile.dart';
 import 'nurse_profile.dart';
 import 'patient_model.dart';
 
@@ -221,18 +222,105 @@ class ClinicalVisitModel {
 
   String get formattedPessarySize => ClinicalConstants.formatPessarySize(pessarySize);
 
+  static String _encodeListColumn(List<String> items) {
+    final cleaned = items.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (cleaned.isEmpty) return '';
+    if (cleaned.any((e) => e.contains(',') || e.startsWith('['))) {
+      return jsonEncode(cleaned);
+    }
+    return cleaned.join(',');
+  }
+
+  static List<String> _decodeListColumn(dynamic raw, {List<String> Function(String)? splitter}) {
+    if (raw == null) return [];
+    if (raw is List) {
+      return raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+    }
+    final str = raw.toString().trim();
+    if (str.isEmpty) return [];
+    if (str.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(str);
+        if (decoded is List) {
+          return decoded.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+        }
+      } catch (_) {}
+    }
+    final parts = splitter != null ? splitter(str) : str.split(',');
+    return parts.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  }
+
+  /// True when this visit contains at least one recorded clinical finding
+  /// (Stations 1–6 or clinician attribution), distinguishing genuine clinical
+  /// visits from blank/demographics-only placeholders.
+  bool get hasAnyClinicalData {
+    if (deliveries != null || livingChildren != null || abortions != null) return true;
+    final complaintsList = anamnesisComplaints['clinicalComplaints'];
+    if (complaintsList is List && complaintsList.any((e) => e.toString().trim().isNotEmpty)) {
+      return true;
+    }
+    for (final entry in anamnesisComplaints.entries) {
+      if (entry.key == 'clinicalComplaints' || entry.key == 'complaintsDuration') continue;
+      if (entry.value is Map && ClinicalConstants.hasMeaningfulComplaintDetail(entry.value as Map)) {
+        return true;
+      }
+    }
+    return hasStation2To6ClinicalData;
+  }
+
+  /// True when this visit contains actual Page 2 (Stations 2–6) clinical assessment data.
+  bool get hasStation2To6ClinicalData {
+    bool hasStr(String? s) => s != null && s.trim().isNotEmpty;
+    return uterusInside != null ||
+        hasStr(vulvaRemarks) ||
+        hasStr(vaginaRemarks) ||
+        hasStr(cervixRemarks) ||
+        hasStr(uterusRemarks) ||
+        hasStr(pelvicFloorTone) ||
+        popAnteriorStage != null ||
+        popMiddleStage != null ||
+        popPosteriorStage != null ||
+        highestPopStage != null ||
+        hasStr(urineTest) ||
+        hasStr(pregnancyTest) ||
+        systolicBp != null ||
+        diastolicBp != null ||
+        pulse != null ||
+        spo2 != null ||
+        glucose != null ||
+        hasStr(ecgNotes) ||
+        diagnoses.any((d) => d.trim().isNotEmpty) ||
+        counseling.any((c) => c.trim().isNotEmpty) ||
+        hasStr(pessaryType) ||
+        hasStr(pessarySize) ||
+        hasStr(surgicalReferral) ||
+        medications.any((m) => m.trim().isNotEmpty) ||
+        hasStr(customMedication) ||
+        followUpNeeded ||
+        hasStr(followUpDestination) ||
+        hasStr(outtakeNotes) ||
+        isFollowUp ||
+        hasStr(followUpNotes) ||
+        surgeryDone ||
+        hasStr(surgeryType) ||
+        hasStr(primaryDoctorName) ||
+        attendingDoctorNames.any((d) => d.trim().isNotEmpty) ||
+        hasStr(primaryNurseName) ||
+        attendingNurseNames.any((n) => n.trim().isNotEmpty);
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'id': id,
       'patient_id': patientId,
       'camp_id': campId,
-      'visit_date': visitDate.toIso8601String(),
-      'anamnesis_date': anamnesisDate?.toIso8601String(),
-      'exam_date': examDate?.toIso8601String(),
-      'lab_test_date': labTestDate?.toIso8601String(),
-      'conclusion_date': conclusionDate?.toIso8601String(),
-      'treatment_date': treatmentDate?.toIso8601String(),
-      'outtake_date': outtakeDate?.toIso8601String(),
+      'visit_date': NepaliDateHelper.formatCalendarDateForStorage(visitDate),
+      'anamnesis_date': anamnesisDate != null ? NepaliDateHelper.formatCalendarDateForStorage(anamnesisDate!) : null,
+      'exam_date': examDate != null ? NepaliDateHelper.formatCalendarDateForStorage(examDate!) : null,
+      'lab_test_date': labTestDate != null ? NepaliDateHelper.formatCalendarDateForStorage(labTestDate!) : null,
+      'conclusion_date': conclusionDate != null ? NepaliDateHelper.formatCalendarDateForStorage(conclusionDate!) : null,
+      'treatment_date': treatmentDate != null ? NepaliDateHelper.formatCalendarDateForStorage(treatmentDate!) : null,
+      'outtake_date': outtakeDate != null ? NepaliDateHelper.formatCalendarDateForStorage(outtakeDate!) : null,
       'deliveries': deliveries,
       'living_children': livingChildren,
       'abortions': abortions,
@@ -255,12 +343,12 @@ class ClinicalVisitModel {
       'spo2': spo2,
       'glucose': glucose,
       'ecg_notes': ecgNotes,
-      'diagnoses': diagnoses.join(','),
-      'counseling': counseling.join(','),
+      'diagnoses': _encodeListColumn(diagnoses),
+      'counseling': _encodeListColumn(counseling),
       'pessary_type': pessaryType,
       'pessary_size': pessarySize,
       'surgical_referral': surgicalReferral,
-      'medications': medications.join(','),
+      'medications': _encodeListColumn(medications),
       'custom_medication': customMedication,
       'treatment_level': PatientModel.normalizeTreatmentLevel(treatmentLevel),
       'follow_up_needed': followUpNeeded ? 1 : 0,
@@ -270,10 +358,10 @@ class ClinicalVisitModel {
       'follow_up_notes': followUpNotes,
       'surgery_done': surgeryDone ? 1 : 0,
       'surgery_type': surgeryType,
-      'attending_doctor_names': attendingDoctorNames.join(','),
-      'primary_doctor_name': primaryDoctorName,
-      'attending_nurse_names': attendingNurseNames.join(','),
-      'primary_nurse_name': primaryNurseName,
+      'attending_doctor_names': _encodeListColumn(attendingDoctorNames),
+      'primary_doctor_name': (primaryDoctorName?.trim().isNotEmpty == true) ? primaryDoctorName!.trim() : null,
+      'attending_nurse_names': _encodeListColumn(attendingNurseNames),
+      'primary_nurse_name': (primaryNurseName?.trim().isNotEmpty == true) ? primaryNurseName!.trim() : null,
       'created_at': createdAt.toUtc().toIso8601String(),
       'updated_at': updatedAt?.toUtc().toIso8601String(),
       'created_by_user_id': createdByUserId,
@@ -329,18 +417,12 @@ class ClinicalVisitModel {
       spo2: map['spo2'] as int?,
       glucose: map['glucose'] as int?,
       ecgNotes: map['ecg_notes'] as String?,
-      diagnoses: map['diagnoses'] != null && (map['diagnoses'] as String).isNotEmpty
-          ? (map['diagnoses'] as String).split(',')
-          : [],
-      counseling: map['counseling'] != null && (map['counseling'] as String).isNotEmpty
-          ? (map['counseling'] as String).split(',')
-          : [],
+      diagnoses: _decodeListColumn(map['diagnoses']),
+      counseling: _decodeListColumn(map['counseling']),
       pessaryType: map['pessary_type'] as String?,
       pessarySize: map['pessary_size'] as String?,
       surgicalReferral: map['surgical_referral'] as String?,
-      medications: map['medications'] != null && (map['medications'] as String).isNotEmpty
-          ? (map['medications'] as String).split(',')
-          : [],
+      medications: _decodeListColumn(map['medications']),
       customMedication: map['custom_medication'] as String?,
       treatmentLevel: PatientModel.normalizeTreatmentLevel(map['treatment_level'] as String?),
       followUpNeeded: (map['follow_up_needed'] is int)
@@ -356,14 +438,24 @@ class ClinicalVisitModel {
           ? (map['surgery_done'] as int) == 1
           : (map['surgery_done'] as bool? ?? false),
       surgeryType: map['surgery_type'] as String?,
-      attendingDoctorNames: map['attending_doctor_names'] != null && (map['attending_doctor_names'] as String).isNotEmpty
-          ? (map['attending_doctor_names'] as String).split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
-          : (map['primary_doctor_name'] != null && (map['primary_doctor_name'] as String).isNotEmpty ? [(map['primary_doctor_name'] as String).trim()] : const []),
-      primaryDoctorName: map['primary_doctor_name'] as String?,
-      attendingNurseNames: map['attending_nurse_names'] != null && (map['attending_nurse_names'] as String).isNotEmpty
-          ? NurseProfile.splitList(map['attending_nurse_names'] as String).map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
-          : (map['primary_nurse_name'] != null && (map['primary_nurse_name'] as String).isNotEmpty ? [(map['primary_nurse_name'] as String).trim()] : const []),
-      primaryNurseName: map['primary_nurse_name'] as String?,
+      attendingDoctorNames: () {
+        final list = _decodeListColumn(map['attending_doctor_names'], splitter: DoctorProfile.splitList);
+        if (list.isNotEmpty) return list;
+        final prim = (map['primary_doctor_name'] as String?)?.trim() ?? '';
+        return prim.isNotEmpty ? [prim] : const <String>[];
+      }(),
+      primaryDoctorName: (map['primary_doctor_name'] as String?)?.trim().isNotEmpty == true
+          ? (map['primary_doctor_name'] as String).trim()
+          : null,
+      attendingNurseNames: () {
+        final list = _decodeListColumn(map['attending_nurse_names'], splitter: NurseProfile.splitList);
+        if (list.isNotEmpty) return list;
+        final prim = (map['primary_nurse_name'] as String?)?.trim() ?? '';
+        return prim.isNotEmpty ? [prim] : const <String>[];
+      }(),
+      primaryNurseName: (map['primary_nurse_name'] as String?)?.trim().isNotEmpty == true
+          ? (map['primary_nurse_name'] as String).trim()
+          : null,
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ?? DateTime.now(),
       updatedAt: map['updated_at'] != null ? DateTime.tryParse(map['updated_at'] as String) : null,
       createdByUserId: map['created_by_user_id'] as String? ?? '',
@@ -437,8 +529,10 @@ class ClinicalVisitModel {
     String? surgeryType,
     List<String>? attendingDoctorNames,
     String? primaryDoctorName,
+    bool clearPrimaryDoctorName = false,
     List<String>? attendingNurseNames,
     String? primaryNurseName,
+    bool clearPrimaryNurseName = false,
     DateTime? createdAt,
     DateTime? updatedAt,
     String? createdByUserId,
@@ -494,9 +588,9 @@ class ClinicalVisitModel {
       surgeryDone: surgeryDone ?? this.surgeryDone,
       surgeryType: surgeryType ?? this.surgeryType,
       attendingDoctorNames: attendingDoctorNames ?? this.attendingDoctorNames,
-      primaryDoctorName: primaryDoctorName ?? this.primaryDoctorName,
+      primaryDoctorName: clearPrimaryDoctorName ? null : (primaryDoctorName ?? this.primaryDoctorName),
       attendingNurseNames: attendingNurseNames ?? this.attendingNurseNames,
-      primaryNurseName: primaryNurseName ?? this.primaryNurseName,
+      primaryNurseName: clearPrimaryNurseName ? null : (primaryNurseName ?? this.primaryNurseName),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       createdByUserId: createdByUserId ?? this.createdByUserId,

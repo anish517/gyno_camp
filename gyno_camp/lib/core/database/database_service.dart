@@ -20,6 +20,9 @@ class DatabaseService {
 
   Database? _db;
 
+  /// True once the SQLite database connection has been opened (or injected for tests).
+  bool get hasOpenDatabase => _db != null;
+
   /// Allows setting an external database (e.g. sqflite_common_ffi in-memory DB for unit testing)
   void setDatabaseForTesting(Database db) {
     _db = db;

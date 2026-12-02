@@ -67,6 +67,9 @@ class ReportingState {
 
 class ReportingViewModel extends StateNotifier<ReportingState> {
   final IReportingRepository reportingRepository;
+  List<String>? _lastAllowedCampIds;
+  DateTime? _lastStartDate;
+  DateTime? _lastEndDate;
 
   ReportingViewModel({required this.reportingRepository})
       : super(const ReportingState());
@@ -86,6 +89,10 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
     String? visitReasonFilter,
     String? treatmentLevelFilter,
   }) async {
+    _lastAllowedCampIds = allowedCampIds;
+    final dateRangeChanged = startDate != _lastStartDate || endDate != _lastEndDate;
+    _lastStartDate = startDate;
+    _lastEndDate = endDate;
     state = state.copyWith(isLoading: true, clearFeedback: true);
     try {
       final res = await reportingRepository.getCampSummary(
@@ -117,7 +124,12 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
           (treatmentLevelFilter != null && treatmentLevelFilter.isNotEmpty && treatmentLevelFilter != 'all');
 
       CampReportSummaryModel? newUnfiltered = state.unfilteredSummary;
-      if (!hasFilters || state.selectedCampId != campId || newUnfiltered == null || startDate != null || endDate != null) {
+      if (!hasFilters ||
+          state.selectedCampId != campId ||
+          newUnfiltered == null ||
+          dateRangeChanged ||
+          startDate != null ||
+          endDate != null) {
         if (!hasFilters) {
           newUnfiltered = res;
         } else {
@@ -155,7 +167,10 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
     String? targetDirectoryPath,
   }) async {
     if (state.summary == null) {
-      await loadSummary(campId: state.selectedCampId);
+      await loadSummary(
+        campId: state.selectedCampId,
+        allowedCampIds: _lastAllowedCampIds,
+      );
     }
     if (state.summary == null) return null;
 
@@ -209,7 +224,10 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
     String? targetDirectoryPath,
   }) async {
     if (state.summary == null) {
-      await loadSummary(campId: state.selectedCampId);
+      await loadSummary(
+        campId: state.selectedCampId,
+        allowedCampIds: _lastAllowedCampIds,
+      );
     }
     if (state.summary == null) return null;
 
@@ -325,6 +343,9 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
 
   /// Clears stale report summary and camp selection on sign-out / account switch.
   void reset() {
+    _lastAllowedCampIds = null;
+    _lastStartDate = null;
+    _lastEndDate = null;
     state = const ReportingState();
   }
 }

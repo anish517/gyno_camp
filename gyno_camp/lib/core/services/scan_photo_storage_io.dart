@@ -11,8 +11,11 @@ const int _nativeMaxDimension = 2048;
 
 Uint8List? _compressNativeScanPhotoIsolate(Uint8List bytes) {
   try {
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) return null;
+    final rawDecoded = img.decodeImage(bytes);
+    if (rawDecoded == null) return null;
+    // Bake EXIF orientation into pixels before resizing/re-encoding so portrait
+    // Android/iOS camera scans never lose orientation and rotate 90/180/270 deg.
+    final decoded = img.bakeOrientation(rawDecoded);
     final img.Image target =
         (decoded.width > _nativeMaxDimension || decoded.height > _nativeMaxDimension)
             ? img.copyResize(

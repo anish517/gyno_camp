@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../core/constants/app_constants.dart';
+import '../core/constants/clinical_constants.dart';
 import '../core/database/database_service.dart';
 import '../core/database/database_tables.dart';
 import '../core/services/excel_report_service.dart';
@@ -73,17 +74,27 @@ class ReportingRepository implements IReportingRepository {
         _excelReportService = excelReportService ?? ExcelReportService(),
         _auditRepository = auditRepository ?? AuditRepository();
 
+  static const Map<String, List<String>> _diagnosisAcronymSynonyms = {
+    'uti': ['urinary tract infection', 'urine infection', 'पिसाबको संक्रमण'],
+    'pid': ['pelvic inflammatory disease', 'पाठेघरको संक्रमण', 'तल्लो पेटको सुजन'],
+    'bv': ['bacterial vaginosis'],
+    'sti': ['sexually transmitted infection', 'यौन रोग'],
+    'pcos': ['polycystic ovary syndrome', 'polycystic ovarian syndrome'],
+    'sui': ['stress urinary incontinence', 'stress incontinence'],
+    'uui': ['urge urinary incontinence', 'urge incontinence'],
+    'pop': ['pelvic organ prolapse', 'uterine prolapse', 'आङ खस्ने'],
+  };
+
   /// Canonical / word-boundary diagnosis matcher shared by ReportingRepository and CampReportView
   /// so short acronyms like "PID" or "UTI" match "Pelvic Inflammatory Disease (PID)" without
   /// false-matching unrelated substrings (such as "rapid" or "epididymitis").
   static bool diagnosisMatchesFilter(String recordedDiagnosis, String filterDiagnosis) {
-    final dClean = recordedDiagnosis.trim().toLowerCase();
-    final fClean = filterDiagnosis.trim().toLowerCase();
+    final dClean = recordedDiagnosis.trim().replaceAll('_', ' ').toLowerCase();
+    final fClean = filterDiagnosis.trim().replaceAll('_', ' ').toLowerCase();
     if (dClean.isEmpty || fClean.isEmpty) return false;
     if (dClean == fClean) return true;
-    String stripParens(String s) => s.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
-    final dBase = stripParens(dClean);
-    final fBase = stripParens(fClean);
+    final dBase = ClinicalConstants.stripParentheses(dClean).toLowerCase();
+    final fBase = ClinicalConstants.stripParentheses(fClean).toLowerCase();
     if (dBase.isNotEmpty && fBase.isNotEmpty && dBase == fBase) return true;
     final escapedF = RegExp.escape(fClean);
     if (RegExp('(^|[^a-z0-9])$escapedF(\$|[^a-z0-9])').hasMatch(dClean)) return true;
@@ -91,7 +102,34 @@ class ReportingRepository implements IReportingRepository {
       final escapedBase = RegExp.escape(fBase);
       if (RegExp('(^|[^a-z0-9])$escapedBase(\$|[^a-z0-9])').hasMatch(dClean)) return true;
     }
+    if (dBase.length >= 4) {
+      final escapedDBase = RegExp.escape(dBase);
+      if (RegExp('(^|[^a-z0-9])$escapedDBase(\$|[^a-z0-9])').hasMatch(fBase)) return true;
+    }
+    for (final entry in _diagnosisAcronymSynonyms.entries) {
+      final acronym = entry.key;
+      final phrases = entry.value;
+      final dIsAcronym = RegExp('(^|[^a-z0-9])${RegExp.escape(acronym)}(\$|[^a-z0-9])').hasMatch(dBase);
+      final fIsAcronym = RegExp('(^|[^a-z0-9])${RegExp.escape(acronym)}(\$|[^a-z0-9])').hasMatch(fBase);
+      final dIsPhrase = phrases.any((ph) => dBase.contains(ph) || dClean.contains(ph));
+      final fIsPhrase = phrases.any((ph) => fBase.contains(ph) || fClean.contains(ph));
+      if ((dIsAcronym && fIsPhrase) || (fIsAcronym && dIsPhrase)) {
+        return true;
+      }
+    }
     return false;
+  }
+
+  static String _foldAccents(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll('crème', 'cream')
+        .replaceAll(RegExp(r'[àáâãäå]'), 'a')
+        .replaceAll(RegExp(r'[èéêë]'), 'e')
+        .replaceAll(RegExp(r'[ìíîï]'), 'i')
+        .replaceAll(RegExp(r'[òóôõö]'), 'o')
+        .replaceAll(RegExp(r'[ùúûü]'), 'u')
+        .replaceAll('creme', 'cream');
   }
 
   @override
@@ -322,25 +360,43 @@ class ReportingRepository implements IReportingRepository {
               (v.pessarySize != null && v.pessarySize!.trim().isNotEmpty);
         }
         if (treatmentFilter == 'surgery') {
-          return v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty;
+          return ClinicalConstants.normalizeSurgicalReferral(v.surgicalReferral) != null;
         }
         if (treatmentFilter == 'surgery_done') {
-          return v.surgeryDone == true ||
-              (v.surgeryType != null && v.surgeryType!.trim().isNotEmpty);
+          return v.surgeryDone == true;
         }
         if (treatmentFilter == 'counseling') {
           return v.counseling.isNotEmpty;
         }
         if (treatmentFilter == 'medications') {
-          return v.uniqueAllMedications.any((m) => !ReportAggregationService.isDosageInstruction(m));
+          return v.uniqueAllMedications.any((m) {
+            final low = m.trim().toLowerCase();
+            return !ReportAggregationService.isDosageInstruction(m) &&
+                low != 'ring pessary' &&
+                low != 'pessary';
+          });
         }
         if (treatmentFilter.startsWith('med:')) {
-          final targetMed = treatmentFilter.substring(4).toLowerCase().trim();
-          return v.uniqueAllMedications.any((m) => m.toLowerCase().contains(targetMed));
+          final targetMed = _foldAccents(treatmentFilter.substring(4).trim());
+          return v.uniqueAllMedications
+              .any((m) => _foldAccents(m).contains(targetMed));
         }
         if (treatmentFilter.startsWith('hosp:')) {
-          final targetHosp = treatmentFilter.substring(5).toLowerCase().trim();
-          return v.surgicalReferral?.toLowerCase().contains(targetHosp) ?? false;
+          final rawTarget = treatmentFilter.substring(5).trim();
+          final targetHosp = rawTarget.toLowerCase();
+          final targetNorm =
+              (ClinicalConstants.normalizeSurgicalReferral(rawTarget) ?? rawTarget)
+                  .toLowerCase();
+          final ref = v.surgicalReferral?.trim() ?? '';
+          if (ref.isEmpty) return false;
+          final refLow = ref.toLowerCase();
+          final refNorm =
+              (ClinicalConstants.normalizeSurgicalReferral(ref) ?? ref)
+                  .toLowerCase();
+          return refLow == targetHosp ||
+              refNorm == targetNorm ||
+              refLow.contains(targetHosp) ||
+              targetHosp.contains(refLow);
         }
         return true;
       }).toList();
@@ -352,6 +408,7 @@ class ReportingRepository implements IReportingRepository {
     // Load active Master Lookup aliases when Visit Reason or Chief Complaint filter is active
     Future<List<String>> resolveLookupAliases(String category, String rawTarget) async {
       final t = rawTarget.trim().toLowerCase();
+      final tSpaced = t.replaceAll('_', ' ');
       if (t.isEmpty) return const <String>[];
       try {
         final rows = await db.query(
@@ -362,9 +419,14 @@ class ReportingRepository implements IReportingRepository {
         final aliases = <String>{};
         for (final row in rows) {
           final code = (row['code'] as String? ?? '').trim().toLowerCase();
+          final codeSpaced = code.replaceAll('_', ' ');
           final en = (row['label_en'] as String? ?? '').trim().toLowerCase();
           final ne = (row['label_ne'] as String? ?? '').trim().toLowerCase();
-          if (code == t || en == t || (ne.isNotEmpty && ne == t)) {
+          if (code == t ||
+              codeSpaced == tSpaced ||
+              en == t ||
+              en == tSpaced ||
+              (ne.isNotEmpty && (ne == t || ne == tSpaced))) {
             if (code.isNotEmpty) aliases.add(code);
             if (en.isNotEmpty) aliases.add(en);
             if (ne.isNotEmpty) aliases.add(ne);
@@ -378,12 +440,29 @@ class ReportingRepository implements IReportingRepository {
 
     // Apply Visit Reason Filter if requested (Station 1 intake reason)
     if (visitReasonFilter != null && visitReasonFilter.trim().isNotEmpty && visitReasonFilter != 'all') {
-      final target = visitReasonFilter.trim().toLowerCase();
-      final lookupAliases = await resolveLookupAliases('visit_reason', target);
+      final target = visitReasonFilter.trim().toLowerCase().replaceAll('_', ' ');
+      final targetBase = ClinicalConstants.stripParentheses(target).toLowerCase();
+      final lookupAliases = (await resolveLookupAliases('visit_reason', target))
+          .map((a) => a.trim().toLowerCase().replaceAll('_', ' '))
+          .where((a) => a.isNotEmpty)
+          .toList();
       patients = patients.where((p) {
-        final reasons = p.reasonsForVisit.map((r) => r.toLowerCase().trim()).toList();
-        if (reasons.any((r) => r == target || r.contains(target) || target.contains(r))) return true;
-        if (lookupAliases.any((alias) => reasons.any((r) => r == alias || r.contains(alias) || alias.contains(r)))) {
+        final reasons = p.reasonsForVisit
+            .map((r) => r.toLowerCase().replaceAll('_', ' ').trim())
+            .where((r) => r.isNotEmpty)
+            .toList();
+        if (reasons.isEmpty) return false;
+        if (reasons.any((r) =>
+            r == target ||
+            (targetBase.isNotEmpty && r == targetBase) ||
+            (targetBase.length >= 5 && targetBase != 'pain' && r != 'pain' &&
+                (r.contains(targetBase) || (r.length >= 5 && targetBase.contains(r)))))) {
+          return true;
+        }
+        if (lookupAliases.any((alias) => reasons.any((r) =>
+            r == alias ||
+            (alias.length >= 5 && alias != 'pain' && r != 'pain' &&
+                (r.contains(alias) || (r.length >= 5 && alias.contains(r))))))) {
           return true;
         }
         if (target == 'prolapse' || target.contains('hanging') || target.contains('खस्ने') || target.contains('खसेको')) {
@@ -392,28 +471,28 @@ class ReportingRepository implements IReportingRepository {
         if (target == 'discharge' || target.contains('itching') || target.contains('स्राव') || target.contains('चिलाउने') || target.contains('सेतो')) {
           return reasons.any((r) => r.contains('discharge') || r.contains('itching') || r.contains('स्राव') || r.contains('चिलाउने') || r.contains('सेतो'));
         }
-        if (target == 'urine' || target.contains('dysuria') || target.contains('पिसाब')) {
+        if (target == 'urine' || target.contains('urine') || target.contains('dysuria') || target.contains('पिसाब')) {
           return reasons.any((r) => r.contains('urine') || r.contains('dysuria') || r.contains('पिसाब'));
         }
-        if (target == 'stool' || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
+        if (target == 'stool' || target.contains('stool') || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
           return reasons.any((r) => r.contains('stool') || r.contains('bowel') || r.contains('constipation') || r.contains('दिसा'));
         }
         if (target.contains('abdomen') || target.contains('abdominal') || (target.contains('तल्लो पेट') && !target.contains('कम्मर'))) {
-          return reasons.any((r) => r.contains('abdomen') || r.contains('abdominal') || r.contains('pain') || r.contains('तल्लो पेट') || r.contains('दुखाई') || r.contains('दुख्ने'));
+          return reasons.any((r) => r.contains('abdomen') || r.contains('abdominal') || r.contains('तल्लो पेट'));
         }
         if (target.contains('back') || target.contains('backache') || target.contains('कम्मर') || target.contains('ढाड')) {
-          return reasons.any((r) => r.contains('back') || r.contains('backache') || r.contains('कम्मर') || r.contains('ढाड') || r.contains('pain') || r.contains('दुखाई'));
+          return reasons.any((r) => r.contains('back') || r.contains('backache') || r.contains('कम्मर') || r.contains('ढाड'));
         }
-        if (target == 'pain' || target.contains('दुखाई') || target.contains('दुख्ने') || target.contains('तल्लो पेट')) {
+        if (target == 'pain' || (target.contains('pain') && !target.contains('abdomen') && !target.contains('back')) || target.contains('दुखाई') || target.contains('दुख्ने')) {
           return reasons.any((r) => r.contains('pain') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट') || r.contains('abdomen') || r.contains('back') || r.contains('कम्मर'));
         }
-        if (target == 'menstrual' || target.contains('महिनावारी') || target.contains('bleeding')) {
+        if (target == 'menstrual' || target.contains('menstrual') || target.contains('महिनावारी') || target.contains('bleeding')) {
           return reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी') || r.contains('bleeding'));
         }
-        if (target == 'infertility' || target.contains('बाँझोपन') || target.contains('निःसन्तान')) {
+        if (target == 'infertility' || target.contains('infertility') || target.contains('बाँझोपन') || target.contains('निःसन्तान')) {
           return reasons.any((r) => r.contains('infertility') || r.contains('बाँझोपन') || r.contains('निःसन्तान'));
         }
-        if (target == 'checkup' || target.contains('routine') || target.contains('जाँच')) {
+        if (target == 'checkup' || target.contains('checkup') || target.contains('routine') || target.contains('जाँच')) {
           return reasons.any((r) => r.contains('checkup') || r.contains('routine') || r.contains('जाँच'));
         }
         return false;
@@ -428,53 +507,106 @@ class ReportingRepository implements IReportingRepository {
       visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
     }
 
-    // Apply Chief Complaint Filter if requested (Clinical Anamnesis / Exam Symptoms)
+    // Apply Chief Complaint Filter if requested (Clinical Anamnesis / Exam Symptoms — structured, never raw Map.toString())
     if (complaintFilter != null && complaintFilter.trim().isNotEmpty && complaintFilter != 'all') {
-      final target = complaintFilter.trim().toLowerCase();
-      final lookupAliases = await resolveLookupAliases('chief_complaint', target);
+      final target = complaintFilter.trim().toLowerCase().replaceAll('_', ' ');
+      final targetBase = ClinicalConstants.stripParentheses(target).toLowerCase();
+      final lookupAliases = (await resolveLookupAliases('chief_complaint', target))
+          .map((a) => a.trim().toLowerCase().replaceAll('_', ' '))
+          .where((a) => a.isNotEmpty)
+          .toList();
+
+      const metaComplaintKeys = {
+        'clinicalcomplaints',
+        'clinical_complaints',
+        'complaintsduration',
+        'complaints_duration',
+        'reasons',
+        'new_issues',
+        'newissues',
+        'visitreasons',
+      };
+
+      List<String> extractActiveVisitComplaints(ClinicalVisitModel visit) {
+        final active = <String>{};
+        final cc = visit.anamnesisComplaints['clinicalComplaints'] ??
+            visit.anamnesisComplaints['clinical_complaints'];
+        if (cc is List) {
+          for (final item in cc) {
+            final s = item?.toString().trim().toLowerCase().replaceAll('_', ' ') ?? '';
+            if (s.isNotEmpty) active.add(s);
+          }
+        }
+        final reasons = visit.anamnesisComplaints['reasons'];
+        if (reasons is List) {
+          for (final item in reasons) {
+            final s = item?.toString().trim().toLowerCase().replaceAll('_', ' ') ?? '';
+            if (s.isNotEmpty) active.add(s);
+          }
+        }
+        for (final entry in visit.anamnesisComplaints.entries) {
+          final kNorm = entry.key.trim().toLowerCase();
+          if (metaComplaintKeys.contains(kNorm)) continue;
+          if (entry.value is Map) {
+            final m = entry.value as Map;
+            final isExplicitFalse = m['active'] == false || m['present'] == false;
+            final hasDetails = (m['duration']?.toString().trim().isNotEmpty == true) ||
+                (m['subOption']?.toString().trim().isNotEmpty == true) ||
+                (m['options'] is List && (m['options'] as List).isNotEmpty) ||
+                (m['remarks']?.toString().trim().isNotEmpty == true);
+            if (!isExplicitFalse && (m['active'] == true || m['present'] == true || hasDetails)) {
+              final cleanK = kNorm.replaceAll('_', ' ').trim();
+              if (cleanK.isNotEmpty) active.add(cleanK);
+            }
+          }
+        }
+        return active.toList();
+      }
 
       final matchingPatients = patients.where((p) {
         final visit = findLatestVisitForPatient(p, visits);
         if (visit == null) return false;
-        final anamnesis = visit.anamnesisComplaints.toString().toLowerCase();
-        final clinicalComplaints = (visit.anamnesisComplaints['clinicalComplaints'] as List?)
-            ?.map((e) => e.toString().toLowerCase())
-            .toList() ?? [];
+        final activeComplaints = extractActiveVisitComplaints(visit);
+        if (activeComplaints.isEmpty) return false;
 
-        if (clinicalComplaints.any((c) => c == target || c.contains(target) || target.contains(c))) {
+        if (activeComplaints.any((c) =>
+            c == target ||
+            (targetBase.isNotEmpty && c == targetBase) ||
+            (targetBase.length >= 5 && targetBase != 'pain' && c != 'pain' &&
+                (c.contains(targetBase) || (c.length >= 5 && targetBase.contains(c)))))) {
           return true;
         }
-        if (lookupAliases.any((alias) =>
-            clinicalComplaints.any((c) => c == alias || c.contains(alias) || alias.contains(c)) ||
-            anamnesis.contains(alias))) {
+        if (lookupAliases.any((alias) => activeComplaints.any((c) =>
+            c == alias ||
+            (alias.length >= 5 && alias != 'pain' && c != 'pain' &&
+                (c.contains(alias) || (c.length >= 5 && alias.contains(c))))))) {
           return true;
         }
 
-        if (target == 'something hanging out' || target == 'prolapse' || target == 'pelvic_organ_prolapse') {
-          return anamnesis.contains('hanging') || anamnesis.contains('prolapse') || anamnesis.contains('खस्ने') || anamnesis.contains('pelvic_organ_prolapse');
-        } else if (target == 'discharge and or itching' || target == 'discharge') {
-          return anamnesis.contains('discharge') || anamnesis.contains('itching') || anamnesis.contains('स्राव') || anamnesis.contains('चिलाउने') || anamnesis.contains('सेतो');
-        } else if (target == 'problems passing urine' || target == 'urine') {
-          return anamnesis.contains('urine') || anamnesis.contains('dysuria') || anamnesis.contains('पिसाब');
-        } else if (target == 'problems passing stool' || target == 'stool') {
-          return anamnesis.contains('stool') || anamnesis.contains('bowel') || anamnesis.contains('constipation') || anamnesis.contains('दिसा');
+        if (target.contains('hanging') || target.contains('prolapse') || target.contains('खस्ने')) {
+          return activeComplaints.any((c) => c.contains('hanging') || c.contains('prolapse') || c.contains('mass') || c.contains('खस्ने'));
+        } else if (target.contains('discharge') || target.contains('itching') || target.contains('स्राव') || target.contains('चिलाउने')) {
+          return activeComplaints.any((c) => c.contains('discharge') || c.contains('itching') || c.contains('स्राव') || c.contains('चिलाउने') || c.contains('सेतो'));
+        } else if (target.contains('urine') || target.contains('dysuria') || target.contains('पिसाब')) {
+          return activeComplaints.any((c) => c.contains('urine') || c.contains('dysuria') || c.contains('पिसाब'));
+        } else if (target.contains('stool') || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
+          return activeComplaints.any((c) => c.contains('stool') || c.contains('bowel') || c.contains('constipation') || c.contains('दिसा'));
         } else if (target.contains('abdomen') || target.contains('abdominal') || (target.contains('तल्लो पेट') && !target.contains('कम्मर'))) {
-          return anamnesis.contains('abdomen') || anamnesis.contains('abdominal') || anamnesis.contains('तल्लो पेट');
+          return activeComplaints.any((c) => c.contains('abdomen') || c.contains('abdominal') || c.contains('तल्लो पेट'));
         } else if (target.contains('back') || target.contains('backache') || (target.contains('कम्मर') && !target.contains('तल्लो पेट'))) {
-          return anamnesis.contains('back') || anamnesis.contains('backache') || anamnesis.contains('कम्मर') || anamnesis.contains('ढाड');
-        } else if (target == 'pain' || target.contains('pain')) {
-          return anamnesis.contains('pain') || anamnesis.contains('दुखाई') || anamnesis.contains('दुख्ने') || anamnesis.contains('तल्लो पेट') || anamnesis.contains('कम्मर');
-        } else if (target == 'menstrual problem' || target == 'menstrual' || target == 'menstrual_disorder') {
-          return anamnesis.contains('menstrual') || anamnesis.contains('महिनावारी') || anamnesis.contains('bleeding') || anamnesis.contains('menstrual_disorder');
-        } else if (target == 'infertility' || target == 'infertility_screening') {
-          return anamnesis.contains('infertility') || anamnesis.contains('बाँझोपन') || anamnesis.contains('निःसन्तान') || anamnesis.contains('infertility_screening');
-        } else if (target == 'checkup' || target == 'routine_checkup') {
-          return anamnesis.contains('checkup') || anamnesis.contains('routine') || anamnesis.contains('जाँच') || anamnesis.contains('routine_checkup');
-        } else if (target == 'gynaecological_oncology' || target == 'oncology' || target == 'cancer') {
-          return anamnesis.contains('cancer') || anamnesis.contains('oncology') || anamnesis.contains('क्यान्सर') || anamnesis.contains('gynaecological_oncology');
-        } else {
-          return anamnesis.contains(target);
+          return activeComplaints.any((c) => c.contains('back') || c.contains('backache') || c.contains('कम्मर') || c.contains('ढाड'));
+        } else if (target == 'pain' || (target.contains('pain') && !target.contains('abdomen') && !target.contains('back'))) {
+          return activeComplaints.any((c) => c.contains('pain') || c.contains('दुखाई') || c.contains('दुख्ने') || c.contains('तल्लो पेट') || c.contains('कम्मर'));
+        } else if (target.contains('menstrual') || target.contains('महिनावारी') || target.contains('bleeding')) {
+          return activeComplaints.any((c) => c.contains('menstrual') || c.contains('महिनावारी') || c.contains('bleeding'));
+        } else if (target.contains('infertility') || target.contains('बाँझोपन') || target.contains('निःसन्तान')) {
+          return activeComplaints.any((c) => c.contains('infertility') || c.contains('बाँझोपन') || c.contains('निःसन्तान'));
+        } else if (target.contains('checkup') || target.contains('routine') || target.contains('जाँच')) {
+          return activeComplaints.any((c) => c.contains('checkup') || c.contains('routine') || c.contains('जाँच'));
+        } else if (target.contains('oncology') || target.contains('cancer') || target.contains('क्यान्सर')) {
+          return activeComplaints.any((c) => c.contains('cancer') || c.contains('oncology') || c.contains('क्यान्सर'));
         }
+        return false;
       }).toList();
 
       final matchingPatientKeys = <String>{
@@ -515,11 +647,47 @@ class ReportingRepository implements IReportingRepository {
       visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
     }
 
+    final appliedFilters = <String, String>{};
+    if (startDate != null || endDate != null) {
+      final sStr = startDate != null
+          ? '${startDate.year}-${startDate.month.toString().padLeft(2, '0')}-${startDate.day.toString().padLeft(2, '0')}'
+          : 'Start';
+      final eStr = endDate != null
+          ? '${endDate.year}-${endDate.month.toString().padLeft(2, '0')}-${endDate.day.toString().padLeft(2, '0')}'
+          : 'Present';
+      appliedFilters['Date Range'] = '$sStr to $eStr';
+    }
+    if (doctorFilter != null && doctorFilter.trim().isNotEmpty && doctorFilter != 'all') {
+      appliedFilters['Doctor'] = doctorFilter.trim();
+    }
+    if (nurseFilter != null && nurseFilter.trim().isNotEmpty && nurseFilter != 'all') {
+      appliedFilters['Nurse'] = nurseFilter.trim();
+    }
+    if (diagnosisFilter != null && diagnosisFilter.trim().isNotEmpty && diagnosisFilter != 'all') {
+      appliedFilters['Diagnosis'] = diagnosisFilter.trim();
+    }
+    if (popStageFilter != null && popStageFilter.trim().isNotEmpty && popStageFilter != 'all') {
+      appliedFilters['POP Stage'] = popStageFilter.trim();
+    }
+    if (treatmentFilter != null && treatmentFilter.trim().isNotEmpty && treatmentFilter != 'all') {
+      appliedFilters['Treatment'] = treatmentFilter.trim();
+    }
+    if (complaintFilter != null && complaintFilter.trim().isNotEmpty && complaintFilter != 'all') {
+      appliedFilters['Chief Complaint'] = complaintFilter.trim();
+    }
+    if (visitReasonFilter != null && visitReasonFilter.trim().isNotEmpty && visitReasonFilter != 'all') {
+      appliedFilters['Visit Reason'] = visitReasonFilter.trim();
+    }
+    if (treatmentLevelFilter != null && treatmentLevelFilter.trim().isNotEmpty && treatmentLevelFilter != 'all') {
+      appliedFilters['Consultation'] = treatmentLevelFilter.trim();
+    }
+
     return _aggregationService.aggregate(
       camp: camp,
       patients: patients,
       visits: visits,
       generatedBy: generatedBy,
+      appliedFilters: appliedFilters,
     );
   }
 

@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/constants/clinical_constants.dart';
 import '../core/services/clinical_validation_service.dart';
 import '../models/clinical_visit_model.dart';
+import '../models/doctor_profile.dart';
+import '../models/nurse_profile.dart';
 import '../repositories/patient_repository.dart';
 import 'patient_registration_viewmodel.dart';
 
@@ -358,42 +361,54 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
   }
 
   void setAttendingDoctors(List<String> doctors) {
+    final cleaned = doctors.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     state = state.copyWith(
-      attendingDoctorNames: doctors,
-      primaryDoctorName: doctors.isNotEmpty ? doctors.first : null,
+      attendingDoctorNames: cleaned,
+      primaryDoctorName: cleaned.isNotEmpty ? cleaned.first : null,
+      clearPrimaryDoctorName: cleaned.isEmpty,
     );
   }
 
   void toggleAttendingDoctor(String doctor) {
     final list = List<String>.from(state.attendingDoctorNames);
-    if (list.contains(doctor)) {
-      list.remove(doctor);
+    final idx = list.indexWhere((existing) =>
+        existing.trim().toLowerCase() == doctor.trim().toLowerCase() ||
+        DoctorProfile.namesMatch(existing, doctor));
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
       list.add(doctor);
     }
     state = state.copyWith(
       attendingDoctorNames: list,
       primaryDoctorName: list.isNotEmpty ? list.first : null,
+      clearPrimaryDoctorName: list.isEmpty,
     );
   }
 
   void setAttendingNurses(List<String> nurses) {
+    final cleaned = nurses.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     state = state.copyWith(
-      attendingNurseNames: nurses,
-      primaryNurseName: nurses.isNotEmpty ? nurses.first : null,
+      attendingNurseNames: cleaned,
+      primaryNurseName: cleaned.isNotEmpty ? cleaned.first : null,
+      clearPrimaryNurseName: cleaned.isEmpty,
     );
   }
 
   void toggleAttendingNurse(String nurse) {
     final list = List<String>.from(state.attendingNurseNames);
-    if (list.contains(nurse)) {
-      list.remove(nurse);
+    final idx = list.indexWhere((existing) =>
+        existing.trim().toLowerCase() == nurse.trim().toLowerCase() ||
+        NurseProfile.namesMatch(existing, nurse));
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
       list.add(nurse);
     }
     state = state.copyWith(
       attendingNurseNames: list,
       primaryNurseName: list.isNotEmpty ? list.first : null,
+      clearPrimaryNurseName: list.isEmpty,
     );
   }
 
@@ -477,11 +492,11 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
     } else if (lowerKey.contains('infertility')) {
       aliases.addAll(['infertility']);
     } else if (lowerKey.contains('abdomen')) {
-      aliases.addAll(['lower_abdomen_pain', 'lower abdomen pain', 'pain']);
+      aliases.addAll(['lower_abdomen_pain', 'lower abdomen pain']);
     } else if (lowerKey.contains('back')) {
-      aliases.addAll(['lower_back_pain', 'lower back pain', 'pain']);
+      aliases.addAll(['lower_back_pain', 'lower back pain']);
     } else if (lowerKey == 'pain') {
-      aliases.addAll(['pain', 'lower_abdomen_pain', 'lower_back_pain']);
+      aliases.addAll(['pain']);
     } else if (lowerKey.contains('checkup')) {
       aliases.addAll(['checkup']);
     }
@@ -512,11 +527,11 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
     } else if (lowerKey.contains('infertility')) {
       set.addAll(['infertility']);
     } else if (lowerKey.contains('abdomen')) {
-      set.addAll(['lower_abdomen_pain', 'lower abdomen pain', 'pain']);
+      set.addAll(['lower_abdomen_pain', 'lower abdomen pain']);
     } else if (lowerKey.contains('back')) {
-      set.addAll(['lower_back_pain', 'lower back pain', 'pain']);
+      set.addAll(['lower_back_pain', 'lower back pain']);
     } else if (lowerKey == 'pain') {
-      set.addAll(['pain', 'lower_abdomen_pain', 'lower_back_pain']);
+      set.addAll(['pain']);
     } else if (lowerKey.contains('checkup')) {
       set.addAll(['checkup']);
     }
@@ -618,7 +633,10 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
       }
     }
 
-    final matchIdx = optionsList.indexWhere((e) => e.toLowerCase() == option.toLowerCase());
+    final normTarget = ClinicalConstants.normalizeComplaintSubOption(option).toLowerCase();
+    final matchIdx = optionsList.indexWhere(
+      (e) => ClinicalConstants.normalizeComplaintSubOption(e).toLowerCase() == normTarget,
+    );
     if (matchIdx >= 0) {
       optionsList.removeAt(matchIdx);
     } else {
@@ -791,8 +809,10 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
   // --- Station 4: Diagnoses ---
   void toggleDiagnosis(String diagnosis) {
     final list = List<String>.from(state.selectedDiagnoses);
-    if (list.contains(diagnosis)) {
-      list.remove(diagnosis);
+    final normTarget = diagnosis.trim().toLowerCase();
+    final idx = list.indexWhere((d) => d.trim().toLowerCase() == normTarget);
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
       list.add(diagnosis);
     }
@@ -809,8 +829,10 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
 
   void toggleCounseling(String point) {
     final list = List<String>.from(state.selectedCounseling);
-    if (list.contains(point)) {
-      list.remove(point);
+    final normTarget = point.trim().toLowerCase();
+    final idx = list.indexWhere((c) => c.trim().toLowerCase() == normTarget);
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
       list.add(point);
     }
@@ -842,8 +864,10 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
 
   void toggleMedication(String med) {
     final list = List<String>.from(state.selectedMedications);
-    if (list.contains(med)) {
-      list.remove(med);
+    final normTarget = med.trim().toLowerCase();
+    final idx = list.indexWhere((m) => m.trim().toLowerCase() == normTarget);
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
       list.add(med);
     }
@@ -1026,6 +1050,7 @@ class ClinicalAssessmentViewModel extends StateNotifier<ClinicalAssessmentState>
 
       final visit = ClinicalVisitModel(
         id: state.existingVisitId ?? '',
+        tenantId: state.savedVisit?.tenantId ?? 'tenant_default',
         patientId: patientId,
         campId: campId,
         visitDate: state.visitDate ?? state.savedVisit?.visitDate ?? DateTime.now(),

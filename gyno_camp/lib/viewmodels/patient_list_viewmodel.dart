@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/constants/clinical_constants.dart';
 import '../models/doctor_profile.dart';
 import '../models/nurse_profile.dart';
 import '../models/patient_model.dart';
@@ -206,7 +207,7 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
 
   static const Map<String, List<String>> _diagnosisAcronymSynonyms = {
     'uti': ['urinary tract infection', 'urine infection', 'पिसाबको संक्रमण'],
-    'pid': ['pelvic inflammatory disease', 'पाठेघरको संक्रमण'],
+    'pid': ['pelvic inflammatory disease', 'पाठेघरको संक्रमण', 'तल्लो पेटको सुजन'],
     'bv': ['bacterial vaginosis'],
     'sti': ['sexually transmitted infection', 'यौन रोग'],
     'pcos': ['polycystic ovary syndrome', 'polycystic ovarian syndrome'],
@@ -224,9 +225,8 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
     if (recNorm.isEmpty || filNorm.isEmpty) return false;
     if (ReportingRepository.diagnosisMatchesFilter(recNorm, filNorm)) return true;
 
-    String stripParens(String s) => s.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
-    final dBase = stripParens(recNorm);
-    final fBase = stripParens(filNorm);
+    final dBase = ClinicalConstants.stripParentheses(recNorm).toLowerCase();
+    final fBase = ClinicalConstants.stripParentheses(filNorm).toLowerCase();
     if (dBase.isEmpty || fBase.isEmpty) return false;
     if (dBase == fBase) return true;
 
@@ -404,7 +404,23 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
     String query,
     PatientFilterCriteria filters,
   ) {
-    final q = query.trim().toLowerCase();
+    // Normalize Nepali Devanagari digits (०–९) to ASCII 0–9 for search
+    String toAsciiDigits(String s) {
+      const dev = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+      var out = s;
+      for (int i = 0; i < 10; i++) {
+        out = out.replaceAll(dev[i], '$i');
+      }
+      return out;
+    }
+
+    final q = toAsciiDigits(query.trim()).toLowerCase();
+    final qStrippedQr = q.replaceFirst(RegExp(r'(?:\|p[12]|-p[12])$'), '').trim();
+    final qDigits = qStrippedQr.replaceAll(RegExp(r'[^0-9]'), '');
+    final qWardClean = qStrippedQr
+        .replaceFirst(RegExp(r'^ward\s*(?:no\.?\s*)?'), '')
+        .replaceFirst(RegExp(r'^0+(?=\d)'), '')
+        .trim();
 
     return list.where((p) {
       // Camp assignment guard for Data Takers
@@ -414,13 +430,29 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
 
       // 1. Search query
       if (q.isNotEmpty) {
+        final pMobileDigits = p.mobile.replaceAll(RegExp(r'[^0-9]'), '');
+        final pContactDigits = (p.contactMobile ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+        final pWardNorm = p.ward.trim().replaceFirst(RegExp(r'^0+(?=\d)'), '');
+        final isPureNumericOrTokenQuery =
+            qStrippedQr.isNotEmpty &&
+            !q.contains('ward') &&
+            RegExp(r'^[0-9\-]+$').hasMatch(qStrippedQr);
         final matchesQuery = p.fullName.toLowerCase().contains(q) ||
-            p.patientId.toLowerCase().contains(q) ||
+            (qStrippedQr.isNotEmpty && p.patientId.toLowerCase().contains(qStrippedQr)) ||
+            (isPureNumericOrTokenQuery &&
+                qDigits.isNotEmpty &&
+                p.patientId.replaceAll(RegExp(r'[^0-9]'), '').contains(qDigits)) ||
             p.mobile.contains(q) ||
+            (qDigits.length >= 4 && (pMobileDigits.contains(qDigits) || pContactDigits.contains(qDigits))) ||
             p.ward.toLowerCase().contains(q) ||
+            (qWardClean.isNotEmpty && pWardNorm.isNotEmpty && pWardNorm == qWardClean && q.contains('ward')) ||
             p.district.toLowerCase().contains(q) ||
+            p.province.toLowerCase().contains(q) ||
             p.municipality.toLowerCase().contains(q) ||
-            (p.spouseOrFatherName?.toLowerCase().contains(q) ?? false);
+            p.campCode.toLowerCase().contains(q) ||
+            (p.spouseOrFatherName?.toLowerCase().contains(q) ?? false) ||
+            (p.contactPerson?.toLowerCase().contains(q) ?? false) ||
+            (p.contactMobile?.toLowerCase().contains(q) ?? false);
         if (!matchesQuery) return false;
       }
 
@@ -458,19 +490,16 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         if (!p.municipality.toLowerCase().contains(filters.municipality!.trim().toLowerCase())) return false;
       }
 
-      // Marital status (supports 'unspecified' for blank OCR records)
+      // Marital status (supports 'unspecified' for blank OCR records and canonical aliases)
       if (filters.maritalStatus != null && filters.maritalStatus != 'all') {
-        final pMarital = p.maritalStatus.trim().toLowerCase();
+        final pMaritalNorm = ClinicalConstants.normalizeMaritalStatus(p.maritalStatus);
+        final filterMaritalNorm =
+            ClinicalConstants.normalizeMaritalStatus(filters.maritalStatus);
         if (filters.maritalStatus == 'unspecified') {
-          if (pMarital.isNotEmpty &&
-              pMarital != 'n/a' &&
-              pMarital != 'na' &&
-              pMarital != 'unspecified' &&
-              pMarital != 'unknown' &&
-              pMarital != 'null') {
+          if (pMaritalNorm.isNotEmpty) {
             return false;
           }
-        } else if (pMarital != filters.maritalStatus!.trim().toLowerCase()) {
+        } else if (pMaritalNorm != (filterMaritalNorm.isNotEmpty ? filterMaritalNorm : filters.maritalStatus!.trim().toLowerCase())) {
           return false;
         }
       }
@@ -513,13 +542,16 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         } else if (refFilterLower == 'government') {
           if (!refHospLower.contains('gov') && !refHospLower.contains('loc')) return false;
         } else {
-          final fBase = refFilter.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
-          final hBase = refHosp.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+          final fNorm = (ClinicalConstants.normalizeSurgicalReferral(refFilter) ?? refFilter).toLowerCase();
+          final hNorm = (ClinicalConstants.normalizeSurgicalReferral(refHosp) ?? refHosp).toLowerCase();
+          final fBase = ClinicalConstants.stripParentheses(refFilter).toLowerCase();
+          final hBase = ClinicalConstants.stripParentheses(refHosp).toLowerCase();
           if (refHospLower.isEmpty) return false;
           final matched = refHospLower == refFilterLower ||
+              (fNorm.isNotEmpty && hNorm == fNorm) ||
               (fBase.isNotEmpty && hBase == fBase) ||
-              (fBase.isNotEmpty && refHospLower.contains(fBase)) ||
-              (hBase.isNotEmpty && refFilterLower.contains(hBase));
+              (fBase.length >= 4 && refHospLower.contains(fBase)) ||
+              (hBase.length >= 4 && refFilterLower.contains(hBase));
           if (!matched) return false;
         }
       }
@@ -528,7 +560,10 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
       if (filters.surgeryType != null &&
           filters.surgeryType!.trim().isNotEmpty &&
           filters.surgeryType != 'all') {
-        if (p.surgeryType != filters.surgeryType) return false;
+        if ((p.surgeryType ?? '').trim().toLowerCase() !=
+            filters.surgeryType!.trim().toLowerCase()) {
+          return false;
+        }
       }
 
       // 3. Clinical & Staging Filters
@@ -551,16 +586,19 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
           if (hasAny) return false;
         } else {
           final cLower = filters.chiefComplaint!.trim().toLowerCase().replaceAll('_', ' ');
-          final cBase = cLower.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+          final cBase = ClinicalConstants.stripParentheses(cLower).toLowerCase();
           final allReasonsAndComplaints = <String>[
             ...p.reasonsForVisit,
             ...p.clinicalComplaints,
           ];
           final matchesComplaint = allReasonsAndComplaints.any((r) {
             final rLower = r.trim().toLowerCase().replaceAll('_', ' ');
+            final rBase = ClinicalConstants.stripParentheses(rLower).toLowerCase();
             if (rLower.isEmpty) return false;
-            if (rLower == cLower || (cBase.isNotEmpty && rLower == cBase)) return true;
-            if (cBase.length >= 4 && (rLower.contains(cBase) || cBase.contains(rLower))) return true;
+            if (rLower == cLower || (cBase.isNotEmpty && rBase == cBase)) return true;
+            if (cBase.length >= 5 && cBase != 'pain' && rBase != 'pain') {
+              if (rBase.contains(cBase) || (rBase.length >= 5 && cBase.contains(rBase))) return true;
+            }
             if (cLower.contains('hanging') || cLower.contains('prolapse') || cLower.contains('खस्ने')) {
               return rLower.contains('hanging') || rLower.contains('prolapse') || rLower.contains('खस्ने');
             }
@@ -579,7 +617,7 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
             if (cLower.contains('back') || cLower.contains('backache') || (cLower.contains('कम्मर') && !cLower.contains('तल्लो पेट'))) {
               return rLower.contains('back') || rLower.contains('backache') || rLower.contains('कम्मर') || rLower.contains('ढाड');
             }
-            if (cLower.contains('pain') || cLower.contains('दुखाई') || cLower.contains('दुख्ने')) {
+            if (cBase == 'pain' || (cLower.contains('pain') && !cLower.contains('abdomen') && !cLower.contains('back')) || cLower.contains('दुखाई') || cLower.contains('दुख्ने')) {
               return rLower.contains('pain') || rLower.contains('दुख्ने') || rLower.contains('दुखाई') || rLower.contains('तल्लो पेट') || rLower.contains('कम्मर');
             }
             if (cLower.contains('menstrual') || cLower.contains('महिनावारी') || cLower.contains('bleeding')) {

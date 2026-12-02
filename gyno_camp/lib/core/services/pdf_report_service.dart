@@ -511,14 +511,14 @@ class PdfReportService {
                       ),
                       pw.SizedBox(height: 4),
                       pw.Text(
-                        'Period: ${dateFormatter.format(summary.startDate)} to ${dateFormatter.format(summary.endDate)}',
+                        'Period: ${NepaliDateHelper.formatBsDate(summary.startDate)} to ${NepaliDateHelper.formatBsDate(summary.endDate)} BS (${dateFormatter.format(summary.startDate)} - ${dateFormatter.format(summary.endDate)} AD)',
                         style: pw.TextStyle(
-                          fontSize: 9,
+                          fontSize: 8.5,
                           color: PdfColors.grey700,
                         ),
                       ),
                       pw.Text(
-                        'Generated: ${timeFormatter.format(summary.generatedAt)}',
+                        'Generated: ${NepaliDateHelper.formatBsDate(summary.generatedAt)} BS (${timeFormatter.format(summary.generatedAt)} AD)',
                         style: pw.TextStyle(
                           fontSize: 8,
                           color: PdfColors.grey600,
@@ -529,7 +529,26 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 16),
+            if (summary.appliedFilters.isNotEmpty) ...[
+              pw.SizedBox(height: 6),
+              pw.Container(
+                width: double.infinity,
+                padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: pw.BoxDecoration(
+                  color: PdfColor.fromHex('FFFBEB'),
+                  border: pw.Border.all(color: PdfColor.fromHex('F59E0B'), width: 0.7),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                ),
+                child: ne(
+                  'Filters Applied: ${summary.appliedFilters.entries.map((e) => '${e.key}: ${e.value}').join('  |  ')}',
+                  size: 8,
+                  bold: true,
+                  color: 0xFF92400E,
+                  maxWidth: 515,
+                ),
+              ),
+            ],
+            pw.SizedBox(height: 14),
 
             // Executive Summary KPI Cards
             pw.Row(
@@ -937,7 +956,7 @@ class PdfReportService {
                       _buildTableCell('0.0%', align: pw.TextAlign.right),
                     ],
                   )
-                else
+                else ...[
                   ...summary.diagnosisCounts.entries.take(12).map((e) {
                     final pct = summary.totalVisitsRecorded > 0
                         ? ((e.value / summary.totalVisitsRecorded) * 100)
@@ -954,6 +973,22 @@ class PdfReportService {
                       ],
                     );
                   }),
+                  if (summary.diagnosisCounts.length > 12)
+                    () {
+                      final remaining = summary.diagnosisCounts.entries.skip(12).toList();
+                      final remSum = remaining.fold<int>(0, (sum, e) => sum + e.value);
+                      final remPct = summary.totalVisitsRecorded > 0
+                          ? ((remSum / summary.totalVisitsRecorded) * 100).toStringAsFixed(1)
+                          : '0.0';
+                      return pw.TableRow(
+                        children: [
+                          _buildTableCell('Other (+${remaining.length} diagnoses)', isBold: true),
+                          _buildTableCell('$remSum', align: pw.TextAlign.center, isBold: true),
+                          _buildTableCell('$remPct%', align: pw.TextAlign.right, isBold: true),
+                        ],
+                      );
+                    }(),
+                ],
               ],
             ),
             pw.SizedBox(height: 18),
@@ -1053,7 +1088,7 @@ class PdfReportService {
                             _buildTableCell('0', align: pw.TextAlign.center),
                           ],
                         )
-                      else
+                      else ...[
                         ...summary.medicationDispensedCounts.entries
                             .take(8)
                             .map(
@@ -1067,6 +1102,18 @@ class PdfReportService {
                                 ],
                               ),
                             ),
+                        if (summary.medicationDispensedCounts.length > 8)
+                          () {
+                            final remaining = summary.medicationDispensedCounts.entries.skip(8).toList();
+                            final remSum = remaining.fold<int>(0, (sum, e) => sum + e.value);
+                            return pw.TableRow(
+                              children: [
+                                _buildTableCell('Other (+${remaining.length} medicines)', isBold: true),
+                                _buildTableCell('$remSum', align: pw.TextAlign.center, isBold: true),
+                              ],
+                            );
+                          }(),
+                      ],
                     ],
                   ),
                 ),
@@ -1125,11 +1172,17 @@ class PdfReportService {
         ),
       );
 
-      // ── ATTACHMENT: COMPREHENSIVE PATIENT REGISTER (15 COLUMNS MATCHING EXCEL) ──
+      // ── ATTACHMENT: COMPREHENSIVE PATIENT REGISTER (MATCHING EXCEL) ──
       if (summary.patients.isNotEmpty) {
         final visitByPatientId = <String, ClinicalVisitModel>{};
         for (final v in summary.visits) {
-          visitByPatientId[v.patientId] = v;
+          if (v.isFollowUp) continue;
+          final key = v.patientId.trim().toLowerCase();
+          final prev = visitByPatientId[key];
+          if (prev == null || !v.visitDate.isBefore(prev.visitDate)) {
+            visitByPatientId[key] = v;
+            visitByPatientId[v.patientId] = v;
+          }
         }
 
         pdf.addPage(
@@ -1147,14 +1200,16 @@ class PdfReportService {
               child: pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
-                  pw.Text(
-                    '${PdfReportService.sanitizeText(summary.campName)} — Comprehensive Patient Register (${summary.patients.length} Registered Patients)',
-                    style: pw.TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: pw.FontWeight.bold,
-                      color: primaryColor,
+                  pw.Expanded(
+                    child: ne(
+                      '${summary.campName} — Comprehensive Patient Register (${summary.patients.length} Registered Patients)',
+                      size: 9.5,
+                      bold: true,
+                      color: primaryColor.toInt(),
+                      maxWidth: 680,
                     ),
                   ),
+                  pw.SizedBox(width: 8),
                   pw.Text(
                     'Page ${context.pageNumber} of ${context.pagesCount}',
                     style: const pw.TextStyle(
@@ -1169,15 +1224,15 @@ class PdfReportService {
               pw.TableHelper.fromTextArray(
                 border: pw.TableBorder.all(color: borderGray, width: 0.5),
                 headerStyle: pw.TextStyle(
-                  fontSize: 6.5,
+                  fontSize: 6.2,
                   fontWeight: pw.FontWeight.bold,
                   color: PdfColors.white,
                 ),
                 headerDecoration: pw.BoxDecoration(color: primaryColor),
-                cellStyle: pw.TextStyle(fontSize: 6.0, color: darkTextColor),
+                cellStyle: pw.TextStyle(fontSize: 5.8, color: darkTextColor),
                 cellAlignment: pw.Alignment.centerLeft,
                 cellPadding: const pw.EdgeInsets.symmetric(
-                  horizontal: 2.5,
+                  horizontal: 2.2,
                   vertical: 2.0,
                 ),
                 headers: [
@@ -1186,7 +1241,7 @@ class PdfReportService {
                   'Camp',
                   'Age',
                   'Mobile',
-                  'Ward',
+                  'Location',
                   'Marital',
                   'Guardian',
                   'Complaints',
@@ -1198,30 +1253,34 @@ class PdfReportService {
                   'Referral',
                   'Destination',
                   'Doctor',
+                  'Nurse',
                   'Date',
                 ],
                 columnWidths: {
-                  0: const pw.FlexColumnWidth(1.2), // ID
-                  1: const pw.FlexColumnWidth(1.7), // Name
-                  2: const pw.FlexColumnWidth(0.8), // Camp
+                  0: const pw.FlexColumnWidth(1.1), // ID
+                  1: const pw.FlexColumnWidth(1.6), // Name
+                  2: const pw.FlexColumnWidth(0.7), // Camp
                   3: const pw.FlexColumnWidth(0.5), // Age
-                  4: const pw.FlexColumnWidth(1.1), // Mobile
-                  5: const pw.FlexColumnWidth(0.9), // Ward
-                  6: const pw.FlexColumnWidth(0.8), // Marital
-                  7: const pw.FlexColumnWidth(1.2), // Guardian
-                  8: const pw.FlexColumnWidth(1.6), // Complaints
-                  9: const pw.FlexColumnWidth(1.0), // Level
-                  10: const pw.FlexColumnWidth(0.7), // POP
-                  11: const pw.FlexColumnWidth(1.7), // Diagnoses
-                  12: const pw.FlexColumnWidth(1.7), // Meds
-                  13: const pw.FlexColumnWidth(1.1), // Pessary
-                  14: const pw.FlexColumnWidth(1.1), // Referral
-                  15: const pw.FlexColumnWidth(1.1), // Destination
-                  16: const pw.FlexColumnWidth(1.4), // Doctor
-                  17: const pw.FlexColumnWidth(1.0), // Date
+                  4: const pw.FlexColumnWidth(1.0), // Mobile
+                  5: const pw.FlexColumnWidth(1.2), // Location
+                  6: const pw.FlexColumnWidth(0.75), // Marital
+                  7: const pw.FlexColumnWidth(1.1), // Guardian
+                  8: const pw.FlexColumnWidth(1.5), // Complaints
+                  9: const pw.FlexColumnWidth(0.9), // Level
+                  10: const pw.FlexColumnWidth(0.65), // POP
+                  11: const pw.FlexColumnWidth(1.6), // Diagnoses
+                  12: const pw.FlexColumnWidth(1.5), // Meds
+                  13: const pw.FlexColumnWidth(1.0), // Pessary
+                  14: const pw.FlexColumnWidth(1.0), // Referral
+                  15: const pw.FlexColumnWidth(1.0), // Destination
+                  16: const pw.FlexColumnWidth(1.2), // Doctor
+                  17: const pw.FlexColumnWidth(1.1), // Nurse
+                  18: const pw.FlexColumnWidth(1.0), // Date
                 },
                 data: summary.patients.map((p) {
-                  final v = visitByPatientId[p.patientId];
+                  final v = visitByPatientId[p.patientId] ??
+                      visitByPatientId[p.patientId.trim().toLowerCase()] ??
+                      (p.id.trim().isNotEmpty ? visitByPatientId[p.id.trim().toLowerCase()] : null);
                   final campCode = p.campCode.isNotEmpty
                       ? p.campCode
                       : (p.patientId.split('-').length >= 2
@@ -1229,7 +1288,12 @@ class PdfReportService {
                             : summary.campCode);
 
                   final allMeds = v != null
-                      ? v.uniqueAllMedications
+                      ? v.uniqueAllMedications.where((m) {
+                          final low = m.trim().toLowerCase();
+                          return !ReportAggregationService.isDosageInstruction(m) &&
+                              low != 'ring pessary' &&
+                              low != 'pessary';
+                        }).toList()
                       : const <String>[];
                   final medsStr = allMeds.isNotEmpty
                       ? allMeds.join(', ')
@@ -1258,12 +1322,40 @@ class PdfReportService {
                     return '-';
                   }();
 
+                  final nurseName = () {
+                    final rawList = v?.attendingNurseNames.where((n) => n.trim().isNotEmpty).toList() ?? [];
+                    if (rawList.length > 1) {
+                      return rawList.map((n) => NurseProfile.stripPrefixes(n).trim()).where((n) => n.isNotEmpty).join(', ');
+                    } else if (v?.primaryNurseName != null && v!.primaryNurseName!.trim().isNotEmpty) {
+                      return NurseProfile.stripPrefixes(v.primaryNurseName!).trim();
+                    } else if (rawList.isNotEmpty) {
+                      return NurseProfile.stripPrefixes(rawList.first).trim();
+                    } else if (p.primaryNurseName != null && p.primaryNurseName!.trim().isNotEmpty) {
+                      return NurseProfile.stripPrefixes(p.primaryNurseName!).trim();
+                    }
+                    return '-';
+                  }();
+
                   final pTLevel = (v?.treatmentLevel?.trim().isNotEmpty == true)
                       ? v!.treatmentLevel!.trim()
                       : (p.treatmentLevel?.trim() ?? '');
                   final tLevelShort = (pTLevel == 'gyno_checkup' || pTLevel == 'full_check_up')
                       ? 'Gynocheck'
                       : ((pTLevel == 'counseling' || pTLevel == 'council_level') ? 'Counseling' : '-');
+
+                  final locParts = <String>[
+                    if (p.ward.trim().isNotEmpty) 'W${p.ward.trim()}',
+                    if (p.municipality.trim().isNotEmpty) p.municipality.trim(),
+                  ];
+                  final locStr = locParts.isNotEmpty ? locParts.join(', ') : '-';
+
+                  final complaintSet = <String>{
+                    ...p.reasonsForVisit.map((r) => r.trim()).where((r) => r.isNotEmpty),
+                    if (v != null && v.anamnesisComplaints['clinicalComplaints'] is List)
+                      ...(v.anamnesisComplaints['clinicalComplaints'] as List)
+                          .map((c) => c?.toString().replaceAll('_', ' ').trim() ?? '')
+                          .where((c) => c.isNotEmpty),
+                  };
 
                   return [
                     PdfReportService.sanitizeText(p.patientId),
@@ -1273,17 +1365,11 @@ class PdfReportService {
                     PdfReportService.sanitizeText(campCode),
                     p.age > 0 ? p.age.toString() : '-',
                     PdfReportService.sanitizeText(p.mobile),
-                    PdfReportService.sanitizeText(
-                      p.ward.isNotEmpty
-                          ? 'Ward ${p.ward}'
-                          : (p.municipality.isNotEmpty ? p.municipality : '-'),
-                    ),
+                    PdfReportService.sanitizeText(locStr),
                     PdfReportService.sanitizeText(p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : '-'),
                     PdfReportService.sanitizeText(p.spouseOrFatherName ?? '-'),
                     PdfReportService.sanitizeText(
-                      p.reasonsForVisit.isNotEmpty
-                          ? p.reasonsForVisit.join(', ')
-                          : '-',
+                      complaintSet.isNotEmpty ? complaintSet.join(', ') : '-',
                     ),
                     PdfReportService.sanitizeText(tLevelShort),
                     v?.highestPopStage != null ? 'Stage ${v!.highestPopStage}' : '-',
@@ -1294,12 +1380,13 @@ class PdfReportService {
                     ),
                     PdfReportService.sanitizeText(medsStr),
                     PdfReportService.sanitizeText(pessaryStr),
-                    PdfReportService.sanitizeText(v?.surgicalReferral ?? '-'),
+                    PdfReportService.sanitizeText(v?.surgicalReferral?.trim().isNotEmpty == true ? v!.surgicalReferral! : '-'),
                     PdfReportService.sanitizeText(
-                      v?.followUpDestination ?? '-',
+                      v?.followUpDestination?.trim().isNotEmpty == true ? v!.followUpDestination! : '-',
                     ),
                     PdfReportService.sanitizeText(docName),
-                    dateFormatter.format(p.intakeDate),
+                    PdfReportService.sanitizeText(nurseName.isNotEmpty ? nurseName : '-'),
+                    '${NepaliDateHelper.formatBsDate(p.intakeDate)} BS',
                   ];
                 }).toList(),
               ),
@@ -1376,9 +1463,17 @@ class PdfReportService {
     pw.TextAlign align = pw.TextAlign.left,
     bool isBold = false,
   }) {
+    final alignment = align == pw.TextAlign.right
+        ? pw.Alignment.centerRight
+        : (align == pw.TextAlign.center
+              ? pw.Alignment.center
+              : pw.Alignment.centerLeft);
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 3, horizontal: 6),
-      child: ne(text, size: 8, bold: isBold, color: 0xFF1E293B),
+      child: pw.Align(
+        alignment: alignment,
+        child: ne(text, size: 8, bold: isBold, color: 0xFF1E293B),
+      ),
     );
   }
 
@@ -1484,6 +1579,39 @@ class PdfReportService {
     return complaintDisplayList;
   }
 
+  static String _formatComplaintDetails(Map<String, dynamic>? detailsMap) {
+    if (detailsMap == null || detailsMap.isEmpty) return '';
+    final dur = detailsMap['duration']?.toString().trim() ?? '';
+    final rem = detailsMap['remarks']?.toString().trim() ?? '';
+    final optParts = <String>[];
+    final seenOpts = <String>{};
+    void addOpt(dynamic raw) {
+      if (raw == null) return;
+      if (raw is List) {
+        for (final item in raw) {
+          addOpt(item);
+        }
+        return;
+      }
+      final s = raw.toString().trim();
+      if (s.isEmpty) return;
+      final lower = s.toLowerCase();
+      if (seenOpts.add(lower)) {
+        optParts.add(s);
+      }
+    }
+
+    addOpt(detailsMap['options']);
+    addOpt(detailsMap['subOptions']);
+    addOpt(detailsMap['subOption']);
+
+    return [
+      dur,
+      optParts.join(', '),
+      rem,
+    ].where((s) => s.isNotEmpty).join(' | ');
+  }
+
   pw.Widget _buildPdfField(String label, String value, {bool isBold = false}) {
     final safeValue = sanitizeText(value);
     return pw.Padding(
@@ -1525,7 +1653,6 @@ class PdfReportService {
     final logoImage = await loadLogoImage();
     return _saveWithNepali(() async {
       final pdf = pw.Document(theme: theme);
-      final dateFormatter = DateFormat('yyyy-MM-dd');
       final timeFormatter = DateFormat('yyyy-MM-dd HH:mm');
 
       final primaryColor = PdfColor.fromHex(
@@ -1735,7 +1862,17 @@ class PdfReportService {
                       pw.Expanded(
                         child: _buildPdfField(
                           'Age / Marital',
-                          '${patient.age} yrs (${patient.maritalStatus})',
+                          () {
+                            final ageStr = patient.age > 0 ? '${patient.age} yrs' : 'Age N/A';
+                            final mStatus = patient.maritalStatus.trim();
+                            final mAge = (patient.maritalAge != null && patient.maritalAge! > 0)
+                                ? ', Married @ ${patient.maritalAge}y'
+                                : '';
+                            if (mStatus.isNotEmpty) {
+                              return '$ageStr ($mStatus$mAge)';
+                            }
+                            return mAge.isNotEmpty ? '$ageStr (${mAge.substring(2)})' : ageStr;
+                          }(),
                         ),
                       ),
                     ],
@@ -1749,8 +1886,10 @@ class PdfReportService {
                         child: _buildPdfField(
                           'Guardian / Spouse',
                           () {
-                            final name = patient.spouseOrFatherName ?? 'N/A';
-                            final rel = patient.relationshipType;
+                            final name = patient.spouseOrFatherName?.trim().isNotEmpty == true
+                                ? patient.spouseOrFatherName!.trim()
+                                : 'N/A';
+                            final rel = patient.relationshipType?.trim();
                             if (rel != null && rel.isNotEmpty && name != 'N/A') {
                               return '$name ($rel)';
                             }
@@ -1768,6 +1907,25 @@ class PdfReportService {
                       ),
                     ],
                   ),
+                  if ((patient.contactPerson?.trim().isNotEmpty ?? false) ||
+                      (patient.contactMobile?.trim().isNotEmpty ?? false)) ...[
+                    pw.SizedBox(height: 3),
+                    pw.Row(
+                      children: [
+                        pw.Expanded(
+                          child: _buildPdfField(
+                            'Emergency / Alternate Contact',
+                            () {
+                              final cp = patient.contactPerson?.trim() ?? '';
+                              final cm = patient.contactMobile?.trim() ?? '';
+                              if (cp.isNotEmpty && cm.isNotEmpty) return '$cp ($cm)';
+                              return cp.isNotEmpty ? cp : cm;
+                            }(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   pw.SizedBox(height: 3),
                   pw.Row(
                     children: [
@@ -1776,9 +1934,10 @@ class PdfReportService {
                           'Address',
                           () {
                             final parts = <String>[];
-                            if (patient.ward.isNotEmpty) parts.add('Ward ${patient.ward}');
-                            if (patient.municipality.isNotEmpty) parts.add(patient.municipality);
-                            if (patient.district.isNotEmpty) parts.add(patient.district);
+                            if (patient.ward.trim().isNotEmpty) parts.add('Ward ${patient.ward.trim()}');
+                            if (patient.municipality.trim().isNotEmpty) parts.add(patient.municipality.trim());
+                            if (patient.district.trim().isNotEmpty) parts.add(patient.district.trim());
+                            if (patient.province.trim().isNotEmpty) parts.add(patient.province.trim());
                             return parts.isNotEmpty ? parts.join(', ') : 'N/A';
                           }(),
                         ),
@@ -1786,10 +1945,22 @@ class PdfReportService {
                     ],
                   ),
                   pw.SizedBox(height: 3),
-                  _buildPdfField(
-                    'Consultation (परामर्श)',
-                    treatmentLevelLabel,
-                    isBold: true,
+                  pw.Row(
+                    children: [
+                      pw.Expanded(
+                        child: _buildPdfField(
+                          'Consultation (परामर्श)',
+                          treatmentLevelLabel,
+                          isBold: true,
+                        ),
+                      ),
+                      pw.Expanded(
+                        child: _buildPdfField(
+                          'Consents',
+                          'Treatment: ${patient.consentTreatment ? "Yes" : "No"} | Store Info: ${patient.consentStoreMedicalInfo ? "Yes" : "No"}',
+                        ),
+                      ),
+                    ],
                   ),
                   if (patient.reasonsForVisit.isNotEmpty) ...[
                     pw.SizedBox(height: 3),
@@ -1831,18 +2002,7 @@ class PdfReportService {
                         final title = _canonicalComplaintTitles[canon] ??
                             key.replaceAll('_', ' ').toUpperCase();
                         final detailsMap = item['details'] as Map<String, dynamic>?;
-                        String details = '';
-                        if (detailsMap != null && detailsMap.isNotEmpty) {
-                          final dur = detailsMap['duration']?.toString() ?? '';
-                          final rem = detailsMap['remarks']?.toString() ?? '';
-                          final opts = detailsMap['options'];
-                          final optStr = opts is List ? opts.join(', ') : '';
-                          details = [
-                            dur,
-                            optStr,
-                            rem,
-                          ].where((s) => s.isNotEmpty).join(' | ');
-                        }
+                        final details = _formatComplaintDetails(detailsMap);
                         return pw.Padding(
                           padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
                           child: pw.Row(
@@ -1862,24 +2022,22 @@ class PdfReportService {
                               ),
                               pw.SizedBox(
                                 width: 170,
-                                child: pw.Text(
+                                child: ne(
                                   title,
-                                  style: pw.TextStyle(
-                                    fontSize: 8,
-                                    fontWeight: pw.FontWeight.bold,
-                                    color: darkTextColor,
-                                  ),
+                                  size: 8,
+                                  bold: true,
+                                  color: 0xFF1E293B,
+                                  maxWidth: 165,
                                 ),
                               ),
                               pw.Expanded(
-                                child: pw.Text(
+                                child: ne(
                                   details.isNotEmpty
                                       ? details
                                       : 'Present',
-                                  style: const pw.TextStyle(
-                                    fontSize: 8,
-                                    color: PdfColors.grey800,
-                                  ),
+                                  size: 8,
+                                  color: 0xFF334155,
+                                  maxWidth: 330,
                                 ),
                               ),
                             ],
@@ -2002,8 +2160,8 @@ class PdfReportService {
                           children: [
                             _buildPdfField(
                               'Blood Pressure',
-                              visit?.systolicBp != null
-                                  ? '${visit!.systolicBp}/${visit.diastolicBp ?? 0} mmHg'
+                              (visit?.systolicBp != null || visit?.diastolicBp != null)
+                                  ? '${visit?.systolicBp ?? "—"}/${visit?.diastolicBp ?? "—"} mmHg'
                                   : 'N/A',
                               isBold: true,
                             ),
@@ -2064,7 +2222,7 @@ class PdfReportService {
                           'ECG',
                           (visit?.ecgNotes != null && visit!.ecgNotes!.trim().isNotEmpty)
                               ? sanitizeText(visit.ecgNotes!)
-                              : 'Not Done',
+                              : 'Not Recorded',
                         ),
                       ),
                     ],
@@ -2096,41 +2254,56 @@ class PdfReportService {
               ),
               child: pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
-                children: [
-                  _buildPopBadge(
-                    'ANTERIOR (Cystocele)',
-                    visit?.popAnteriorStage == null
-                        ? 'Not Recorded'
-                        : (visit!.popAnteriorStage == 0
-                            ? 'Stage 0 (Normal)'
-                            : 'Stage ${visit.popAnteriorStage}'),
-                    isHighlight: visit?.popAnteriorStage == 2,
-                    isCritical: (visit?.popAnteriorStage ?? 0) >= 3,
-                    isNormal: visit?.popAnteriorStage == 0,
-                  ),
-                  _buildPopBadge(
-                    'MIDDLE (Uterine)',
-                    visit?.popMiddleStage == null
-                        ? 'Not Recorded'
-                        : (visit!.popMiddleStage == 0
-                            ? 'Stage 0 (Normal)'
-                            : 'Stage ${visit.popMiddleStage}'),
-                    isHighlight: visit?.popMiddleStage == 2,
-                    isCritical: (visit?.popMiddleStage ?? 0) >= 3,
-                    isNormal: visit?.popMiddleStage == 0,
-                  ),
-                  _buildPopBadge(
-                    'POSTERIOR (Rectocele)',
-                    visit?.popPosteriorStage == null
-                        ? 'Not Recorded'
-                        : (visit!.popPosteriorStage == 0
-                            ? 'Stage 0 (Normal)'
-                            : 'Stage ${visit.popPosteriorStage}'),
-                    isHighlight: visit?.popPosteriorStage == 2,
-                    isCritical: (visit?.popPosteriorStage ?? 0) >= 3,
-                    isNormal: visit?.popPosteriorStage == 0,
-                  ),
-                ],
+                children: (visit?.popAnteriorStage == null &&
+                        visit?.popMiddleStage == null &&
+                        visit?.popPosteriorStage == null &&
+                        visit?.highestPopStage != null)
+                    ? [
+                        _buildPopBadge(
+                          'HIGHEST POP STAGE (OVERALL)',
+                          visit!.highestPopStage == 0
+                              ? 'Stage 0 (Normal)'
+                              : 'Stage ${visit.highestPopStage}',
+                          isHighlight: visit.highestPopStage == 2,
+                          isCritical: (visit.highestPopStage ?? 0) >= 3,
+                          isNormal: visit.highestPopStage == 0,
+                        ),
+                      ]
+                    : [
+                        _buildPopBadge(
+                          'ANTERIOR (Cystocele)',
+                          visit?.popAnteriorStage == null
+                              ? 'Not Recorded'
+                              : (visit!.popAnteriorStage == 0
+                                  ? 'Stage 0 (Normal)'
+                                  : 'Stage ${visit.popAnteriorStage}'),
+                          isHighlight: visit?.popAnteriorStage == 2,
+                          isCritical: (visit?.popAnteriorStage ?? 0) >= 3,
+                          isNormal: visit?.popAnteriorStage == 0,
+                        ),
+                        _buildPopBadge(
+                          'MIDDLE (Uterine)',
+                          visit?.popMiddleStage == null
+                              ? 'Not Recorded'
+                              : (visit!.popMiddleStage == 0
+                                  ? 'Stage 0 (Normal)'
+                                  : 'Stage ${visit.popMiddleStage}'),
+                          isHighlight: visit?.popMiddleStage == 2,
+                          isCritical: (visit?.popMiddleStage ?? 0) >= 3,
+                          isNormal: visit?.popMiddleStage == 0,
+                        ),
+                        _buildPopBadge(
+                          'POSTERIOR (Rectocele)',
+                          visit?.popPosteriorStage == null
+                              ? 'Not Recorded'
+                              : (visit!.popPosteriorStage == 0
+                                  ? 'Stage 0 (Normal)'
+                                  : 'Stage ${visit.popPosteriorStage}'),
+                          isHighlight: visit?.popPosteriorStage == 2,
+                          isCritical: (visit?.popPosteriorStage ?? 0) >= 3,
+                          isNormal: visit?.popPosteriorStage == 0,
+                        ),
+                      ],
               ),
             ),
             pw.SizedBox(height: 4.5),
@@ -2169,12 +2342,31 @@ class PdfReportService {
                     pw.SizedBox(height: 2),
                     _buildPdfField('Other Medications', effectiveCustomMed),
                   ],
-                  if (effectivePessarySize != null &&
-                      effectivePessarySize.isNotEmpty) ...[
+                  if ((effectivePessaryType != null &&
+                          effectivePessaryType.trim().isNotEmpty) ||
+                      (effectivePessarySize != null &&
+                          effectivePessarySize.trim().isNotEmpty)) ...[
                     pw.SizedBox(height: 2),
                     _buildPdfField(
                       'Ring Pessary Fitted',
-                      '${effectivePessaryType ?? "Ring Pessary"} (Size: ${ClinicalConstants.formatPessarySize(effectivePessarySize)})',
+                      (effectivePessarySize != null &&
+                              effectivePessarySize.trim().isNotEmpty)
+                          ? '${effectivePessaryType?.trim().isNotEmpty == true ? effectivePessaryType!.trim() : "Ring Pessary"} (Size: ${ClinicalConstants.formatPessarySize(effectivePessarySize)})'
+                          : effectivePessaryType!.trim(),
+                      isBold: true,
+                    ),
+                  ],
+                  if ((visit?.surgeryDone ?? patient.surgeryDone) == true) ...[
+                    pw.SizedBox(height: 2),
+                    _buildPdfField(
+                      'Surgery Performed',
+                      sanitizeText(
+                        (visit?.surgeryType?.trim().isNotEmpty == true)
+                            ? visit!.surgeryType!.trim()
+                            : ((patient.surgeryType?.trim().isNotEmpty == true)
+                                ? patient.surgeryType!.trim()
+                                : 'Yes (Recorded)'),
+                      ),
                       isBold: true,
                     ),
                   ],
@@ -2219,18 +2411,18 @@ class PdfReportService {
                       pw.Expanded(
                         child: _buildPdfField(
                           'Follow-up Center',
-                          visit?.followUpDestination?.isNotEmpty == true
-                              ? visit!.followUpDestination!
-                              : 'Local Health Post',
+                          visit?.followUpDestination?.trim().isNotEmpty == true
+                              ? visit!.followUpDestination!.trim()
+                              : 'None / Not Specified',
                         ),
                       ),
                       pw.Expanded(
                         child: _buildPdfField(
                           'Surgical Referral',
-                          visit?.surgicalReferral?.isNotEmpty == true
-                              ? visit!.surgicalReferral!
+                          visit?.surgicalReferral?.trim().isNotEmpty == true
+                              ? visit!.surgicalReferral!.trim()
                               : 'None Indicated',
-                          isBold: visit?.surgicalReferral?.isNotEmpty == true,
+                          isBold: visit?.surgicalReferral?.trim().isNotEmpty == true,
                         ),
                       ),
                     ],
@@ -2267,7 +2459,8 @@ class PdfReportService {
               pw.SizedBox(height: 2.5),
               ...allVisits.map((v) {
                 final isFollowUp = v.isFollowUp;
-                final dateFormatted = dateFormatter.format(v.visitDate);
+                final dateFormatted =
+                    NepaliLocalizationService.formatDualCalendarDate(v.visitDate);
                 return pw.Container(
                   margin: const pw.EdgeInsets.only(bottom: 3.5),
                   padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -2291,18 +2484,15 @@ class PdfReportService {
                       pw.Row(
                         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                         children: [
-                          pw.Text(
-                            sanitizeText(
+                          pw.Expanded(
+                            child: ne(
                               isFollowUp
                                   ? 'Follow-Up Review ($dateFormatted)'
                                   : 'Initial Camp Examination ($dateFormatted)',
-                            ),
-                            style: pw.TextStyle(
-                              fontSize: 8.5,
-                              fontWeight: pw.FontWeight.bold,
-                              color: isFollowUp
-                                  ? PdfColors.blueGrey800
-                                  : primaryColor,
+                              size: 8.5,
+                              bold: true,
+                              color: isFollowUp ? 0xFF334155 : 0xFF30026E,
+                              maxWidth: 300,
                             ),
                           ),
                           pw.Text(
@@ -2329,63 +2519,52 @@ class PdfReportService {
                               ),
                             ),
                           ),
-                          if (v.pessarySize != null &&
-                              v.pessarySize!.isNotEmpty)
-                            pw.Text(
-                              sanitizeText(
-                                'Pessary: ${v.pessaryType ?? "Ring"} Sz ${v.formattedPessarySize}',
-                              ),
-                              style: pw.TextStyle(
-                                fontSize: 8.5,
-                                color: primaryColor,
-                              ),
+                          if ((v.pessaryType != null &&
+                                  v.pessaryType!.trim().isNotEmpty) ||
+                              (v.pessarySize != null &&
+                                  v.pessarySize!.trim().isNotEmpty))
+                            ne(
+                              (v.pessarySize != null &&
+                                      v.pessarySize!.trim().isNotEmpty)
+                                  ? 'Pessary: ${v.pessaryType?.trim().isNotEmpty == true ? v.pessaryType!.trim() : "Ring"} Sz ${v.formattedPessarySize}'
+                                  : 'Pessary: ${v.pessaryType!.trim()}',
+                              size: 8.0,
+                              color: 0xFF30026E,
                             ),
                           if (v.surgeryDone)
-                            pw.Text(
-                              sanitizeText(
-                                ' | Surgery: ${v.surgeryType ?? "Done"}',
-                              ),
-                              style: pw.TextStyle(
-                                fontSize: 8.5,
-                                color: secondaryColor,
-                              ),
+                            ne(
+                              ' | Surgery: ${v.surgeryType?.trim().isNotEmpty == true ? v.surgeryType!.trim() : "Done"}',
+                              size: 8.0,
+                              color: 0xFF81005D,
                             ),
                         ],
                       ),
                       if (v.diagnoses.isNotEmpty) ...[
                         pw.SizedBox(height: 1.5),
-                        pw.Text(
-                          sanitizeText('Diagnoses: ${v.diagnoses.join(", ")}'),
-                          style: const pw.TextStyle(
-                            fontSize: 7.5,
-                            color: PdfColors.grey800,
-                          ),
+                        ne(
+                          'Diagnoses: ${v.diagnoses.join(", ")}',
+                          size: 7.5,
+                          color: 0xFF334155,
+                          maxWidth: 515,
                         ),
                       ],
                       if (v.uniqueAllMedications.isNotEmpty) ...[
                         pw.SizedBox(height: 1.5),
-                        pw.Text(
-                          sanitizeText(
-                            'Medications: ${v.uniqueAllMedications.join(", ")}',
-                          ),
-                          style: const pw.TextStyle(
-                            fontSize: 7.5,
-                            color: PdfColors.grey800,
-                          ),
+                        ne(
+                          'Medications: ${v.uniqueAllMedications.join(", ")}',
+                          size: 7.5,
+                          color: 0xFF334155,
+                          maxWidth: 515,
                         ),
                       ],
                       if (v.followUpNotes != null &&
-                          v.followUpNotes!.isNotEmpty) ...[
+                          v.followUpNotes!.trim().isNotEmpty) ...[
                         pw.SizedBox(height: 1.5),
-                        pw.Text(
-                          sanitizeText(
-                            'Follow-up / Encounter Notes: ${v.followUpNotes}',
-                          ),
-                          style: pw.TextStyle(
-                            fontSize: 7.5,
-                            fontStyle: pw.FontStyle.italic,
-                            color: PdfColors.grey700,
-                          ),
+                        ne(
+                          'Follow-up / Encounter Notes: ${v.followUpNotes!.trim()}',
+                          size: 7.5,
+                          color: 0xFF475569,
+                          maxWidth: 515,
                         ),
                       ],
                     ],
@@ -2428,11 +2607,13 @@ class PdfReportService {
                     () {
                       final rawDocList = (visit?.attendingDoctorNames.isNotEmpty == true
                           ? visit!.attendingDoctorNames
-                          : (camp?.doctorNames.isNotEmpty == true
-                              ? camp!.doctorNames
-                              : (camp?.doctorName.trim().isNotEmpty == true
-                                  ? [camp!.doctorName]
-                                  : <String>[])));
+                          : (visit?.primaryDoctorName?.trim().isNotEmpty == true
+                              ? [visit!.primaryDoctorName!.trim()]
+                              : (camp?.doctorNames.isNotEmpty == true
+                                  ? camp!.doctorNames
+                                  : (camp?.doctorName.trim().isNotEmpty == true
+                                      ? [camp!.doctorName]
+                                      : <String>[]))));
                       final parsedDocs = rawDocList
                           .map(DoctorProfile.parse)
                           .where((d) => d.isValid)
@@ -2449,13 +2630,11 @@ class PdfReportService {
                       return pw.Column(
                         children: [
                           if (docTitle != null && docTitle.isNotEmpty) ...[
-                            pw.Text(
-                              sanitizeText(docTitle),
-                              style: pw.TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: pw.FontWeight.bold,
-                                color: primaryColor,
-                              ),
+                            ne(
+                              docTitle,
+                              size: 8.5,
+                              bold: true,
+                              color: 0xFF30026E,
                             ),
                             pw.SizedBox(height: 2),
                           ],
@@ -2819,7 +2998,11 @@ class PdfReportService {
                       pw.Expanded(
                         child: _buildPdfField(
                           'Age',
-                          '${patient.age} yrs (${patient.maritalStatus})',
+                          () {
+                            final ageStr = patient.age > 0 ? '${patient.age} yrs' : 'Age N/A';
+                            final mStatus = patient.maritalStatus.trim();
+                            return mStatus.isNotEmpty ? '$ageStr ($mStatus)' : ageStr;
+                          }(),
                         ),
                       ),
                     ],
@@ -2832,8 +3015,10 @@ class PdfReportService {
                         child: _buildPdfField(
                           'Guardian / Spouse',
                           () {
-                            final name = patient.spouseOrFatherName ?? 'N/A';
-                            final rel = patient.relationshipType;
+                            final name = patient.spouseOrFatherName?.trim().isNotEmpty == true
+                                ? patient.spouseOrFatherName!.trim()
+                                : 'N/A';
+                            final rel = patient.relationshipType?.trim();
                             if (rel != null && rel.isNotEmpty && name != 'N/A') {
                               return '$name ($rel)';
                             }
@@ -2877,7 +3062,14 @@ class PdfReportService {
                         flex: 5,
                         child: _buildPdfField(
                           'Address',
-                          'Ward ${patient.ward}, ${patient.municipality}, ${patient.district}',
+                          () {
+                            final parts = <String>[];
+                            if (patient.ward.trim().isNotEmpty) parts.add('Ward ${patient.ward.trim()}');
+                            if (patient.municipality.trim().isNotEmpty) parts.add(patient.municipality.trim());
+                            if (patient.district.trim().isNotEmpty) parts.add(patient.district.trim());
+                            if (patient.province.trim().isNotEmpty) parts.add(patient.province.trim());
+                            return parts.isNotEmpty ? parts.join(', ') : 'N/A';
+                          }(),
                         ),
                       ),
                       pw.SizedBox(width: 12),
@@ -3419,14 +3611,7 @@ class PdfReportService {
                       final title = _canonicalComplaintTitles[canon] ??
                           key.replaceAll('_', ' ').toUpperCase();
                       final detailsMap = item['details'] as Map<String, dynamic>?;
-                      String details = '';
-                      if (detailsMap != null && detailsMap.isNotEmpty) {
-                        final dur = detailsMap['duration']?.toString() ?? '';
-                        final rem = detailsMap['remarks']?.toString() ?? '';
-                        final opts = detailsMap['options'];
-                        final optStr = opts is List ? opts.join(', ') : '';
-                        details = [dur, optStr, rem].where((s) => s.isNotEmpty).join(' | ');
-                      }
+                      final details = _formatComplaintDetails(detailsMap);
                       return pw.Padding(
                         padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
                         child: pw.Row(
@@ -3443,22 +3628,20 @@ class PdfReportService {
                             ),
                             pw.SizedBox(
                               width: 155,
-                              child: pw.Text(
+                              child: ne(
                                 title,
-                                style: pw.TextStyle(
-                                  fontSize: 8,
-                                  fontWeight: pw.FontWeight.bold,
-                                  color: dark,
-                                ),
+                                size: 8,
+                                bold: true,
+                                color: 0xFF1E293B,
+                                maxWidth: 150,
                               ),
                             ),
                             pw.Expanded(
-                              child: pw.Text(
+                              child: ne(
                                 details.isNotEmpty ? details : 'Present',
-                                style: const pw.TextStyle(
-                                  fontSize: 8,
-                                  color: PdfColors.grey800,
-                                ),
+                                size: 8,
+                                color: 0xFF334155,
+                                maxWidth: 345,
                               ),
                             ),
                           ],
@@ -3523,6 +3706,8 @@ class PdfReportService {
                 visit.vaginaRemarks != null ||
                 visit.vulvaRemarks != null ||
                 visit.uterusRemarks != null ||
+                visit.pelvicFloorTone != null ||
+                visit.uterusInside != null ||
                 visit.examDate != null) ...[
               _buildPdfSectionHeader(
                 '3. OBSTETRIC HISTORY & EXAMINATION',
@@ -3648,8 +3833,8 @@ class PdfReportService {
                           children: [
                             _buildPdfField(
                               'Blood Pressure',
-                              visit.systolicBp != null
-                                  ? '${visit.systolicBp}/${visit.diastolicBp} mmHg'
+                              (visit.systolicBp != null || visit.diastolicBp != null)
+                                  ? '${visit.systolicBp ?? "—"}/${visit.diastolicBp ?? "—"} mmHg'
                                   : 'N/A',
                               isBold: true,
                             ),
@@ -3715,7 +3900,7 @@ class PdfReportService {
                           'ECG',
                           (visit.ecgNotes != null && visit.ecgNotes!.trim().isNotEmpty)
                               ? sanitizeText(visit.ecgNotes!)
-                              : 'Not Done',
+                              : 'Not Recorded',
                         ),
                       ),
                     ],
@@ -3745,41 +3930,56 @@ class PdfReportService {
               ),
               child: pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceAround,
-                children: [
-                  _buildPopBadge(
-                    'ANTERIOR (Cystocele)',
-                    visit.popAnteriorStage == null
-                        ? 'Not Recorded'
-                        : (visit.popAnteriorStage == 0
-                            ? 'Stage 0 (Normal)'
-                            : 'Stage ${visit.popAnteriorStage}'),
-                    isHighlight: visit.popAnteriorStage == 2,
-                    isCritical: (visit.popAnteriorStage ?? 0) >= 3,
-                    isNormal: visit.popAnteriorStage == 0,
-                  ),
-                  _buildPopBadge(
-                    'MIDDLE (Uterine)',
-                    visit.popMiddleStage == null
-                        ? 'Not Recorded'
-                        : (visit.popMiddleStage == 0
-                            ? 'Stage 0 (Normal)'
-                            : 'Stage ${visit.popMiddleStage}'),
-                    isHighlight: visit.popMiddleStage == 2,
-                    isCritical: (visit.popMiddleStage ?? 0) >= 3,
-                    isNormal: visit.popMiddleStage == 0,
-                  ),
-                  _buildPopBadge(
-                    'POSTERIOR (Rectocele)',
-                    visit.popPosteriorStage == null
-                        ? 'Not Recorded'
-                        : (visit.popPosteriorStage == 0
-                            ? 'Stage 0 (Normal)'
-                            : 'Stage ${visit.popPosteriorStage}'),
-                    isHighlight: visit.popPosteriorStage == 2,
-                    isCritical: (visit.popPosteriorStage ?? 0) >= 3,
-                    isNormal: visit.popPosteriorStage == 0,
-                  ),
-                ],
+                children: (visit.popAnteriorStage == null &&
+                        visit.popMiddleStage == null &&
+                        visit.popPosteriorStage == null &&
+                        visit.highestPopStage != null)
+                    ? [
+                        _buildPopBadge(
+                          'HIGHEST POP STAGE (OVERALL)',
+                          visit.highestPopStage == 0
+                              ? 'Stage 0 (Normal)'
+                              : 'Stage ${visit.highestPopStage}',
+                          isHighlight: visit.highestPopStage == 2,
+                          isCritical: (visit.highestPopStage ?? 0) >= 3,
+                          isNormal: visit.highestPopStage == 0,
+                        ),
+                      ]
+                    : [
+                        _buildPopBadge(
+                          'ANTERIOR (Cystocele)',
+                          visit.popAnteriorStage == null
+                              ? 'Not Recorded'
+                              : (visit.popAnteriorStage == 0
+                                  ? 'Stage 0 (Normal)'
+                                  : 'Stage ${visit.popAnteriorStage}'),
+                          isHighlight: visit.popAnteriorStage == 2,
+                          isCritical: (visit.popAnteriorStage ?? 0) >= 3,
+                          isNormal: visit.popAnteriorStage == 0,
+                        ),
+                        _buildPopBadge(
+                          'MIDDLE (Uterine)',
+                          visit.popMiddleStage == null
+                              ? 'Not Recorded'
+                              : (visit.popMiddleStage == 0
+                                  ? 'Stage 0 (Normal)'
+                                  : 'Stage ${visit.popMiddleStage}'),
+                          isHighlight: visit.popMiddleStage == 2,
+                          isCritical: (visit.popMiddleStage ?? 0) >= 3,
+                          isNormal: visit.popMiddleStage == 0,
+                        ),
+                        _buildPopBadge(
+                          'POSTERIOR (Rectocele)',
+                          visit.popPosteriorStage == null
+                              ? 'Not Recorded'
+                              : (visit.popPosteriorStage == 0
+                                  ? 'Stage 0 (Normal)'
+                                  : 'Stage ${visit.popPosteriorStage}'),
+                          isHighlight: visit.popPosteriorStage == 2,
+                          isCritical: (visit.popPosteriorStage ?? 0) >= 3,
+                          isNormal: visit.popPosteriorStage == 0,
+                        ),
+                      ],
               ),
             ),
             pw.SizedBox(height: 4.5),
@@ -3827,11 +4027,17 @@ class PdfReportService {
                       sanitizeText(visit.normalizedCustomMedication!),
                     ),
                   ],
-                  if (visit.pessaryType != null) ...[
+                  if ((visit.pessaryType != null &&
+                          visit.pessaryType!.trim().isNotEmpty) ||
+                      (visit.pessarySize != null &&
+                          visit.pessarySize!.trim().isNotEmpty)) ...[
                     pw.SizedBox(height: 2),
                     _buildPdfField(
                       'Ring Pessary',
-                      '${sanitizeText(visit.pessaryType!)} (${ClinicalConstants.formatPessarySize(visit.pessarySize)})',
+                      (visit.pessarySize != null &&
+                              visit.pessarySize!.trim().isNotEmpty)
+                          ? '${sanitizeText(visit.pessaryType?.trim().isNotEmpty == true ? visit.pessaryType!.trim() : "Ring Pessary")} (${ClinicalConstants.formatPessarySize(visit.pessarySize)})'
+                          : sanitizeText(visit.pessaryType!.trim()),
                       isBold: true,
                     ),
                   ],
@@ -3887,7 +4093,9 @@ class PdfReportService {
                         child: _buildPdfField(
                           'Follow-up Center',
                           sanitizeText(
-                            visit.followUpDestination ?? 'Local Health Post',
+                            visit.followUpDestination?.trim().isNotEmpty == true
+                                ? visit.followUpDestination!.trim()
+                                : 'None / Not Specified',
                           ),
                         ),
                       ),
@@ -4009,7 +4217,7 @@ class PdfReportService {
                       ),
                     ),
                     pw.Text(
-                      '${sanitizeText(organizationName)} — Attested Clinical Record',
+                      '${sanitizeText(effectiveOrgName)} — Attested Clinical Record',
                       style: pw.TextStyle(fontSize: 7.5, color: secondary),
                     ),
                   ],
@@ -4020,11 +4228,13 @@ class PdfReportService {
                     () {
                       final rawDocList = (visit.attendingDoctorNames.isNotEmpty
                           ? visit.attendingDoctorNames
-                          : (camp != null && camp.doctorNames.isNotEmpty
-                              ? camp.doctorNames
-                              : (camp != null && camp.doctorName.trim().isNotEmpty
-                                  ? [camp.doctorName]
-                                  : <String>[])));
+                          : (visit.primaryDoctorName?.trim().isNotEmpty == true
+                              ? [visit.primaryDoctorName!.trim()]
+                              : (camp != null && camp.doctorNames.isNotEmpty
+                                  ? camp.doctorNames
+                                  : (camp != null && camp.doctorName.trim().isNotEmpty
+                                      ? [camp.doctorName]
+                                      : <String>[]))));
                       final parsedDocs = rawDocList
                           .map(DoctorProfile.parse)
                           .where((d) => d.isValid)
@@ -4042,13 +4252,11 @@ class PdfReportService {
                         crossAxisAlignment: pw.CrossAxisAlignment.center,
                         children: [
                           if (docTitle != null && docTitle.isNotEmpty) ...[
-                            pw.Text(
-                              sanitizeText(docTitle),
-                              style: pw.TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: pw.FontWeight.bold,
-                                color: encounterColor,
-                              ),
+                            ne(
+                              docTitle,
+                              size: 8.5,
+                              bold: true,
+                              color: isFollowUp ? 0xFF81005D : 0xFF30026E,
                             ),
                             pw.SizedBox(height: 2),
                           ],
@@ -5586,7 +5794,8 @@ class PdfReportService {
     }
 
     // ── Resolve Nurse Information ──
-    final bool showNurse = camp?.showNurseOnForms ?? (nurse != null || allNursesChecklist);
+    final bool showNurse =
+        camp?.showNurseOnForms ?? (nurse != null || allNursesChecklist || blankNurseLines);
     final List<NurseProfile> campNurses =
         camp?.nurseProfiles.toSet().toList() ?? <NurseProfile>[];
     final List<NurseProfile> effectiveNurses = campNurses;
@@ -6617,13 +6826,11 @@ class PdfReportService {
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
-                        pw.Text(
+                        ne(
                           'Reason for visit / आउनुको कारण:',
-                          style: pw.TextStyle(
-                            fontSize: 8.5,
-                            fontWeight: pw.FontWeight.bold,
-                            color: dark,
-                          ),
+                          size: 8.5,
+                          bold: true,
+                          color: 0xFF1E293B,
                         ),
                         pw.SizedBox(height: 3.0),
                         () {
@@ -9650,7 +9857,9 @@ class PdfReportService {
     final theme = await getPdfTheme();
     return _saveWithNepali(() async {
       final doc = pw.Document(theme: theme);
-      final hasClinical = patient.hasClinicalVisit;
+      final hasStation2 = patient.hasStation2 ?? patient.hasClinicalVisit;
+      final hasStation3To6 = patient.hasStation3To6 ?? patient.hasClinicalVisit;
+      final allStationsDone = hasStation2 && hasStation3To6;
       final reasonsStr = patient.reasonsForVisit.isNotEmpty
           ? patient.reasonsForVisit
                 .map((r) => sanitizeText(r.replaceAll('_', ' ')))
@@ -9664,6 +9873,17 @@ class PdfReportService {
                 : '');
       final docProfile = DoctorProfile.parse(docRaw);
       final docName = sanitizeText(docProfile.displayName);
+
+      final addressParts = <String>[
+        if (patient.ward.trim().isNotEmpty) 'Ward ${sanitizeText(patient.ward.trim())}',
+        if (patient.municipality.trim().isNotEmpty) sanitizeText(patient.municipality.trim()),
+        if (patient.district.trim().isNotEmpty) sanitizeText(patient.district.trim()),
+      ];
+      final addressStr = addressParts.isNotEmpty ? addressParts.join(', ') : 'N/A';
+      final ageStr = patient.age > 0 ? '${patient.age} yrs' : 'Age N/A';
+      final maritalStr = patient.maritalStatus.trim().isNotEmpty
+          ? sanitizeText(patient.maritalStatus.trim())
+          : 'N/A';
 
       final brandViolet = PdfColor.fromHex('30026E');
       final brandMagenta = PdfColor.fromHex('81005D');
@@ -9758,17 +9978,17 @@ class PdfReportService {
                         textAlign: pw.TextAlign.center,
                       ),
                       pw.SizedBox(height: 2),
-                      pw.Text(
-                        sanitizeText(
-                          camp?.name,
-                          fallback: 'Gynecological Health Outreach Camp',
+                      pw.Center(
+                        child: ne(
+                          sanitizeText(
+                            camp?.name,
+                            fallback: 'Gynecological Health Outreach Camp',
+                          ),
+                          size: 14,
+                          bold: true,
+                          color: 0xFF000000,
+                          maxWidth: 350,
                         ),
-                        style: pw.TextStyle(
-                          fontSize: 14,
-                          fontWeight: pw.FontWeight.bold,
-                          color: PdfColors.black,
-                        ),
-                        textAlign: pw.TextAlign.center,
                       ),
                       pw.Text(
                         'PATIENT FOLLOW-UP TOKEN SLIP & TRIAGE ROUTING PASS',
@@ -9819,24 +10039,28 @@ class PdfReportService {
                               ],
                             ),
                             pw.SizedBox(height: 3),
-                            pw.Text(
+                            ne(
                               'Name: ${sanitizeText(patient.fullName)}',
-                              style: pw.TextStyle(
-                                fontSize: 12,
-                                fontWeight: pw.FontWeight.bold,
-                              ),
+                              size: 12,
+                              bold: true,
+                              color: 0xFF000000,
+                              maxWidth: 265,
                             ),
                             pw.Text(
-                              'Age: ${patient.age} yrs | Marital: ${sanitizeText(patient.maritalStatus)}',
+                              'Age: $ageStr | Marital: $maritalStr',
                               style: const pw.TextStyle(fontSize: 10.5),
                             ),
-                            pw.Text(
+                            ne(
                               'Guardian/Spouse: ${sanitizeText(patient.spouseOrFatherName, fallback: "N/A")}',
-                              style: const pw.TextStyle(fontSize: 10.5),
+                              size: 10.5,
+                              color: 0xFF000000,
+                              maxWidth: 265,
                             ),
-                            pw.Text(
-                              'Address: Ward ${sanitizeText(patient.ward)}, ${sanitizeText(patient.municipality.isNotEmpty ? patient.municipality : patient.district)}',
-                              style: const pw.TextStyle(fontSize: 10.5),
+                            ne(
+                              'Address: $addressStr',
+                              size: 10.5,
+                              color: 0xFF000000,
+                              maxWidth: 265,
                             ),
                             pw.Text(
                               'Mobile: ${patient.mobile.isNotEmpty ? sanitizeText(patient.mobile) : "N/A"}',
@@ -9901,23 +10125,21 @@ class PdfReportService {
                       children: [
                         if (reasonsStr.isNotEmpty)
                           pw.Expanded(
-                            child: pw.Text(
+                            child: ne(
                               'Chief Complaint: $reasonsStr',
-                              style: pw.TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: pw.FontWeight.bold,
-                                color: PdfColors.grey800,
-                              ),
+                              size: 9.5,
+                              bold: true,
+                              color: 0xFF1F2937,
+                              maxWidth: 210,
                             ),
                           ),
                         if (docName.isNotEmpty)
-                          pw.Text(
+                          ne(
                             'Doctor: $docName',
-                            style: pw.TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: pw.FontWeight.bold,
-                              color: brandViolet,
-                            ),
+                            size: 9.5,
+                            bold: true,
+                            color: 0xFF30026E,
+                            maxWidth: 110,
                           ),
                         if (patient.highestPopStage != null) ...[
                           pw.SizedBox(width: 6),
@@ -9954,25 +10176,25 @@ class PdfReportService {
                         vertical: 2,
                       ),
                       decoration: pw.BoxDecoration(
-                        color: hasClinical
+                        color: allStationsDone
                             ? brandLightBg
                             : const PdfColor(1, 0.98, 0.92),
                         borderRadius: const pw.BorderRadius.all(
                           pw.Radius.circular(4),
                         ),
                         border: pw.Border.all(
-                          color: hasClinical ? brandViolet : PdfColors.amber700,
+                          color: allStationsDone ? brandViolet : PdfColors.amber700,
                           width: 0.8,
                         ),
                       ),
                       child: pw.Text(
-                        hasClinical
+                        allStationsDone
                             ? 'ALL STATIONS COMPLETED'
                             : 'IN PROGRESS / PENDING',
                         style: pw.TextStyle(
                           fontSize: 8.5,
                           fontWeight: pw.FontWeight.bold,
-                          color: hasClinical ? brandViolet : PdfColors.amber900,
+                          color: allStationsDone ? brandViolet : PdfColors.amber900,
                         ),
                       ),
                     ),
@@ -9982,23 +10204,23 @@ class PdfReportService {
                 stationRow('Station 1: Registration & Intake', isDone: true),
                 stationRow(
                   'Station 2: Physical & POP Exam',
-                  isDone: hasClinical,
+                  isDone: hasStation2,
                 ),
                 stationRow(
                   'Station 3: Vitals & Lab Testing',
-                  isDone: hasClinical,
+                  isDone: hasStation3To6,
                 ),
                 stationRow(
                   'Station 4: Doctor Assessment & Diagnoses',
-                  isDone: hasClinical,
+                  isDone: hasStation3To6,
                 ),
                 stationRow(
                   'Station 5: Treatment & Pharmacy',
-                  isDone: hasClinical,
+                  isDone: hasStation3To6,
                 ),
                 stationRow(
                   'Station 6: Discharge & Referral',
-                  isDone: hasClinical,
+                  isDone: hasStation3To6,
                 ),
                 pw.Spacer(),
                 pw.Divider(color: PdfColors.grey300),

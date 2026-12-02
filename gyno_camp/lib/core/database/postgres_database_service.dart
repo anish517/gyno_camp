@@ -125,9 +125,11 @@ class PostgresDatabaseService {
         tenant_id TEXT DEFAULT 'tenant_default',
         tenant_name TEXT DEFAULT 'Outreach Health Center',
         password_hash TEXT,
-        pin_hash TEXT
+        pin_hash TEXT,
+        updated_at TEXT
       );
     ''');
+    await conn.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TEXT;');
 
     // Devices table
     await conn.execute('''
@@ -291,6 +293,7 @@ class PostgresDatabaseService {
       await conn.execute("ALTER TABLE clinical_visits ADD COLUMN IF NOT EXISTS conclusion_date TEXT;");
       await conn.execute("ALTER TABLE clinical_visits ADD COLUMN IF NOT EXISTS treatment_date TEXT;");
       await conn.execute("ALTER TABLE clinical_visits ADD COLUMN IF NOT EXISTS outtake_date TEXT;");
+      await conn.execute("ALTER TABLE clinical_visits DROP CONSTRAINT IF EXISTS fk_visits_patient;");
     } catch (_) {}
 
     // Audit Logs table
@@ -538,6 +541,8 @@ class PostgresDatabaseService {
               @created_at, @updated_at, @created_by_user_id, @tenant_id, 1
             )
             ON CONFLICT (id) DO UPDATE SET
+              patient_id = EXCLUDED.patient_id,
+              camp_id = EXCLUDED.camp_id,
               visit_date = EXCLUDED.visit_date,
               deliveries = EXCLUDED.deliveries,
               living_children = EXCLUDED.living_children,
@@ -579,13 +584,13 @@ class PostgresDatabaseService {
               primary_doctor_name = EXCLUDED.primary_doctor_name,
               attending_nurse_names = EXCLUDED.attending_nurse_names,
               primary_nurse_name = EXCLUDED.primary_nurse_name,
-              treatment_level = COALESCE(NULLIF(EXCLUDED.treatment_level, ''), clinical_visits.treatment_level),
-              anamnesis_date = COALESCE(EXCLUDED.anamnesis_date, clinical_visits.anamnesis_date),
-              exam_date = COALESCE(EXCLUDED.exam_date, clinical_visits.exam_date),
-              lab_test_date = COALESCE(EXCLUDED.lab_test_date, clinical_visits.lab_test_date),
-              conclusion_date = COALESCE(EXCLUDED.conclusion_date, clinical_visits.conclusion_date),
-              treatment_date = COALESCE(EXCLUDED.treatment_date, clinical_visits.treatment_date),
-              outtake_date = COALESCE(EXCLUDED.outtake_date, clinical_visits.outtake_date),
+              treatment_level = EXCLUDED.treatment_level,
+              anamnesis_date = EXCLUDED.anamnesis_date,
+              exam_date = EXCLUDED.exam_date,
+              lab_test_date = EXCLUDED.lab_test_date,
+              conclusion_date = EXCLUDED.conclusion_date,
+              treatment_date = EXCLUDED.treatment_date,
+              outtake_date = EXCLUDED.outtake_date,
               updated_at = EXCLUDED.updated_at,
               is_synced = 1;
           '''),
@@ -600,24 +605,24 @@ class PostgresDatabaseService {
                 : null,
             'abortions': v['abortions'] is int ? v['abortions'] : null,
             'anamnesis_json': v['anamnesis_json']?.toString(),
-            'uterus_inside': v['uterus_inside'] is int ? v['uterus_inside'] : 1,
+            'uterus_inside': v['uterus_inside'] is int ? v['uterus_inside'] : null,
             'vulva_remarks': v['vulva_remarks']?.toString(),
             'vagina_remarks': v['vagina_remarks']?.toString(),
             'cervix_remarks': v['cervix_remarks']?.toString(),
             'uterus_remarks': v['uterus_remarks']?.toString(),
-            'pelvic_floor_tone': v['pelvic_floor_tone']?.toString() ?? 'normal',
+            'pelvic_floor_tone': v['pelvic_floor_tone']?.toString(),
             'pop_anterior_stage': v['pop_anterior_stage'] is int
                 ? v['pop_anterior_stage']
-                : 0,
+                : null,
             'pop_middle_stage': v['pop_middle_stage'] is int
                 ? v['pop_middle_stage']
-                : 0,
+                : null,
             'pop_posterior_stage': v['pop_posterior_stage'] is int
                 ? v['pop_posterior_stage']
-                : 0,
+                : null,
             'highest_pop_stage': v['highest_pop_stage'] is int
                 ? v['highest_pop_stage']
-                : 0,
+                : null,
             'urine_test': v['urine_test']?.toString(),
             'pregnancy_test': v['pregnancy_test']?.toString(),
             'systolic_bp': v['systolic_bp'] is int ? v['systolic_bp'] : null,
@@ -643,9 +648,13 @@ class PostgresDatabaseService {
             'surgery_done': v['surgery_done'] is int ? v['surgery_done'] : 0,
             'surgery_type': v['surgery_type']?.toString(),
             'attending_doctor_names': v['attending_doctor_names']?.toString() ?? '',
-            'primary_doctor_name': v['primary_doctor_name']?.toString() ?? '',
+            'primary_doctor_name': (v['primary_doctor_name']?.toString().trim().isNotEmpty == true)
+                ? v['primary_doctor_name'].toString().trim()
+                : null,
             'attending_nurse_names': v['attending_nurse_names']?.toString() ?? '',
-            'primary_nurse_name': v['primary_nurse_name']?.toString() ?? '',
+            'primary_nurse_name': (v['primary_nurse_name']?.toString().trim().isNotEmpty == true)
+                ? v['primary_nurse_name'].toString().trim()
+                : null,
             'treatment_level': v['treatment_level']?.toString(),
             'anamnesis_date': v['anamnesis_date']?.toString(),
             'exam_date': v['exam_date']?.toString(),
@@ -707,6 +716,9 @@ class PostgresDatabaseService {
           @created_by_user_id, @created_by_device_id, @tenant_id, 1, @synced_at
         )
         ON CONFLICT (id) DO UPDATE SET
+          patient_id = EXCLUDED.patient_id,
+          camp_id = EXCLUDED.camp_id,
+          camp_code = EXCLUDED.camp_code,
           intake_date = EXCLUDED.intake_date,
           first_name = EXCLUDED.first_name,
           surname = EXCLUDED.surname,
@@ -725,7 +737,7 @@ class PostgresDatabaseService {
           reasons_for_visit = EXCLUDED.reasons_for_visit,
           consent_treatment = EXCLUDED.consent_treatment,
           consent_store_medical_info = EXCLUDED.consent_store_medical_info,
-          treatment_level = COALESCE(NULLIF(EXCLUDED.treatment_level, ''), patients.treatment_level),
+          treatment_level = EXCLUDED.treatment_level,
           updated_at = EXCLUDED.updated_at,
           is_synced = 1,
           synced_at = EXCLUDED.synced_at;

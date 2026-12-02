@@ -1240,7 +1240,7 @@ class GynoCampSyncServer {
                 reasons_for_visit = EXCLUDED.reasons_for_visit,
                 consent_treatment = EXCLUDED.consent_treatment,
                 consent_store_medical_info = EXCLUDED.consent_store_medical_info,
-                treatment_level = COALESCE(NULLIF(EXCLUDED.treatment_level, ''), patients.treatment_level),
+                treatment_level = EXCLUDED.treatment_level,
                 updated_at = NOW(),
                 synced_at = NOW();
             '''),
@@ -1252,17 +1252,17 @@ class GynoCampSyncServer {
               'intake_date': map['intake_date'] ?? DateTime.now().toIso8601String(),
               'first_name': map['first_name'] ?? '',
               'surname': map['surname'] ?? '',
-              'age': map['age'] ?? 30,
+              'age': map['age'] ?? 0,
               'spouse_or_father_name': map['spouse_or_father_name'],
               'relationship_type': map['relationship_type'],
               'mobile': map['mobile'],
-              'province': map['province'] ?? 'Bagmati',
+              'province': map['province'] ?? '',
               'district': map['district'],
               'municipality': map['municipality'],
-              'ward': map['ward'] ?? '01',
+              'ward': map['ward'] ?? '',
               'contact_person': map['contact_person'],
               'contact_mobile': map['contact_mobile'],
-              'marital_status': map['marital_status'] ?? 'married',
+              'marital_status': map['marital_status'] ?? '',
               'marital_age': map['marital_age'],
               'reasons_for_visit': map['reasons_for_visit'],
               'consent_treatment': (map['consent_treatment'] is bool)
@@ -1452,13 +1452,13 @@ class GynoCampSyncServer {
                 primary_doctor_name = EXCLUDED.primary_doctor_name,
                 attending_nurse_names = EXCLUDED.attending_nurse_names,
                 primary_nurse_name = EXCLUDED.primary_nurse_name,
-                treatment_level = COALESCE(NULLIF(EXCLUDED.treatment_level, ''), clinical_visits.treatment_level),
-                anamnesis_date = COALESCE(EXCLUDED.anamnesis_date, clinical_visits.anamnesis_date),
-                exam_date = COALESCE(EXCLUDED.exam_date, clinical_visits.exam_date),
-                lab_test_date = COALESCE(EXCLUDED.lab_test_date, clinical_visits.lab_test_date),
-                conclusion_date = COALESCE(EXCLUDED.conclusion_date, clinical_visits.conclusion_date),
-                treatment_date = COALESCE(EXCLUDED.treatment_date, clinical_visits.treatment_date),
-                outtake_date = COALESCE(EXCLUDED.outtake_date, clinical_visits.outtake_date),
+                treatment_level = EXCLUDED.treatment_level,
+                anamnesis_date = EXCLUDED.anamnesis_date,
+                exam_date = EXCLUDED.exam_date,
+                lab_test_date = EXCLUDED.lab_test_date,
+                conclusion_date = EXCLUDED.conclusion_date,
+                treatment_date = EXCLUDED.treatment_date,
+                outtake_date = EXCLUDED.outtake_date,
                 updated_at = NOW();
             '''),
             parameters: {
@@ -1509,9 +1509,13 @@ class GynoCampSyncServer {
                   : (map['is_follow_up'] ?? 0),
               'follow_up_notes': map['follow_up_notes'],
               'attending_doctor_names': map['attending_doctor_names'] ?? '',
-              'primary_doctor_name': map['primary_doctor_name'] ?? '',
+              'primary_doctor_name': (map['primary_doctor_name']?.toString().trim().isNotEmpty == true)
+                  ? map['primary_doctor_name'].toString().trim()
+                  : null,
               'attending_nurse_names': map['attending_nurse_names'] ?? '',
-              'primary_nurse_name': map['primary_nurse_name'] ?? '',
+              'primary_nurse_name': (map['primary_nurse_name']?.toString().trim().isNotEmpty == true)
+                  ? map['primary_nurse_name'].toString().trim()
+                  : null,
               'created_at': map['created_at'] ?? DateTime.now().toIso8601String(),
               'created_by_user_id': map['created_by_user_id'] ?? '',
               'tenant_id': map['tenant_id'] ?? 'tenant_default',
@@ -1856,7 +1860,7 @@ class GynoCampSyncServer {
         if (visitConditions.isNotEmpty) {
           visitSql += ' WHERE ${visitConditions.join(' AND ')}';
         }
-        visitSql += ' ORDER BY visit_date DESC;';
+        visitSql += ' ORDER BY visit_date DESC, created_at DESC;';
 
         final visitRows = await _connection!.execute(
           Sql.named(visitSql),
@@ -1909,9 +1913,9 @@ class GynoCampSyncServer {
             'is_follow_up': row[42] is int ? row[42] : (row[42] == true ? 1 : 0),
             'follow_up_notes': row[43]?.toString(),
             'attending_doctor_names': row[44]?.toString() ?? '',
-            'primary_doctor_name': row[45]?.toString() ?? '',
+            'primary_doctor_name': (row[45]?.toString().trim().isNotEmpty == true) ? row[45].toString().trim() : null,
             'attending_nurse_names': row[46]?.toString() ?? '',
-            'primary_nurse_name': row[47]?.toString() ?? '',
+            'primary_nurse_name': (row[47]?.toString().trim().isNotEmpty == true) ? row[47].toString().trim() : null,
             'treatment_level': row[48]?.toString(),
             'anamnesis_date': row[49]?.toString(),
             'exam_date': row[50]?.toString(),

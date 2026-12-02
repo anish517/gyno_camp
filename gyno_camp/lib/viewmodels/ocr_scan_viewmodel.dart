@@ -3,9 +3,14 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../core/constants/clinical_constants.dart';
+import '../core/database/database_service.dart';
 import '../core/services/document_capture_service.dart';
 import '../core/services/gemini_ocr_service.dart';
 import '../core/utils/form_page_identifier.dart';
+import '../core/utils/nepali_date_helper.dart';
+import '../models/clinical_visit_model.dart';
+import '../models/doctor_profile.dart';
+import '../models/nurse_profile.dart';
 import '../models/ocr_scan_result_model.dart';
 import '../models/patient_model.dart';
 import '../repositories/ocr_repository.dart';
@@ -562,7 +567,8 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   }
 
   /// Opens an already-committed or archived Yellow Form scan (Page 1 & Page 2 photos +
-  /// cached extracted fields) in split-screen mode for review and correction.
+  /// live SQLite patient/visit fields overlaid onto cached extracted fields) in split-screen
+  /// mode so interim edits made in Registration or Clinical Assessment are never overwritten.
   Future<bool> openArchivedScanForReview(OfflineScanQueueItem item) async {
     final photos = await loadItemPhotos(item);
     final p1Bytes = photos.page1;
@@ -572,15 +578,210 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     if (cachedResult != null) {
       String? resolvedPatientUuid = item.committedPatientUuid;
       String? resolvedVisitId = item.committedVisitId;
+      PatientModel? livePatient;
+      ClinicalVisitModel? liveVisit;
 
-      if (resolvedVisitId == null || resolvedVisitId.isEmpty) {
+      if (DatabaseService().hasOpenDatabase) {
         try {
-          final initialVisit = await _patientRepository.getInitialClinicalVisit(
-            item.committedPatientId ?? item.patientIdHint ?? '',
-            patientUuid: resolvedPatientUuid,
-          );
-          resolvedVisitId = initialVisit?.id;
+          final lookupToken = (item.committedPatientId ?? item.patientIdHint ?? '').trim();
+          if (lookupToken.isNotEmpty) {
+            livePatient = await _patientRepository.getPatientByPatientId(lookupToken);
+          }
+          if (livePatient == null && resolvedPatientUuid != null && resolvedPatientUuid.isNotEmpty) {
+            final campPatients = await _patientRepository.getPatientsByCamp(item.campId);
+            livePatient = campPatients.where((p) => p.id == resolvedPatientUuid).firstOrNull;
+          }
+          if (livePatient != null) {
+            resolvedPatientUuid = livePatient.id;
+            final allVisits = await _patientRepository.getClinicalVisits(
+              livePatient.patientId,
+              patientUuid: livePatient.id,
+            );
+            if (resolvedVisitId != null && resolvedVisitId.isNotEmpty) {
+              liveVisit = allVisits.where((v) => v.id == resolvedVisitId).firstOrNull;
+            }
+            liveVisit ??= allVisits.where((v) => !v.isFollowUp).firstOrNull;
+            resolvedVisitId ??= liveVisit?.id;
+          } else if (resolvedVisitId == null || resolvedVisitId.isEmpty) {
+            final initialVisit = await _patientRepository.getInitialClinicalVisit(
+              lookupToken,
+              patientUuid: resolvedPatientUuid,
+            );
+            liveVisit = initialVisit;
+            resolvedVisitId = initialVisit?.id;
+          }
         } catch (_) {}
+      }
+
+      // Overlay live SQLite patient & visit state onto cachedResult so Review & Correction
+      // reflects any edits made since the original OCR scan (avoiding stale snapshot overwrites).
+      OcrScanResultModel hydrated = cachedResult;
+      String? bsDateStr(DateTime? dt) {
+        if (dt == null) return null;
+        final np = NepaliDateHelper.toNepali(dt);
+        return '${np.year}-${np.month.toString().padLeft(2, '0')}-${np.day.toString().padLeft(2, '0')}';
+      }
+
+      if (livePatient != null) {
+        final liveDemo = Map<String, dynamic>.from(hydrated.demographics);
+        liveDemo['patientId'] = livePatient.patientId;
+        liveDemo['patientTokenId'] = livePatient.patientId;
+        liveDemo['firstName'] = livePatient.firstName;
+        liveDemo['surname'] = livePatient.surname;
+        liveDemo['age'] = livePatient.age > 0 ? livePatient.age : null;
+        liveDemo['maritalStatus'] = livePatient.maritalStatus.isNotEmpty ? livePatient.maritalStatus : null;
+        liveDemo['maritalAge'] = livePatient.maritalAge;
+        liveDemo['relativeName'] = livePatient.spouseOrFatherName ?? '';
+        liveDemo['relativeSurname'] = '';
+        liveDemo['relativeType'] = livePatient.relationshipType;
+        liveDemo['mobile'] = livePatient.mobile;
+        liveDemo['contactPerson'] = livePatient.contactPerson ?? '';
+        liveDemo['contactMobile'] = livePatient.contactMobile ?? '';
+        liveDemo['province'] = livePatient.province;
+        liveDemo['district'] = livePatient.district;
+        liveDemo['municipality'] = livePatient.municipality;
+        liveDemo['ward'] = livePatient.ward;
+        liveDemo['reasonsForVisit'] = List<String>.from(livePatient.reasonsForVisit);
+        liveDemo['consentTreatment'] = livePatient.consentTreatment;
+        liveDemo['consentStoreMedicalInfo'] = livePatient.consentStoreMedicalInfo;
+        final liveIntakeBs = bsDateStr(livePatient.intakeDate);
+        if (liveIntakeBs != null) {
+          liveDemo['intakeDate'] = liveIntakeBs;
+          liveDemo['date'] = liveIntakeBs;
+        }
+        hydrated = hydrated.copyWith(
+          demographics: liveDemo,
+          intakeDate: liveIntakeBs ?? hydrated.intakeDate,
+          treatmentLevel: livePatient.treatmentLevel,
+          clearTreatmentLevel: livePatient.treatmentLevel == null,
+        );
+      }
+
+      if (liveVisit != null) {
+        final liveObs = Map<String, dynamic>.from(hydrated.obstetrics);
+        liveObs['deliveries'] = liveVisit.deliveries;
+        liveObs['livingChildren'] = liveVisit.livingChildren;
+        liveObs['abortions'] = liveVisit.abortions;
+        final rawComplaints = liveVisit.anamnesisComplaints['clinicalComplaints'];
+        liveObs['clinicalComplaints'] = rawComplaints is List
+            ? rawComplaints.map((e) => e.toString()).toList()
+            : <String>[];
+        final detailsCopy = Map<String, dynamic>.from(liveVisit.anamnesisComplaints)
+          ..remove('clinicalComplaints')
+          ..remove('complaintsDuration');
+        liveObs['complaintDetails'] = detailsCopy;
+        liveObs['complaintsDuration'] = liveVisit.anamnesisComplaints['complaintsDuration'];
+
+        final liveVitals = Map<String, dynamic>.from(hydrated.vitals);
+        liveVitals['systolicBp'] = liveVisit.systolicBp;
+        liveVitals['diastolicBp'] = liveVisit.diastolicBp;
+        liveVitals['pulseRate'] = liveVisit.pulse;
+        liveVitals['pulse'] = liveVisit.pulse;
+        liveVitals['spo2'] = liveVisit.spo2;
+        liveVitals['bloodGlucose'] = liveVisit.glucose;
+        liveVitals['glucose'] = liveVisit.glucose;
+        liveVitals['urineTest'] = liveVisit.urineTest;
+        liveVitals['pregnancyTest'] = liveVisit.pregnancyTest;
+        final ecgRaw = liveVisit.ecgNotes?.trim() ?? '';
+        if (ecgRaw.isNotEmpty) {
+          final lowEcg = ecgRaw.toLowerCase();
+          if (lowEcg.startsWith('abnormal')) {
+            liveVitals['ecg'] = 'Abnormal';
+          } else if (lowEcg.startsWith('not done')) {
+            liveVitals['ecg'] = 'Not Done';
+          } else if (lowEcg.startsWith('normal sinus') || lowEcg == 'normal') {
+            liveVitals['ecg'] = 'Normal Sinus';
+          } else {
+            liveVitals['ecg'] = null;
+          }
+          final strippedNote = ecgRaw.replaceFirst(
+            RegExp(r'^(?:Normal Sinus|Abnormal|Not Done)\s*:?\s*', caseSensitive: false),
+            '',
+          ).trim();
+          liveVitals['ecgNotes'] = strippedNote;
+        } else {
+          liveVitals['ecg'] = null;
+          liveVitals['ecgNotes'] = '';
+        }
+
+        final livePop = Map<String, dynamic>.from(hydrated.popStaging);
+        livePop['uterusInside'] = liveVisit.uterusInside;
+        livePop['pelvicFloorTone'] = liveVisit.pelvicFloorTone;
+        livePop['vulvaRemarks'] = liveVisit.vulvaRemarks;
+        livePop['vaginaRemarks'] = liveVisit.vaginaRemarks;
+        livePop['cervixRemarks'] = liveVisit.cervixRemarks;
+        livePop['uterusRemarks'] = liveVisit.uterusRemarks;
+        livePop['anteriorStage'] = liveVisit.popAnteriorStage;
+        livePop['middleStage'] = liveVisit.popMiddleStage;
+        livePop['posteriorStage'] = liveVisit.popPosteriorStage;
+        livePop['highestPopStage'] = liveVisit.highestPopStage;
+        livePop['highestStage'] = liveVisit.highestPopStage;
+        livePop['stage'] = liveVisit.highestPopStage;
+        final parsedPessarySize = int.tryParse(
+          (liveVisit.pessarySize ?? '').replaceAll(RegExp(r'[^0-9]'), ''),
+        );
+        final hasPessary = (liveVisit.pessaryType?.trim().isNotEmpty ?? false) || parsedPessarySize != null;
+        livePop['ringPessary'] = hasPessary;
+        livePop['pessaryType'] = liveVisit.pessaryType;
+        livePop['ringPessarySize'] = parsedPessarySize;
+        livePop['surgeryDone'] = liveVisit.surgeryDone;
+        livePop['surgeryType'] = liveVisit.surgeryType;
+
+        final allMeds = ClinicalConstants.combineUniqueMedications(
+          liveVisit.medications,
+          liveVisit.customMedication,
+        );
+        final liveAnamBs = bsDateStr(liveVisit.anamnesisDate);
+        final liveDemo = Map<String, dynamic>.from(hydrated.demographics);
+        if (liveAnamBs != null) {
+          liveDemo['anamnesisDate'] = liveAnamBs;
+        } else {
+          liveDemo.remove('anamnesisDate');
+        }
+
+        hydrated = hydrated.copyWith(
+          demographics: liveDemo,
+          obstetrics: liveObs,
+          vitals: liveVitals,
+          popStaging: livePop,
+          diagnoses: List<String>.from(liveVisit.diagnoses),
+          counseling: List<String>.from(liveVisit.counseling),
+          medications: allMeds,
+          ringPessary: hasPessary,
+          pessaryType: liveVisit.pessaryType,
+          clearPessaryType: liveVisit.pessaryType == null,
+          ringPessarySize: parsedPessarySize,
+          clearRingPessarySize: parsedPessarySize == null,
+          surgeryDone: liveVisit.surgeryDone,
+          surgeryType: liveVisit.surgeryType,
+          clearSurgeryType: liveVisit.surgeryType == null,
+          surgicalReferral: liveVisit.surgicalReferral,
+          clearSurgicalReferral: liveVisit.surgicalReferral == null,
+          followUpNeeded: liveVisit.followUpNeeded,
+          followUpDestination: liveVisit.followUpDestination,
+          clearFollowUpDestination: liveVisit.followUpDestination == null,
+          clinicalNotes: liveVisit.outtakeNotes,
+          clearClinicalNotes: liveVisit.outtakeNotes == null,
+          examiningDoctor: liveVisit.primaryDoctorName,
+          clearExaminingDoctor: liveVisit.primaryDoctorName == null,
+          attendingDoctors: List<String>.from(liveVisit.attendingDoctorNames),
+          examiningNurse: liveVisit.primaryNurseName,
+          clearExaminingNurse: liveVisit.primaryNurseName == null,
+          attendingNurses: List<String>.from(liveVisit.attendingNurseNames),
+          anamnesisDate: liveAnamBs,
+          clearAnamnesisDate: liveAnamBs == null,
+          examDate: bsDateStr(liveVisit.examDate),
+          clearExamDate: liveVisit.examDate == null,
+          labTestDate: bsDateStr(liveVisit.labTestDate),
+          clearLabTestDate: liveVisit.labTestDate == null,
+          conclusionDate: bsDateStr(liveVisit.conclusionDate),
+          clearConclusionDate: liveVisit.conclusionDate == null,
+          treatmentDate: bsDateStr(liveVisit.treatmentDate),
+          clearTreatmentDate: liveVisit.treatmentDate == null,
+          outtakeDate: bsDateStr(liveVisit.outtakeDate),
+          clearOuttakeDate: liveVisit.outtakeDate == null,
+          treatmentLevel: liveVisit.treatmentLevel ?? hydrated.treatmentLevel,
+        );
       }
 
       if (!mounted) return true;
@@ -593,11 +794,11 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         page2ImagePath: item.page2ImagePath,
         clearPage1Image: p1Bytes == null || p1Bytes.isEmpty,
         clearPage2Image: p2Bytes == null || p2Bytes.isEmpty,
-        page1Scan: item.hasPage1 ? cachedResult : null,
-        page2Scan: item.hasPage2 ? cachedResult : null,
+        page1Scan: item.hasPage1 ? hydrated : null,
+        page2Scan: item.hasPage2 ? hydrated : null,
         clearPage1: !item.hasPage1,
         clearPage2: !item.hasPage2,
-        scanResult: cachedResult,
+        scanResult: hydrated,
         activeInspectionPage: item.hasPage1 ? 1 : 2,
         activeArchiveItemId: item.id,
         reviewingPatientUuid: resolvedPatientUuid,
@@ -608,6 +809,11 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         successMessage:
             'Loaded stored Yellow Form scan for review & correction. Saving will update the existing patient record.',
       );
+      if (DatabaseService().hasOpenDatabase) {
+        try {
+          await validateExtractedScan(campId: item.campId, campCode: item.campCode);
+        } catch (_) {}
+      }
       return true;
     }
 
@@ -1086,12 +1292,28 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         if (!cls1.isYellowForm) {
           offlinePreCheckWarning =
               'Captured photo for Page 1 does not look like a Nepal MoHP Yellow Form. Please retake or confirm below.';
+        } else if (cls1.detectedPage == 2 && !effHasNewP2 && state.page2ImageBytes == null && state.page2ImagePath == null) {
+          incomingP2Bytes = incomingP1Bytes;
+          incomingP2Path = incomingP1Path;
+          incomingP1Bytes = null;
+          incomingP1Path = null;
+          effHasNewP2 = true;
+          effHasNewP1 = false;
+          autoSwappedByFilename = true;
         }
         mlkitInferredToken = cls1.formNumber;
       } else if (cls2 != null) {
         if (!cls2.isYellowForm) {
           offlinePreCheckWarning =
               'Captured photo for Page 2 does not look like a Nepal MoHP Yellow Form. Please retake or confirm below.';
+        } else if (cls2.detectedPage == 1 && !effHasNewP1 && state.page1ImageBytes == null && state.page1ImagePath == null) {
+          incomingP1Bytes = incomingP2Bytes;
+          incomingP1Path = incomingP2Path;
+          incomingP2Bytes = null;
+          incomingP2Path = null;
+          effHasNewP1 = true;
+          effHasNewP2 = false;
+          autoSwappedByFilename = true;
         }
         mlkitInferredToken = cls2.formNumber;
       }
@@ -1275,6 +1497,12 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         }
       } else if (res1 != null && res2 == null) {
         final inferred = FormPageIdentity.inferPageNumber(res1);
+        if (inferred == 0) {
+          throw const FormPageVerificationException(
+            code: 'NOT_YELLOW_FORM',
+            message: 'Uploaded photo does not appear to be a Nepal MoHP Yellow Form. Please capture a valid Yellow Form page.',
+          );
+        }
         if (inferred == 2) {
           res2 = res1.copyWith(pageNumber: 2, detectedPage: 2);
           res1 = null;
@@ -1286,6 +1514,12 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         }
       } else if (res2 != null && res1 == null) {
         final inferred = FormPageIdentity.inferPageNumber(res2);
+        if (inferred == 0) {
+          throw const FormPageVerificationException(
+            code: 'NOT_YELLOW_FORM',
+            message: 'Uploaded photo does not appear to be a Nepal MoHP Yellow Form. Please capture a valid Yellow Form page.',
+          );
+        }
         if (inferred == 1) {
           res1 = res2.copyWith(pageNumber: 1, detectedPage: 1);
           res2 = null;
@@ -1300,6 +1534,13 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       final merged = (res1 != null && res2 != null)
           ? OcrScanResultModel.merge(res1, res2)
           : (res1 ?? res2);
+      if (merged != null && !FormPageIdentity.hasMeaningfulExtractedData(merged)) {
+        throw const FormPageVerificationException(
+          code: 'EMPTY_UNREADABLE_FORM',
+          message:
+              'No readable handwritten or ticked data was detected on this Yellow Form (blank or blurry photo). Please retake or fill manually.',
+        );
+      }
       state = state.copyWith(
         isProcessing: false,
         isOfflineModeDetected: false,
@@ -1523,8 +1764,26 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   /// Combines Page 1 and Page 2 and proceeds to verification
   void mergeAndProceed() {
     if (state.hasPage1 && state.hasPage2) {
-      final merged = OcrScanResultModel.merge(state.page1Scan!, state.page2Scan!);
-      state = state.copyWith(scanResult: merged);
+      try {
+        final verified = OcrRepository.verifyAndOrderDualPages(
+          slot1Scan: state.page1Scan!,
+          slot2Scan: state.page2Scan!,
+        );
+        final merged = OcrScanResultModel.merge(verified.page1Scan, verified.page2Scan);
+        state = state.copyWith(
+          page1Scan: verified.page1Scan,
+          page2Scan: verified.page2Scan,
+          page1ImageBytes: verified.swapped ? state.page2ImageBytes : state.page1ImageBytes,
+          page1ImagePath: verified.swapped ? state.page2ImagePath : state.page1ImagePath,
+          page2ImageBytes: verified.swapped ? state.page1ImageBytes : state.page2ImageBytes,
+          page2ImagePath: verified.swapped ? state.page1ImagePath : state.page2ImagePath,
+          scanResult: merged,
+          errorMessage: null,
+        );
+      } on FormPageVerificationException catch (e) {
+        state = state.copyWith(errorMessage: e.message);
+        return;
+      }
     } else if (state.hasPage1) {
       state = state.copyWith(scanResult: state.page1Scan);
     } else if (state.hasPage2) {
@@ -1794,6 +2053,14 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     if (state.scanResult == null) return;
     final updatedVitals = Map<String, dynamic>.from(state.scanResult!.vitals);
     updatedVitals[key] = value;
+    // Mirror dual vital alias keys so clearing pulseRate/bloodGlucose never reverts to stale pulse/glucose
+    if (key == 'pulseRate' || key == 'pulse') {
+      updatedVitals['pulseRate'] = value;
+      updatedVitals['pulse'] = value;
+    } else if (key == 'bloodGlucose' || key == 'glucose') {
+      updatedVitals['bloodGlucose'] = value;
+      updatedVitals['glucose'] = value;
+    }
     state = state.copyWith(
       scanResult: state.scanResult!.copyWith(vitals: updatedVitals),
     );
@@ -1831,14 +2098,15 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     );
   }
 
-  /// Toggles diagnosis on/off
+  /// Toggles diagnosis on/off (case-insensitive to avoid duplicate chips)
   void toggleDiagnosis(String diagnosis) {
     if (state.scanResult == null) return;
     final list = List<String>.from(state.scanResult!.diagnoses);
-    if (list.contains(diagnosis)) {
-      list.remove(diagnosis);
+    final idx = list.indexWhere((d) => d.trim().toLowerCase() == diagnosis.trim().toLowerCase());
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
-      list.add(diagnosis);
+      list.add(diagnosis.trim());
     }
     state = state.copyWith(
       scanResult: state.scanResult!.copyWith(diagnoses: list),
@@ -1851,7 +2119,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     final trimmed = diagnosis.trim();
     if (trimmed.isEmpty) return;
     final list = List<String>.from(state.scanResult!.diagnoses);
-    if (!list.contains(trimmed)) {
+    if (!list.any((d) => d.trim().toLowerCase() == trimmed.toLowerCase())) {
       list.add(trimmed);
       state = state.copyWith(
         scanResult: state.scanResult!.copyWith(diagnoses: list),
@@ -1863,21 +2131,24 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   void removeDiagnosis(String diagnosis) {
     if (state.scanResult == null) return;
     final list = List<String>.from(state.scanResult!.diagnoses);
-    if (list.remove(diagnosis)) {
+    final before = list.length;
+    list.removeWhere((d) => d.trim().toLowerCase() == diagnosis.trim().toLowerCase());
+    if (list.length != before) {
       state = state.copyWith(
         scanResult: state.scanResult!.copyWith(diagnoses: list),
       );
     }
   }
 
-  /// Toggles medication on/off
+  /// Toggles medication on/off (case-insensitive to avoid duplicate chips)
   void toggleMedication(String medication) {
     if (state.scanResult == null) return;
     final list = List<String>.from(state.scanResult!.medications);
-    if (list.contains(medication)) {
-      list.remove(medication);
+    final idx = list.indexWhere((m) => m.trim().toLowerCase() == medication.trim().toLowerCase());
+    if (idx >= 0) {
+      list.removeAt(idx);
     } else {
-      list.add(medication);
+      list.add(medication.trim());
     }
     state = state.copyWith(
       scanResult: state.scanResult!.copyWith(medications: list),
@@ -1890,7 +2161,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     final trimmed = medication.trim();
     if (trimmed.isEmpty) return;
     final list = List<String>.from(state.scanResult!.medications);
-    if (!list.contains(trimmed)) {
+    if (!list.any((m) => m.trim().toLowerCase() == trimmed.toLowerCase())) {
       list.add(trimmed);
       state = state.copyWith(
         scanResult: state.scanResult!.copyWith(medications: list),
@@ -1902,7 +2173,9 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   void removeMedication(String medication) {
     if (state.scanResult == null) return;
     final list = List<String>.from(state.scanResult!.medications);
-    if (list.remove(medication)) {
+    final before = list.length;
+    list.removeWhere((m) => m.trim().toLowerCase() == medication.trim().toLowerCase());
+    if (list.length != before) {
       state = state.copyWith(
         scanResult: state.scanResult!.copyWith(medications: list),
       );
@@ -1920,13 +2193,20 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     );
   }
 
-  /// Updates follow-up destination
-  void updateFollowUpDestination(String? destination) {
+  /// Updates follow-up destination and synchronizes followUpNeeded flag
+  void updateFollowUpDestination(String? destination, {bool? followUpNeeded}) {
     if (state.scanResult == null) return;
+    final clean = destination?.trim() ?? '';
+    final lower = clean.toLowerCase();
+    final isNoFollowUp = lower.contains('no follow') || lower == 'none' || lower == 'n/a';
+    final bool? resolvedNeeded = followUpNeeded ??
+        (clean.isEmpty ? null : !isNoFollowUp);
     state = state.copyWith(
       scanResult: state.scanResult!.copyWith(
-        followUpDestination: destination,
-        clearFollowUpDestination: destination == null,
+        followUpNeeded: resolvedNeeded,
+        clearFollowUpNeeded: resolvedNeeded == null,
+        followUpDestination: clean.isEmpty ? null : clean,
+        clearFollowUpDestination: clean.isEmpty,
       ),
     );
   }
@@ -2016,15 +2296,25 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     );
   }
 
-  /// Toggles specialized counseling topics (weak pelvic floor, POP, stress incontinence, urge incontinence, abdominal pain)
+  /// Toggles specialized counseling topics (case-insensitive exact or canonical match)
   void toggleCounseling(String topic) {
     if (state.scanResult == null) return;
+    final cleanTopic = topic.trim();
+    final tLow = cleanTopic.toLowerCase();
+    if (tLow.isEmpty) return;
+    final tBase = ClinicalConstants.stripParentheses(tLow).toLowerCase();
     final current = List<String>.from(state.scanResult!.counseling);
-    final exists = current.any((c) => c.toLowerCase() == topic.toLowerCase());
-    if (exists) {
-      current.removeWhere((c) => c.toLowerCase() == topic.toLowerCase());
+    bool matchesTopic(String c) {
+      final cl = c.trim().toLowerCase();
+      if (cl.isEmpty) return false;
+      final cBase = ClinicalConstants.stripParentheses(cl).toLowerCase();
+      return cl == tLow || (cBase.isNotEmpty && tBase.isNotEmpty && cBase == tBase);
+    }
+
+    if (current.any(matchesTopic)) {
+      current.removeWhere(matchesTopic);
     } else {
-      current.add(topic);
+      current.add(cleanTopic);
     }
 
     final updatedScan = state.scanResult!.copyWith(counseling: current);
@@ -2039,26 +2329,27 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   /// Updates pessary insertion status, pessary type (ring, ring with support, ring with knob), and size (mm)
   void updatePessary({required bool ringPessary, String? pessaryType, int? size}) {
     if (state.scanResult == null) return;
+    final cleanType = (pessaryType != null && pessaryType.trim().isNotEmpty) ? pessaryType.trim() : null;
     final updatedPop = Map<String, dynamic>.from(state.scanResult!.popStaging);
     updatedPop['ringPessary'] = ringPessary;
-    updatedPop['pessaryType'] = ringPessary ? pessaryType : null;
+    updatedPop['pessaryType'] = ringPessary ? cleanType : null;
     updatedPop['ringPessarySize'] = ringPessary ? size : null;
 
     final updatedScan = state.scanResult!.copyWith(
       ringPessary: ringPessary,
-      pessaryType: ringPessary ? pessaryType : null,
-      clearPessaryType: !ringPessary,
+      pessaryType: ringPessary ? cleanType : null,
+      clearPessaryType: !ringPessary || cleanType == null,
       ringPessarySize: ringPessary ? size : null,
-      clearRingPessarySize: !ringPessary,
+      clearRingPessarySize: !ringPessary || size == null,
       popStaging: updatedPop,
     );
 
     final updatedPage2 = state.page2Scan?.copyWith(
       ringPessary: ringPessary,
-      pessaryType: ringPessary ? pessaryType : null,
-      clearPessaryType: !ringPessary,
+      pessaryType: ringPessary ? cleanType : null,
+      clearPessaryType: !ringPessary || cleanType == null,
       ringPessarySize: ringPessary ? size : null,
-      clearRingPessarySize: !ringPessary,
+      clearRingPessarySize: !ringPessary || size == null,
       popStaging: updatedPop,
     );
 
@@ -2086,13 +2377,19 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   }
 
   /// Toggles attending doctor in multi-doctor list during verification
+  /// Uses canonical DoctorProfile.namesMatch so deselecting an OCR doctor chip removes instead of duplicating.
   void toggleAttendingDoctor(String doctor) {
     if (state.scanResult == null) return;
     final clean = doctor.trim();
     if (clean.isEmpty) return;
     final list = List<String>.from(state.scanResult!.attendingDoctors);
-    if (list.contains(clean)) {
-      list.remove(clean);
+    final existingPrimary = state.scanResult!.examiningDoctor?.trim();
+    if (list.isEmpty && existingPrimary != null && existingPrimary.isNotEmpty) {
+      list.add(existingPrimary);
+    }
+    final hasMatch = list.any((existing) => DoctorProfile.namesMatch(existing, clean));
+    if (hasMatch) {
+      list.removeWhere((existing) => DoctorProfile.namesMatch(existing, clean));
     } else {
       list.add(clean);
     }
@@ -2118,13 +2415,19 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   }
 
   /// Toggles attending nurse in multi-nurse list during verification
+  /// Uses canonical NurseProfile.namesMatch so deselecting an OCR nurse chip removes instead of duplicating.
   void toggleAttendingNurse(String nurse) {
     if (state.scanResult == null) return;
     final clean = nurse.trim();
     if (clean.isEmpty) return;
     final list = List<String>.from(state.scanResult!.attendingNurses);
-    if (list.contains(clean)) {
-      list.remove(clean);
+    final existingPrimary = state.scanResult!.examiningNurse?.trim();
+    if (list.isEmpty && existingPrimary != null && existingPrimary.isNotEmpty) {
+      list.add(existingPrimary);
+    }
+    final hasMatch = list.any((existing) => NurseProfile.namesMatch(existing, clean));
+    if (hasMatch) {
+      list.removeWhere((existing) => NurseProfile.namesMatch(existing, clean));
     } else {
       list.add(clean);
     }
@@ -2224,6 +2527,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         ...state.scanResult!.demographics,
         'intakeDate': clean,
         'date': clean,
+        'anamnesisDate': clean,
       },
     );
     state = state.copyWith(scanResult: updated);

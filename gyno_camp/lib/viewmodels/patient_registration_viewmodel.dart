@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/constants/nepal_geodata.dart';
 import '../core/services/duplicate_detection_service.dart';
 import '../models/patient_model.dart';
 import '../repositories/patient_repository.dart';
@@ -367,19 +368,23 @@ class PatientRegistrationViewModel extends StateNotifier<PatientRegistrationStat
   }
 
   void loadPatientForEditing(PatientModel patient) {
+    final derivedProvince = patient.province.trim().isNotEmpty
+        ? patient.province.trim()
+        : NepalGeodata.provinceOf(patient.district);
     state = PatientRegistrationState(
       patientId: patient.patientId,
       intakeDate: patient.intakeDate,
       firstName: patient.firstName,
       surname: patient.surname,
-      age: patient.age,
+      age: patient.age > 0 ? patient.age : null,
       mobile: patient.mobile,
-      province: patient.province.isNotEmpty ? patient.province : 'Bagmati',
+      province: derivedProvince.isNotEmpty ? derivedProvince : 'Bagmati',
       district: patient.district,
       municipality: patient.municipality,
       ward: patient.ward,
       spouseOrFatherName: patient.spouseOrFatherName ?? '',
-      relationshipType: patient.relationshipType ?? (patient.age < 20 ? 'Father' : 'Husband'),
+      relationshipType: patient.relationshipType ??
+          (patient.age > 0 && patient.age < 20 ? 'Father' : 'Husband'),
       contactPerson: patient.contactPerson,
       contactMobile: patient.contactMobile,
       maritalStatus: patient.maritalStatus,
@@ -450,8 +455,10 @@ class PatientRegistrationViewModel extends StateNotifier<PatientRegistrationStat
         contactMobile: state.contactMobile?.trim(),
         maritalStatus: state.maritalStatus,
         maritalAge: state.maritalAge,
+        clearMaritalAge: state.maritalAge == null,
         reasonsForVisit: state.selectedReasons,
         treatmentLevel: state.treatmentLevel,
+        clearTreatmentLevel: state.treatmentLevel == null || state.treatmentLevel!.isEmpty,
         consentTreatment: state.consentTreatment,
         consentStoreMedicalInfo: state.consentStoreMedicalInfo,
         updatedAt: DateTime.now(),

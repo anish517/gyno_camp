@@ -96,7 +96,7 @@ class DoctorProfile {
   static String _stripDrPrefix(String raw) {
     return raw
         .trim()
-        .replaceAll(RegExp(r'^(Dr\.?\s*)+', caseSensitive: false), '')
+        .replaceAll(RegExp(r'^((?:doctor|dr\.?)\s+|dr\.)+', caseSensitive: false), '')
         .replaceAll(RegExp(r'[\s\-–—:]+$'), '')
         .trim();
   }
@@ -144,6 +144,7 @@ class DoctorProfile {
 
   /// Canonical doctor name comparison used across filters, reports, and rosters.
   /// Matches punctuation/spacing variants ("Dr. A Sharma" == "Dr. A. Sharma")
+  /// using whole-word token matching (so "Dr. Ram" never matches "Dr. Ramesh")
   /// while respecting distinct NMC numbers when both sides carry one.
   static bool namesMatch(String a, String b) {
     final docA = parse(a);
@@ -155,7 +156,19 @@ class DoctorProfile {
         ? docB.canonicalNameKey
         : _canonicalizeName(_stripDrPrefix(b));
     if (keyA.isEmpty || keyB.isEmpty) return false;
-    if (keyA == keyB || keyA.contains(keyB) || keyB.contains(keyA)) {
+
+    bool tokensMatch(String x, String y) {
+      if (x == y) return true;
+      final tx = x.split(' ').where((t) => t.isNotEmpty).toList();
+      final ty = y.split(' ').where((t) => t.isNotEmpty).toList();
+      if (tx.isEmpty || ty.isEmpty) return false;
+      final shorter = tx.length <= ty.length ? tx : ty;
+      final longer = tx.length <= ty.length ? ty : tx;
+      // Every token of the shorter name must appear as an exact whole word in the longer name
+      return shorter.every((tok) => longer.contains(tok));
+    }
+
+    if (tokensMatch(keyA, keyB)) {
       if (docA.hasNmc && docB.hasNmc) {
         return docA.nmcNumber.toLowerCase() == docB.nmcNumber.toLowerCase();
       }
@@ -178,7 +191,7 @@ class DoctorProfile {
   static List<DoctorProfile> parseList(String raw) {
     if (raw.trim().isEmpty) return [];
     // Split on commas, but be careful not to split inside "(NMC: xxx)" parentheses
-    final parts = _splitDoctorList(raw);
+    final parts = splitList(raw);
     return parts.map(parse).where((d) => d.isValid).toList();
   }
 
@@ -187,7 +200,8 @@ class DoctorProfile {
     return profiles.map((d) => d.toStorageString()).join(',');
   }
 
-  static List<String> _splitDoctorList(String raw) {
+  /// Splits a comma-separated doctor list while respecting parentheses/brackets.
+  static List<String> splitList(String raw) {
     // Split on commas that are NOT inside parentheses
     final result = <String>[];
     int depth = 0;

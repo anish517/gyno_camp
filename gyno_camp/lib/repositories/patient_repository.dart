@@ -317,10 +317,10 @@ class PatientRepository implements IPatientRepository {
       } catch (_) {}
     }
 
-    // Synchronize normalized treatment_level to clinical_visits as well if present
+    // Synchronize normalized treatment_level (including explicit clear -> null) to clinical_visits
     final normTreatment = PatientModel.normalizeTreatmentLevel(updatedPatient.treatmentLevel);
-    final treatmentChanged = normTreatment != null && normTreatment != oldTreatmentLevel;
-    if (normTreatment != null) {
+    final treatmentChanged = normTreatment != oldTreatmentLevel;
+    if (treatmentChanged || normTreatment != null) {
       await db.rawUpdate(
         treatmentChanged
             ? 'UPDATE ${DatabaseTables.tableClinicalVisits} SET treatment_level = ?, updated_at = ?, is_synced = 0 WHERE (patient_id = ? COLLATE NOCASE OR patient_id = ?) AND COALESCE(is_follow_up, 0) = 0'
@@ -386,16 +386,18 @@ class PatientRepository implements IPatientRepository {
   /// so remote listeners never pull a patient without its committed visit.
   Future<void> pushPatientAndVisitToServer({
     required PatientModel patient,
-    required ClinicalVisitModel visit,
+    ClinicalVisitModel? visit,
     required String deviceId,
   }) async {
     if (!_enableCentralSync) return;
     _markLocalMutation(patient.id);
-    _markLocalMutation(visit.id);
+    if (visit != null) {
+      _markLocalMutation(visit.id);
+    }
     final pushFuture = _pushSyncDelta(
       deviceId: deviceId,
       patients: [patient],
-      clinicalVisits: [visit],
+      clinicalVisits: visit != null ? [visit] : const [],
     );
     _trackPush(pushFuture);
     await pushFuture;
@@ -883,7 +885,7 @@ class PatientRepository implements IPatientRepository {
       DatabaseTables.tableClinicalVisits,
       where: whereClause,
       whereArgs: whereArguments,
-      orderBy: 'visit_date DESC',
+      orderBy: 'visit_date DESC, created_at DESC',
     );
 
     // Fallback cross-check: if no direct match, check if patientId was UUID or patient_id in patients table
@@ -901,7 +903,7 @@ class PatientRepository implements IPatientRepository {
           DatabaseTables.tableClinicalVisits,
           where: 'patient_id = ? OR patient_id = ?',
           whereArgs: [altId ?? '', uuid ?? ''],
-          orderBy: 'visit_date DESC',
+          orderBy: 'visit_date DESC, created_at DESC',
         );
       }
     }

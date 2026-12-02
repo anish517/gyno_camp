@@ -158,7 +158,11 @@ class GeminiProxy {
       throw const GeminiProxyException(413, 'BAD_IMAGE', 'Image is missing or too large.');
     }
 
-    String encodePayload({required bool fullFeatures}) => jsonEncode({
+    String encodePayload({
+      required bool includeThinking,
+      required bool includeHighRes,
+    }) =>
+        jsonEncode({
           'contents': [
             {
               'parts': [
@@ -171,10 +175,10 @@ class GeminiProxy {
           ],
           'generationConfig': {
             'temperature': 0.1,
-            'maxOutputTokens': fullFeatures ? 32768 : 8192,
+            'maxOutputTokens': (includeThinking || includeHighRes) ? 32768 : 8192,
             'responseMimeType': 'application/json',
-            if (fullFeatures) 'mediaResolution': 'MEDIA_RESOLUTION_HIGH',
-            if (fullFeatures)
+            if (includeHighRes) 'mediaResolution': 'MEDIA_RESOLUTION_HIGH',
+            if (includeThinking)
               'thinkingConfig': {
                 'thinkingLevel': 'medium',
               },
@@ -188,8 +192,9 @@ class GeminiProxy {
 
     final response = await _sendWithRetryAndFailover(
       headers,
-      primaryBody: encodePayload(fullFeatures: true),
-      compatBody: encodePayload(fullFeatures: false),
+      primaryBody: encodePayload(includeThinking: true, includeHighRes: true),
+      highResNoThinkingBody: encodePayload(includeThinking: false, includeHighRes: true),
+      compatBody: encodePayload(includeThinking: false, includeHighRes: false),
     );
     if (response.statusCode != 200) {
       // Log status AND upstream body for debugging.
@@ -315,6 +320,7 @@ class GeminiProxy {
   Future<http.Response> _sendWithRetryAndFailover(
     Map<String, String> headers, {
     required String primaryBody,
+    required String highResNoThinkingBody,
     required String compatBody,
   }) async {
     http.Response? lastResponse;
@@ -353,9 +359,21 @@ class GeminiProxy {
           }
           if (res.statusCode == 400 || res.statusCode == 403) {
             final lowerBody = res.body.toLowerCase();
-            // If an endpoint rejects thinkingConfig, mediaResolution, or 32k maxOutputTokens, retry cleanly with compatBody.
+            // Stepwise graceful fallback: if only thinkingConfig is rejected, keep MEDIA_RESOLUTION_HIGH
+            // so handwriting & tiny checkbox accuracy does not degrade unnecessarily.
             if (res.statusCode == 400 &&
                 activeBody == primaryBody &&
+                lowerBody.contains('thinking') &&
+                !lowerBody.contains('mediaresolution') &&
+                !lowerBody.contains('media_resolution') &&
+                !lowerBody.contains('maxoutputtokens') &&
+                !lowerBody.contains('max_output_tokens')) {
+              activeBody = highResNoThinkingBody;
+              attempts--;
+              continue;
+            }
+            if (res.statusCode == 400 &&
+                activeBody != compatBody &&
                 (lowerBody.contains('mediaresolution') ||
                     lowerBody.contains('media_resolution') ||
                     lowerBody.contains('thinking') ||
@@ -436,7 +454,7 @@ CRITICAL RULES:
       + If a name, municipality, or district is handwritten in Nepali Devanagari script (e.g. सीता थापा), transliterate it accurately into uppercase English letters (e.g. "SITA", "THAPA").
   * CHECKBOX MARKS & CROSSED-OUT CORRECTIONS:
     - Intentional positive marks include a tick (✓), cross (✗ / ×), diagonal slash (/), solid fill (■), or circle around the box.
-    - CRITICAL ERROR-CORRECTION RULE: Clinicians sometimes tick a box by mistake, heavily scribble/black-out/scratch over that box to cancel it, and place a clean tick (✓) in another box on the same row. On single-choice rows (Level of Treatment, Marital Status, Relation, Uterus Inside, Pelvic Floor Muscle, POP Stages 0-4, Urine Test, Pregnancy Test, ECG), ALWAYS select ONLY the cleanly ticked box and IGNORE any heavily scribbled-out / scratched-out mistake!
+    - CRITICAL ERROR-CORRECTION RULE: Clinicians sometimes tick a box by mistake, heavily scribble/black-out/scratch over that box to cancel it, and place a clean tick (✓) in another box. Apply this to ALL single-choice rows (Consultation / Level of Treatment, Marital Status, Relation, Consent YES/NO, Station 1 Durations, Uterus Inside, Pelvic Floor Muscle, POP Stages 0-4, Urine Test, Pregnancy Test, ECG) AND multi-select checklists (Reasons for Visit, Diagnoses, Medications, Counseling): ALWAYS ignore heavily scribbled-out / scratched-out mistakes and extract only cleanly ticked marks. Similarly, for strikethrough numeric corrections (e.g. ~~140/90~~ 120/80), extract only the uncrossed final value!
     - Ignore paper fold creases, faint shadow lines, or accidental pen resting dots that do not form a deliberate mark.
   * CURSIVE DOCTOR NOTES & SHORTHAND:
     - Read doctor handwriting and standard gynecological shorthand carefully in Remarks, Other Diagnosis, Other Medication, Hospital Name, and Clinical Notes (e.g. Cx = cervix, NAD = nothing abnormal detected, VH = vaginal hysterectomy, UV prolapse, PID, UTI).
@@ -455,25 +473,25 @@ CRITICAL RULES:
 FORM STRUCTURE BY PAGE:
 
 PAGE 1 (FRONT) — PATIENT REGISTRATION & ANAMNESIS:
-1. Header:
-   - "PATIENT TOKEN ID / बिरामी टोकन नं." (5 digit boxes at top-right: Token: [ ][ ][ ][ ][ ], e.g. 00017 or 42; or legacy GC-...-00017 on older forms; return null if the Token boxes are empty) -> patientTokenId
-   - "Date / मिति" -> intakeDate (format YYYY-MM-DD, e.g. 2083-07-06; inspect individual boxes [YYYY] - [MM] - [DD] BS carefully)
-   - "Level of Treatment / उपचारको तह" (2 checkboxes: [ ] Council level / काउन्सिलिङ तह, [ ] Full check up / पूर्ण जाँच) -> treatmentLevel: "counseling" or "gyno_checkup"
+1. Header & Triage Strip:
+   - Top-right "Token: [ ][ ][ ][ ][ ]" (5 digit boxes on un-numbered forms) OR "PATIENT ID: 00017" (pre-numbered forms) OR legacy "GC-...-00017" -> patientTokenId (return null if blank/empty)
+   - "Date: / मिति:" -> intakeDate (format YYYY-MM-DD, e.g. 2083-07-06; inspect individual boxes [YYYY] - [MM] - [DD] BS carefully)
+   - "CONSULTATION: परामर्श:" (2 checkboxes: [ ] Counseling / काउन्सिलिङ, [ ] Gynocheckup / गाइनो जाँच; or legacy "Level of Treatment": Council level / Full check up) -> treatmentLevel: "counseling" or "gyno_checkup"
 2. Section A: Patient Demographics / बिरामी विवरण:
-   - "First Name: पहिलो नाम" (letter boxes)
-   - "Surname: थर" (letter boxes)
-   - "Age: उमेर (वर्ष)" / "Patient Age: उमेर" (numeric digit boxes)
-   - "Mobile W.: महिलाको मोबाइल" (10 digit boxes, directly below First Name/Surname -> mobile)
-   - "Ward / वडा" (digit boxes -> ward)
-   - "Contact Person / सम्पर्क व्यक्ति" (letter boxes -> contactPerson)
-   - "Contact Mobile / सम्पर्क मोबाइल" (10 digit boxes -> contactMobile)
-   - "Relative Name: आफन्तको नाम" (single combined letter-box row -> full relative name in relativeName, e.g. BHIM BAHADUR THAPA; on older pre-printed forms with a separate "Relative Surname: थर" box to its right, extract first/middle into relativeName and surname into relativeSurname)
+   - "First Name: पहिलो नाम" (15 letter boxes)
+   - "Surname: थर" (15 letter boxes)
+   - "Age: उमेर (वर्ष)" / "Patient Age: उमेर" (2 numeric digit boxes)
+   - "Mobile W: महिलाको मोबाइल" (10 digit boxes, directly below First Name/Surname -> mobile)
+   - "Ward: वडा" (2 digit boxes -> ward)
+   - "Contact Person: सम्पर्क व्यक्ति" (15 letter boxes -> contactPerson)
+   - "Contact Mobile: सम्पर्क मोबाइल" (10 digit boxes -> contactMobile)
+   - "Relative Name: आफन्तको नाम" (26 combined letter boxes -> full relative name in relativeName, e.g. BHIM BAHADUR THAPA; on older pre-printed forms with a separate "Relative Surname: थर" box to its right, extract first/middle into relativeName and surname into relativeSurname)
    - "Relation: नाता" -> relationType: "Husband" or "Father" (from checked checkbox)
-   - "Marital Status / वैवाहिक स्थिति" (4 checkboxes: Married, Unmarried, Widow, Divorced)
-   - "Marital Age / विवाह उमेर" / "Age at Marriage" (numeric digit boxes -> maritalAge)
-   - "Palika / गाउँ / न.पा." (letter boxes -> municipality)
-   - "District / जिल्ला" (letter boxes)
-   - "Province / प्रदेश" (letter boxes)
+   - "Marital Status: वैवाहिक स्थिति" (4 checkboxes: Married, Unmarried, Widow, Divorced)
+   - "Marital Age: विवाह उमेर" / "Age at Marriage" (2 numeric digit boxes -> maritalAge)
+   - "Palika: गाउँ / न.पा." (15 letter boxes -> municipality)
+   - "District: जिल्ला" (14 letter boxes)
+   - "Province: प्रदेश" (10 letter boxes)
 3. Section B: Reasons for Visit & Consent / शिविरमा आउनुको कारण तथा सहमति:
    - Reasons for visit (8 exact checkboxes):
      - "Something Hanging Out / Prolapse (पाठेघर खस्ने)"
@@ -503,7 +521,7 @@ PAGE 1 (FRONT) — PATIENT REGISTRATION & ANAMNESIS:
      - "something hanging out (पाठेघर खस्ने)": since when: [ ] < 1month [ ] < 1 year [ ] > 1 year [ ] > 5 years [ ] > 10 years, previous treatment: [ ] pessary [ ] surgery, remarks
      - "discharge / itching (पानी बग्ने / चिलाउने)": since when: [ ] < 1month [ ] < 1 year [ ] > 1 year [ ] > 5 years [ ] > 10 years, colour: [ ] white [ ] yellow [ ] green [ ] grey [ ] smelly, remarks
      - "problems passing urine (पिसाब समस्या)": since when: [ ] < 1month [ ] < 1 year [ ] > 1 year [ ] > 5 years [ ] > 10 years, type incontinence: [ ] stress [ ] urge [ ] continuous flow, remarks
-     - "problems passing stool (दिसा समस्या)": since when, remarks
+     - "problems passing stool (दिसा समस्या)": since when: [ ] < 1month [ ] < 1 year [ ] > 1 year [ ] > 5 years [ ] > 10 years, remarks
      - "menstrual problem (महिनावारी समस्या)": [ ] dysmenorrhoea [ ] metrorrhagia [ ] menorrhagia [ ] postmenopausal bleeding, remarks
      - "infertility (निःसन्तान समस्या)": since when: [ ] > 1 year [ ] > 5 years [ ] > 10 years, remarks
      - "lower abdomen pain (तल्लो पेट दुख्ने)": since when: [ ] < 1month [ ] < 1 year [ ] > 1 year [ ] > 5 years [ ] > 10 years, remarks
@@ -541,9 +559,9 @@ PAGE 2 (BACK) — CLINICAL ASSESSMENT & EXAMINATION (STATIONS 2-6):
    - "Lab test Date:" -> labTestDate (format YYYY-MM-DD from boxes [YYYY]-[MM]-[DD] BS, e.g. 2083-07-06)
    - "urine test:" (Checkboxes: [ ] normal  [ ] pos)
    - "pregnancy test:" (Checkboxes: [ ] neg  [ ] pos)
-   - "blood pressure:" [ systolic ] / [ diastolic ] mmHg
-   - "pulse:" [ ] bpm, "SpO2:" [ ] %, "blood glucose:" [ ] mg/dL
-   - "ECG:" (Checkboxes: [ ] Normal Sinus  [ ] Abnormal  [ ] Not Done, and handwritten "ECG Notes")
+   - "blood pressure:" handwritten systolic / diastolic on a freehand underline with a pre-printed "/" separator + "mmHg" (do NOT mistake the pre-printed "/" for a digit '1')
+   - "pulse:" handwritten bpm on a freehand underline, "SpO2:" handwritten % on a freehand underline, "blood glucose:" handwritten mg/dL on a freehand underline
+   - "ECG:" (Checkboxes: [ ] Normal Sinus  [ ] Abnormal  [ ] Not Done, and handwritten "ECG Notes" — leave ecgNotes null if no handwritten note is written)
 3. Station 4: Confirmed Diagnoses / निदान:
    - "Conclusion Date:" -> conclusionDate (format YYYY-MM-DD from boxes [YYYY]-[MM]-[DD] BS, e.g. 2083-07-06)
    - "highest POP stage:" in Station 4: [ ] stage 0  [ ] stage 1  [ ] stage 2  [ ] stage 3  [ ] stage 4 -> report which stage number (0-4) has the checkmark (e.g. 2).
@@ -565,9 +583,9 @@ PAGE 2 (BACK) — CLINICAL ASSESSMENT & EXAMINATION (STATIONS 2-6):
      * If "Hospital" is checked, extract any hospital or medical center name handwritten on the blank line following "Hospital:" into followUpHospital (e.g. "GANDAKI PROVINCIAL HOSPITAL", "Bir Hospital", "District Hospital", etc.). Capture whatever handwritten hospital text is written dynamically.
    - Clinical Notes / Outtake Remarks -> clinicalNotes
 6. Page 2 Footer / Examining Clinician Sign-off:
-   - "Attending Nurse (Tick on Paper):" checked box or handwritten nurse name
-   - "Examining Doctor (Tick on Paper):" checked box or handwritten doctor name
-   - IMPORTANT: The follow-up destination "GynaeSupport Nurse" is NOT an attending nurse. Never put it into examiningNurse or attendingNurses.
+   - "Attending Nurse": either a ticked checkbox under "Attending Nurse (Tick on Paper):", a single pre-printed nurse name above "NNC No:" (if signed/present), or a handwritten nurse name. Return null if the blank signature block has no name written.
+   - "Examining Doctor": either a ticked checkbox under "Examining Doctor (Tick on Paper):", a single pre-printed doctor name above "NMC No:" (if signed/present), or a handwritten doctor name. Return null if the blank signature block has no name written.
+   - IMPORTANT: Never output label placeholders like "Examining Doctor" or "Attending Nurse". The follow-up destination "GynaeSupport Nurse" is NOT an attending nurse — never put it into examiningNurse or attendingNurses.
 
 Extract the information accurately into this EXACT JSON structure:
 {
@@ -644,9 +662,11 @@ Extract the information accurately into this EXACT JSON structure:
   "diagnoses": ["List of checked diagnoses from Station 4, plus Other text if filled. Empty list if none checked."],
   "counseling": ["List of checked spec counseling options from Station 5. Empty list if none checked."],
   "medications": ["List of checked medications ONLY from Station 5 medication section, plus Other text if filled. Do NOT include standalone dosage instructions (e.g. '1 TAB DAILY', 'OD', 'BD'). Do NOT include pessary here. Empty list if none checked."],
-  "ringPessary": true or false,
+  "ringPessary": true or false or null,
   "pessaryType": "ring or ring with support or ring with knob or null",
   "ringPessarySize": number or null,
+  "surgeryDone": true or false or null,
+  "surgeryType": "Open surgery or Laparoscopy or Vaginal route or null",
   "followUpNeeded": true or false or null,
   "followUpDestination": "Health Post or GynaeSupport Nurse or Hospital or No follow up needed or null",
   "followUpHospital": "Handwritten hospital/center name written on the line next to Hospital: if Hospital is checked (e.g. 'GANDAKI PROVINCIAL HOSPITAL'), or null",

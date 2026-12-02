@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/constants/clinical_constants.dart';
 import '../../core/services/file_download_helper.dart';
@@ -284,9 +283,16 @@ class _PatientFollowUpFormViewState
     final editingVisit = widget.initialFollowUpVisit;
     final newVisit = ClinicalVisitModel(
       id: editingVisit?.id ?? '', // Assigned UUID by repository when empty
+      tenantId: editingVisit?.tenantId ?? widget.patient.tenantId,
       patientId: widget.patient.patientId,
       campId: editingVisit?.campId ?? widget.camp?.id ?? widget.patient.campId,
       visitDate: editingVisit?.visitDate ?? DateTime.now(),
+      anamnesisDate: editingVisit?.anamnesisDate,
+      examDate: editingVisit?.examDate,
+      labTestDate: editingVisit?.labTestDate,
+      conclusionDate: editingVisit?.conclusionDate,
+      treatmentDate: editingVisit?.treatmentDate,
+      outtakeDate: editingVisit?.outtakeDate,
       deliveries: editingVisit?.deliveries,
       livingChildren: editingVisit?.livingChildren,
       abortions: editingVisit?.abortions,
@@ -300,7 +306,13 @@ class _PatientFollowUpFormViewState
       popAnteriorStage: _anteriorStage,
       popMiddleStage: _middleStage,
       popPosteriorStage: _posteriorStage,
-      highestPopStage: _calculatedHighestPopStage,
+      highestPopStage: _calculatedHighestPopStage ??
+          ((editingVisit != null &&
+                  editingVisit.popAnteriorStage == null &&
+                  editingVisit.popMiddleStage == null &&
+                  editingVisit.popPosteriorStage == null)
+              ? editingVisit.highestPopStage
+              : null),
       systolicBp: int.tryParse(_systolicController.text.trim()),
       diastolicBp: int.tryParse(_diastolicController.text.trim()),
       pulse: int.tryParse(_pulseController.text.trim()),
@@ -314,6 +326,7 @@ class _PatientFollowUpFormViewState
       diagnoses: _selectedDiagnoses.toList(),
       counseling: _selectedCounseling.toList(),
       medications: _selectedMedications.toList(),
+      customMedication: editingVisit?.customMedication,
       pessaryType: _pessaryType,
       pessarySize: _pessarySize,
       treatmentLevel: editingVisit?.treatmentLevel,
@@ -701,7 +714,7 @@ class _PatientFollowUpFormViewState
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Age: ${widget.patient.age}y • Ward: ${widget.patient.ward} • ${widget.patient.district}, ${widget.patient.province}',
+                        'Age: ${widget.patient.age > 0 ? '${widget.patient.age}y' : '—'} • Ward: ${widget.patient.ward.trim().isNotEmpty ? widget.patient.ward : '—'} • ${[widget.patient.district, widget.patient.province].where((s) => s.trim().isNotEmpty).join(', ')}',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondaryLight,
@@ -860,10 +873,9 @@ class _PatientFollowUpFormViewState
     final isDl = _dlSlipIdx.contains(index);
     final ac = isF ? AppTheme.brandMagenta : AppTheme.brandPurple;
     final bg = isF ? const Color(0xFFFDF2F8) : AppTheme.brandPurpleLight;
-    final fmt = DateFormat('yyyy-MM-dd HH:mm');
 
-    // BP classification matching PDF slip
-    String bpStatus = 'Normal';
+    // BP classification matching PDF slip (only classified when measured)
+    String? bpStatus;
     Color bpColor = AppTheme.successGreen;
     if (v.systolicBp != null && v.diastolicBp != null) {
       final s = v.systolicBp!;
@@ -877,6 +889,9 @@ class _PatientFollowUpFormViewState
       } else if (s >= 120) {
         bpStatus = 'Pre-HTN';
         bpColor = Colors.amber.shade800;
+      } else {
+        bpStatus = 'Normal';
+        bpColor = AppTheme.successGreen;
       }
     }
 
@@ -937,7 +952,7 @@ class _PatientFollowUpFormViewState
                         ),
                       ),
                       Text(
-                        fmt.format(v.visitDate),
+                        NepaliLocalizationService.formatDualCalendarDate(v.visitDate),
                         style: const TextStyle(
                           fontSize: 10.5,
                           color: Color(0xFF64748B),
@@ -990,8 +1005,10 @@ class _PatientFollowUpFormViewState
                 if (v.deliveries != null ||
                     v.livingChildren != null ||
                     v.abortions != null ||
+                    v.vulvaRemarks != null ||
                     v.cervixRemarks != null ||
                     v.vaginaRemarks != null ||
+                    v.uterusRemarks != null ||
                     v.pelvicFloorTone != null ||
                     v.uterusInside != null) ...[
                   Container(
@@ -1059,14 +1076,24 @@ class _PatientFollowUpFormViewState
                                     ? AppTheme.successGreen
                                     : AppTheme.dangerRose,
                               ),
-                            if (v.cervixRemarks?.isNotEmpty == true)
+                            if (v.vulvaRemarks?.isNotEmpty == true)
                               _tb(
-                                'Cervix: ${v.cervixRemarks}',
+                                'Vulva: ${v.vulvaRemarks}',
                                 const Color(0xFF64748B),
                               ),
                             if (v.vaginaRemarks?.isNotEmpty == true)
                               _tb(
                                 'Vagina: ${v.vaginaRemarks}',
+                                const Color(0xFF64748B),
+                              ),
+                            if (v.cervixRemarks?.isNotEmpty == true)
+                              _tb(
+                                'Cervix: ${v.cervixRemarks}',
+                                const Color(0xFF64748B),
+                              ),
+                            if (v.uterusRemarks?.isNotEmpty == true)
+                              _tb(
+                                'Uterus: ${v.uterusRemarks}',
                                 const Color(0xFF64748B),
                               ),
                           ],
@@ -1106,28 +1133,30 @@ class _PatientFollowUpFormViewState
                               maxLines: 2,
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: bpColor.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: bpColor.withValues(alpha: 0.3),
+                          if (bpStatus != null) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: bpColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: bpColor.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Text(
+                                'BP: $bpStatus',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
+                                  color: bpColor,
+                                ),
                               ),
                             ),
-                            child: Text(
-                              'BP: $bpStatus',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: bpColor,
-                              ),
-                            ),
-                          ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -1175,6 +1204,17 @@ class _PatientFollowUpFormViewState
                         v.popPosteriorStage == null &&
                         v.highestPopStage == null) ...[
                       _pb('', 'Not Recorded', isNormal: false),
+                    ] else if (v.popAnteriorStage == null &&
+                        v.popMiddleStage == null &&
+                        v.popPosteriorStage == null &&
+                        v.highestPopStage != null) ...[
+                      _pb(
+                        'Highest POP',
+                        'St ${v.highestPopStage}',
+                        ip: v.highestPopStage == 2,
+                        ic: v.highestPopStage! >= 3,
+                        isNormal: v.highestPopStage == 0,
+                      ),
                     ] else if (v.popAnteriorStage == 0 &&
                         v.popMiddleStage == 0 &&
                         v.popPosteriorStage == 0) ...[
@@ -1774,11 +1814,13 @@ class _PatientFollowUpFormViewState
                 }
 
                 String? safePregTest;
-                if (_pregnancyTest == 'neg' || _pregnancyTest == 'negative') {
+                final rawPreg = (_pregnancyTest ?? '').trim().toLowerCase();
+                if (rawPreg == 'neg' || rawPreg == 'negative') {
                   safePregTest = 'neg';
-                } else if (_pregnancyTest == 'pos' ||
-                    _pregnancyTest == 'positive') {
+                } else if (rawPreg == 'pos' || rawPreg == 'positive') {
                   safePregTest = 'pos';
+                } else if (rawPreg == 'not_done' || rawPreg == 'not done') {
+                  safePregTest = 'not_done';
                 }
 
                 final urineDropdown = DropdownButtonFormField<String>(
@@ -1816,6 +1858,7 @@ class _PatientFollowUpFormViewState
                     DropdownMenuItem(value: null, child: Text('Not Indicated')),
                     DropdownMenuItem(value: 'neg', child: Text('Negative (-)')),
                     DropdownMenuItem(value: 'pos', child: Text('Positive (+)')),
+                    DropdownMenuItem(value: 'not_done', child: Text('Not Done (नगरिएको)')),
                   ],
                   onChanged: (val) => setState(() => _pregnancyTest = val),
                 );
@@ -2379,12 +2422,13 @@ class _PatientFollowUpFormViewState
                         final Set<String> referralHospitalsSet = {};
                         for (final h in lookupState.activeReferralHospitals) {
                           final name = h.labelEn.trim();
+                          final low = name.toLowerCase();
                           if (name.isNotEmpty &&
                               !RegExp(r'^\(.*\)$').hasMatch(name) &&
-                              !name.toLowerCase().contains('scheer') &&
-                              !name.toLowerCase().contains('model') &&
                               name != 'Health Post' &&
-                              name != 'GynaeSupport Nurse') {
+                              name != 'GynaeSupport Nurse' &&
+                              !low.contains('scheer') &&
+                              !low.contains('model')) {
                             referralHospitalsSet.add(name);
                           }
                         }
@@ -2392,10 +2436,11 @@ class _PatientFollowUpFormViewState
                         if (referralHospitalsSet.isEmpty) {
                           for (final h in ClinicalConstants.referralHospitals) {
                             final name = h.trim();
+                            final low = name.toLowerCase();
                             if (name.isNotEmpty &&
                                 !RegExp(r'^\(.*\)$').hasMatch(name) &&
-                                !name.toLowerCase().contains('scheer') &&
-                                !name.toLowerCase().contains('model')) {
+                                !low.contains('scheer') &&
+                                !low.contains('model')) {
                               referralHospitalsSet.add(name);
                             }
                           }
@@ -2403,12 +2448,8 @@ class _PatientFollowUpFormViewState
                         if (_surgicalReferral != null &&
                             _surgicalReferral!.trim().isNotEmpty &&
                             !RegExp(r'^\(.*\)$').hasMatch(_surgicalReferral!.trim()) &&
-                            !_surgicalReferral!.toLowerCase().contains(
-                              'scheer',
-                            ) &&
-                            !_surgicalReferral!.toLowerCase().contains(
-                              'model',
-                            )) {
+                            !_surgicalReferral!.toLowerCase().contains('scheer') &&
+                            !_surgicalReferral!.toLowerCase().contains('model')) {
                           referralHospitalsSet.add(_surgicalReferral!.trim());
                         }
 

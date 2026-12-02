@@ -14,7 +14,7 @@ class NepalGeodata {
       'Gorkha', 'Manang', 'Mustang', 'Myagdi', 'Kaski', 'Lamjung', 'Tanahu', 'Nawalpur', 'Syangja', 'Parbat', 'Baglung',
     ],
     'Lumbini': [
-      'Gulmi', 'Palpa', 'Nawalparasi (East)', 'Rupandehi', 'Kapilvastu', 'Arghakhanchi', 'Pyuthan', 'Rolpa', 'East Rukum', 'Dang', 'Banke', 'Bardiya',
+      'Gulmi', 'Palpa', 'Nawalparasi (West)', 'Rupandehi', 'Kapilvastu', 'Arghakhanchi', 'Pyuthan', 'Rolpa', 'East Rukum', 'Dang', 'Banke', 'Bardiya',
     ],
     'Karnali': [
       'Dolpa', 'Mugu', 'Humla', 'Jumla', 'Kalikot', 'Dailekh', 'Jajarkot', 'West Rukum', 'Salyan', 'Surkhet',
@@ -248,7 +248,7 @@ class NepalGeodata {
       'Banganga', 'Buddhabhumi', 'Kapilvastu', 'Krishnanagar', 'Maharajgunj', 'Shivaraj',
       'Bijayanagar', 'Mayadevi', 'Suddhodhan', 'Yasodhara',
     ],
-    'Nawalparasi (East)': [
+    'Nawalparasi (West)': [
       'Bardaghat', 'Ramgram', 'Sunwal', 'Palhinandan', 'Pratappur', 'Sarawal', 'Susta',
     ],
     'Palpa': [
@@ -362,39 +362,141 @@ class NepalGeodata {
       districtsByProvince.values.expand((d) => d).toList()..sort();
 
   static String provinceOf(String? district) {
-    if (district == null || district.trim().isEmpty) return 'Bagmati';
+    if (district == null || district.trim().isEmpty) return '';
     final target = district.trim().toLowerCase();
+    final targetAlpha = target.replaceAll(RegExp(r'[^a-z]'), '');
     for (final entry in districtsByProvince.entries) {
-      if (entry.value.any((d) => d.toLowerCase() == target)) {
+      if (entry.value.any((d) =>
+          d.toLowerCase() == target ||
+          (targetAlpha.isNotEmpty &&
+              d.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '') == targetAlpha))) {
         return entry.key;
       }
     }
-    return 'Bagmati';
+    return '';
   }
 
-  /// Returns sorted Palikas for the given district, optionally including extra / custom palikas
+  /// Returns sorted Palikas for the given district, deduplicated case-insensitively
+  /// (preserving canonical Title-Case geodata names over ALL-CAPS OCR variants).
   static List<String> palikasFor(String? district, {List<String>? extraPalikas}) {
-    final set = <String>{};
+    final byLower = <String, String>{};
+    void addCanonical(String raw) {
+      final clean = raw.trim();
+      if (clean.isEmpty) return;
+      byLower.putIfAbsent(clean.toLowerCase(), () => clean);
+    }
+
     if (district == null || district.trim().isEmpty || district == 'all') {
       for (final list in palikasByDistrict.values) {
-        set.addAll(list);
+        for (final p in list) {
+          addCanonical(p);
+        }
       }
     } else {
+      final target = district.trim().toLowerCase();
+      final targetAlpha = target.replaceAll(RegExp(r'[^a-z]'), '');
       final key = palikasByDistrict.keys.firstWhere(
-        (k) => k.toLowerCase() == district.trim().toLowerCase(),
+        (k) =>
+            k.toLowerCase() == target ||
+            (targetAlpha.isNotEmpty &&
+                k.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '') == targetAlpha),
         orElse: () => '',
       );
       if (key.isNotEmpty) {
-        set.addAll(palikasByDistrict[key]!);
+        for (final p in palikasByDistrict[key]!) {
+          addCanonical(p);
+        }
       }
     }
     if (extraPalikas != null) {
       for (final p in extraPalikas) {
-        if (p.trim().isNotEmpty) set.add(p.trim());
+        addCanonical(p);
       }
     }
-    final sorted = set.toList()..sort();
+    final sorted = byLower.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return sorted.isNotEmpty ? sorted : ['Palika Center', 'Ward 01', 'Ward 02', 'Ward 03'];
+  }
+
+  /// Normalizes a handwritten or truncated OCR municipality/Palika name against
+  /// [palikasByDistrict] (exact, prefix for 15-box truncation, or 1-2 char fuzzy match).
+  static String normalizeMunicipality(String? raw, {String? district}) {
+    if (raw == null) return '';
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'null') return '';
+    final clean = trimmed.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+    if (clean.isEmpty) return trimmed;
+
+    int editDistance(String a, String b) {
+      if (a == b) return 0;
+      if (a.isEmpty) return b.length;
+      if (b.isEmpty) return a.length;
+      var prev = List<int>.generate(b.length + 1, (j) => j);
+      for (int i = 1; i <= a.length; i++) {
+        final curr = List<int>.filled(b.length + 1, 0);
+        curr[0] = i;
+        for (int j = 1; j <= b.length; j++) {
+          final cost = a[i - 1] == b[j - 1] ? 0 : 1;
+          final del = prev[j] + 1;
+          final ins = curr[j - 1] + 1;
+          final sub = prev[j - 1] + cost;
+          curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+        }
+        prev = curr;
+      }
+      return prev[b.length];
+    }
+
+    String? matchInPool(Iterable<String> pool) {
+      // 1. Exact alphanumeric match
+      for (final p in pool) {
+        final pClean = p.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+        if (pClean == clean) return p;
+      }
+      // 2. Prefix match (handles 15-box truncation like "KAGESHWARI MANO" -> "Kageshwari Manohara"
+      //    and "KATHMANDU" -> "Kathmandu Metropolitan City")
+      if (clean.length >= 5) {
+        final prefixMatches = <String>[];
+        for (final p in pool) {
+          final pClean = p.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+          if (pClean.startsWith(clean)) prefixMatches.add(p);
+        }
+        if (prefixMatches.length == 1) return prefixMatches.first;
+      }
+      // 3. 1-2 character Levenshtein match for handwriting slips
+      if (clean.length >= 5) {
+        String? best;
+        int bestDist = 99;
+        final maxAllowed = clean.length >= 8 ? 2 : 1;
+        for (final p in pool) {
+          final pClean = p.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+          final d = editDistance(clean, pClean);
+          if (d <= maxAllowed && d < bestDist) {
+            bestDist = d;
+            best = p;
+          }
+        }
+        if (best != null) return best;
+      }
+      return null;
+    }
+
+    if (district != null && district.trim().isNotEmpty) {
+      final dTarget = district.trim().toLowerCase();
+      final dAlpha = dTarget.replaceAll(RegExp(r'[^a-z]'), '');
+      final key = palikasByDistrict.keys.firstWhere(
+        (k) =>
+            k.toLowerCase() == dTarget ||
+            (dAlpha.isNotEmpty &&
+                k.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '') == dAlpha),
+        orElse: () => '',
+      );
+      if (key.isNotEmpty) {
+        final matched = matchInPool(palikasByDistrict[key]!);
+        // When district is recognized, do NOT cross-match to an unrelated palika from another district.
+        return matched ?? trimmed;
+      }
+    }
+    return matchInPool(allPalikas) ?? trimmed;
   }
 
   static List<String> get allPalikas =>

@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import '../core/constants/clinical_constants.dart';
 import '../core/utils/form_page_identifier.dart';
+import 'doctor_profile.dart';
+import 'nurse_profile.dart';
 import 'patient_model.dart';
 
 class OcrScanResultModel {
@@ -22,6 +25,7 @@ class OcrScanResultModel {
   final List<String> counseling;
   final List<String> medications;
   final String? surgicalReferral;
+  final bool? followUpNeeded;
   final String? followUpDestination;
   final bool surgeryDone;
   final String? surgeryType; // 'Open surgery', 'Laparoscopy', 'Vaginal route'
@@ -65,6 +69,7 @@ class OcrScanResultModel {
     this.counseling = const [],
     required this.medications,
     this.surgicalReferral,
+    this.followUpNeeded,
     this.followUpDestination,
     this.surgeryDone = false,
     this.surgeryType,
@@ -121,6 +126,8 @@ class OcrScanResultModel {
     List<String>? medications,
     String? surgicalReferral,
     bool clearSurgicalReferral = false,
+    bool? followUpNeeded,
+    bool clearFollowUpNeeded = false,
     String? followUpDestination,
     bool clearFollowUpDestination = false,
     bool? surgeryDone,
@@ -179,6 +186,7 @@ class OcrScanResultModel {
       counseling: counseling ?? List<String>.from(this.counseling),
       medications: medications ?? List<String>.from(this.medications),
       surgicalReferral: clearSurgicalReferral ? null : (surgicalReferral ?? this.surgicalReferral),
+      followUpNeeded: clearFollowUpNeeded ? null : (followUpNeeded ?? this.followUpNeeded),
       followUpDestination: clearFollowUpDestination ? null : (followUpDestination ?? this.followUpDestination),
       surgeryDone: surgeryDone ?? this.surgeryDone,
       surgeryType: clearSurgeryType ? null : (surgeryType ?? this.surgeryType),
@@ -302,11 +310,32 @@ ${page2.rawText}
       final s = v?.toString().trim();
       return (s != null && s.isNotEmpty) ? s : null;
     }
-    final resolvedAnamnesis = nonEmptyStr(page1.anamnesisDate) ??
+    var resolvedAnamnesis = nonEmptyStr(page1.anamnesisDate) ??
         nonEmptyStr(page1.demographics['anamnesisDate']) ??
         nonEmptyStr(page2.anamnesisDate) ??
         nonEmptyStr(page2.demographics['anamnesisDate']) ??
         harmonizedIntake;
+    if (resolvedAnamnesis != null && p2Dates.isNotEmpty) {
+      final dateCounts = <String, int>{};
+      for (final d in p2Dates) {
+        dateCounts[d] = (dateCounts[d] ?? 0) + 1;
+      }
+      final dominantP2Date = dateCounts.entries.reduce((a, b) => a.value > b.value ? a : b).key;
+      if ((dateCounts[dominantP2Date] ?? 0) >= 2) {
+        final aClean = resolvedAnamnesis.replaceAll(RegExp(r'\s*BS', caseSensitive: false), '').trim();
+        final p2Clean = dominantP2Date.replaceAll(RegExp(r'\s*BS', caseSensitive: false), '').trim();
+        final aParts = aClean.split(RegExp(r'[-/]'));
+        final p2Parts = p2Clean.split(RegExp(r'[-/]'));
+        if (aParts.length == 3 && p2Parts.length == 3) {
+          final m1 = aParts[1].padLeft(2, '0');
+          final m2 = p2Parts[1].padLeft(2, '0');
+          final is17Confusion = (m1 == '01' && m2 == '07') || (m1 == '07' && m2 == '01');
+          if (aParts[0] == p2Parts[0] && aParts[2] == p2Parts[2] && is17Confusion) {
+            resolvedAnamnesis = dominantP2Date;
+          }
+        }
+      }
+    }
     if (resolvedAnamnesis != null) {
       mergedDemographics['anamnesisDate'] = resolvedAnamnesis;
     }
@@ -362,6 +391,7 @@ ${page2.rawText}
       counseling: List<String>.from(page2.counseling.isNotEmpty ? page2.counseling : page1.counseling),
       medications: List<String>.from(page2.medications.isNotEmpty ? page2.medications : page1.medications),
       surgicalReferral: page2.surgicalReferral ?? page1.surgicalReferral,
+      followUpNeeded: page2.followUpNeeded ?? page1.followUpNeeded,
       followUpDestination: page2.followUpDestination ?? page1.followUpDestination,
       surgeryDone: page2.surgeryDone || page1.surgeryDone,
       surgeryType: page2.surgeryType ?? page1.surgeryType,
@@ -436,16 +466,26 @@ ${page2.rawText}
       }
     }
 
-    // Fallback: If a field has a detected, non-empty value in demographics,
-    // it was successfully extracted by OCR, so confidence is high.
+    // Fallback: If a field has a detected, non-empty value in demographics/obstetrics/vitals/pop,
+    // it was extracted by OCR. Blank unextracted fields must NOT default to HIGH!
     if (conf == null) {
-      final demoVal = demographics[fieldKey]?.toString().trim();
-      if (demoVal != null && demoVal.isNotEmpty && demoVal.toLowerCase() != 'null') {
-        conf = 0.95;
+      final rawVal = demographics[fieldKey] ??
+          obstetrics[fieldKey] ??
+          vitals[fieldKey] ??
+          popStaging[fieldKey];
+      final bool isEmptyCollection =
+          (rawVal is List && rawVal.isEmpty) || (rawVal is Map && rawVal.isEmpty);
+      final strVal = rawVal?.toString().trim() ?? '';
+      if (rawVal != null &&
+          !isEmptyCollection &&
+          strVal.isNotEmpty &&
+          strVal.toLowerCase() != 'null') {
+        conf = overallConfidence > 0 ? overallConfidence : 0.85;
+      } else {
+        return 'LOW';
       }
     }
 
-    conf ??= overallConfidence;
     if (conf >= 0.85) return 'HIGH';
     if (conf >= 0.60) return 'MEDIUM';
     return 'LOW';
@@ -471,6 +511,7 @@ ${page2.rawText}
       'counseling': counseling,
       'medications': medications,
       'surgicalReferral': surgicalReferral,
+      'followUpNeeded': followUpNeeded,
       'followUpDestination': followUpDestination,
       'surgeryDone': surgeryDone ? 1 : 0,
       'surgeryType': surgeryType,
@@ -478,9 +519,9 @@ ${page2.rawText}
       'pessaryType': pessaryType,
       'ringPessarySize': ringPessarySize,
       'examiningDoctor': examiningDoctor,
-      'attendingDoctors': attendingDoctors.join(','),
+      'attendingDoctors': attendingDoctors,
       'examiningNurse': examiningNurse,
-      'attendingNurses': attendingNurses.join(','),
+      'attendingNurses': attendingNurses,
       'treatmentLevel': PatientModel.normalizeTreatmentLevel(treatmentLevel),
       'clinicalNotes': clinicalNotes,
       'intakeDate': intakeDate,
@@ -498,14 +539,34 @@ ${page2.rawText}
   }
 
   factory OcrScanResultModel.fromMap(Map<String, dynamic> map) {
-    List<String> parseStringList(dynamic raw) {
+    List<String> parseStringList(dynamic raw, {List<String> Function(String)? splitter}) {
       if (raw is List) {
         return raw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
       }
       if (raw is String && raw.trim().isNotEmpty) {
-        return raw.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        final s = raw.trim();
+        if (s.startsWith('[')) {
+          try {
+            final decoded = jsonDecode(s);
+            if (decoded is List) {
+              return decoded.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+            }
+          } catch (_) {}
+        }
+        final parts = splitter != null ? splitter(s) : s.split(',');
+        return parts.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
       }
       return const [];
+    }
+
+    bool? parseNullableBool(dynamic raw) {
+      if (raw == null) return null;
+      if (raw is bool) return raw;
+      if (raw is num) return raw != 0;
+      final s = raw.toString().trim().toLowerCase();
+      if (s == 'true' || s == 'yes' || s == '1') return true;
+      if (s == 'false' || s == 'no' || s == '0') return false;
+      return null;
     }
 
     Map<String, double> parseConfidences(dynamic raw) {
@@ -546,6 +607,7 @@ ${page2.rawText}
       counseling: parseStringList(map['counseling']),
       medications: parseStringList(map['medications']),
       surgicalReferral: map['surgicalReferral'] as String?,
+      followUpNeeded: parseNullableBool(map['followUpNeeded']),
       followUpDestination: map['followUpDestination'] as String?,
       surgeryDone: map['surgeryDone'] == true || map['surgeryDone'] == 1,
       surgeryType: map['surgeryType'] as String?,
@@ -553,9 +615,9 @@ ${page2.rawText}
       pessaryType: map['pessaryType'] as String?,
       ringPessarySize: (map['ringPessarySize'] as num?)?.toInt(),
       examiningDoctor: map['examiningDoctor'] as String?,
-      attendingDoctors: parseStringList(map['attendingDoctors']),
+      attendingDoctors: parseStringList(map['attendingDoctors'], splitter: DoctorProfile.splitList),
       examiningNurse: map['examiningNurse'] as String?,
-      attendingNurses: parseStringList(map['attendingNurses']),
+      attendingNurses: parseStringList(map['attendingNurses'], splitter: NurseProfile.splitList),
       treatmentLevel: map['treatmentLevel'] as String?,
       clinicalNotes: map['clinicalNotes'] as String?,
       intakeDate: map['intakeDate'] as String?,
@@ -615,12 +677,16 @@ ${page2.rawText}
 
   /// Returns true if followUpDestination indicates a hospital referral/visit.
   bool get isFollowUpHospitalSelected {
-    final d = followUpDestination?.trim().toLowerCase();
-    if (d == null || d.isEmpty) return false;
-    return d != 'health post' &&
-        d != 'gynaesupport nurse' &&
-        d != 'no follow up needed' &&
-        d != 'camp follow-up day';
+    final raw = followUpDestination?.trim();
+    if (raw == null || raw.isEmpty) return false;
+    final base = ClinicalConstants.stripParentheses(raw).toLowerCase();
+    if (base.isEmpty || base == 'none' || base == 'n/a' || base == 'na' || base == 'nil' || base == 'null' || base == '-' || base == '—') {
+      return false;
+    }
+    return base != 'health post' &&
+        base != 'gynaesupport nurse' &&
+        base != 'no follow up needed' &&
+        base != 'camp follow-up day';
   }
 
   /// Returns the specific hospital name (if any) or null if generic/none.

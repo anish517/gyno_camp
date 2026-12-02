@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../constants/app_constants.dart';
 import '../constants/clinical_constants.dart';
 import '../constants/nepal_geodata.dart';
+import '../../models/doctor_profile.dart';
 import '../../models/nurse_profile.dart';
 import '../../models/ocr_scan_result_model.dart';
 import '../../models/patient_model.dart';
@@ -336,15 +337,18 @@ class GeminiOcrService {
       // On web, yield to the event loop so the UI can paint before running image resize
       await Future<void>.delayed(Duration.zero);
       try {
-        final decoded = img.decodeImage(bytes);
-        if (decoded != null && (decoded.width > 2200 || decoded.height > 2200)) {
-          final resized = img.copyResize(
-            decoded,
-            width: decoded.width > decoded.height ? 2200 : null,
-            height: decoded.height >= decoded.width ? 2200 : null,
-          );
-          final compressedJpg = img.encodeJpg(resized, quality: 88);
-          return (base64: base64Encode(compressedJpg), mimeType: 'image/jpeg');
+        final rawDecoded = img.decodeImage(bytes);
+        if (rawDecoded != null) {
+          final decoded = img.bakeOrientation(rawDecoded);
+          if (decoded.width > 2200 || decoded.height > 2200) {
+            final resized = img.copyResize(
+              decoded,
+              width: decoded.width > decoded.height ? 2200 : null,
+              height: decoded.height >= decoded.width ? 2200 : null,
+            );
+            final compressedJpg = img.encodeJpg(resized, quality: 88);
+            return (base64: base64Encode(compressedJpg), mimeType: 'image/jpeg');
+          }
         }
       } catch (e) {
         if (kDebugMode) {
@@ -403,11 +407,36 @@ class GeminiOcrService {
       for (int i = 0; i < dev.length; i++) {
         s = s.replaceAll(dev[i], i.toString());
       }
-      return s.replaceAll(RegExp(r'[\s\-]+'), '');
+      // Strip explicit +977 / 00977 country code, or bare 977 only when total digits > 10
+      // (so valid 10-digit NTC mobile numbers like 9779028646 are NEVER corrupted).
+      s = s.replaceFirst(RegExp(r'^(?:\+|00)977[\s\-]*'), '');
+      var digits = s.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length > 10 && digits.startsWith('977')) {
+        digits = digits.substring(3);
+      }
+      return digits;
+    }
+
+    bool? parseHandwrittenBool(dynamic raw) {
+      if (raw == null) return null;
+      if (raw is bool) return raw;
+      if (raw is num) return raw != 0;
+      final s = raw.toString().trim().toLowerCase();
+      if (s.isEmpty || s == 'null' || s == '-' || s == '—') return null;
+      if (s == 'true' || s == 'yes' || s == 'y' || s == '1' || s == 'checked' || s == 'हो' || s == 'छ') return true;
+      if (s == 'false' || s == 'no' || s == 'n' || s == '0' || s == 'unchecked' || s == 'होइन' || s == 'छैन') return false;
+      return null;
+    }
+
+    String cleanNullableText(dynamic raw) {
+      final s = raw?.toString().trim() ?? '';
+      return (s.isEmpty || s.toLowerCase() == 'null' || s == '—' || s == '-') ? '' : s;
     }
 
     String normalizeDiagnosisItem(String raw) {
-      final low = raw.toLowerCase().trim();
+      var cleaned = raw.trim().replaceFirst(RegExp(r'^other\s*:\s*', caseSensitive: false), '').trim();
+      if (cleaned.isEmpty) return '';
+      final low = cleaned.toLowerCase();
       for (final d in ClinicalConstants.defaultDiagnoses) {
         if (d.toLowerCase() == low) return d;
       }
@@ -418,105 +447,161 @@ class GeminiOcrService {
         'pelvic inflammatory disease' => 'PID',
         'atrophic vaginitis' || 'vaginal atrophy' => 'atrophy vagina',
         'uterine fibroid' || 'fibroid' || 'uterine myoma' => 'myoma',
-        _ => raw.trim(),
+        'lichen sclerosus' => 'lichen sclerosis',
+        'condyloma' || 'genital warts' => 'condylomata',
+        'cervical cancer' || 'ca cervix' => 'cervical carcinoma',
+        'sui' || 'stress urinary incontinence' => 'stress incontinence',
+        'uui' || 'urge urinary incontinence' => 'urge incontinence',
+        'weak pelvic floor' => 'weak pelvic floor muscle',
+        'hypertonic pelvic floor' => 'hypertonic pelvic floor muscle',
+        _ => cleaned,
       };
     }
 
     String normalizeMedicationItem(String raw) {
-      final low = raw.toLowerCase().trim();
+      var cleaned = raw.trim().replaceFirst(RegExp(r'^other(?:\s+medication)?\s*:\s*', caseSensitive: false), '').trim();
+      if (cleaned.isEmpty) return '';
+      final low = cleaned.toLowerCase();
       for (final m in ClinicalConstants.defaultMedications) {
         if (m.toLowerCase() == low) return m;
       }
       return switch (low) {
-        'clotrimazole' || 'clotrimazol' || 'canesten' => 'clotrimazol (canesten)',
+        'clotrimazole' || 'clotrimazol' || 'clotrimazole (canesten)' || 'canesten' => 'clotrimazol (canesten)',
         'estradiol' || 'estradiol cream' || 'estradiol creme' => 'estradiol crème',
         'metronidazole' || 'flagyl' => 'metronidazol',
+        'doxy' => 'doxycycline',
+        'azithro' => 'azithromycin',
         'nitrofurantoin' => 'nitrofurantoine',
-        'ciprofloxacin' => 'ciproflox',
-        _ => raw.trim(),
+        'ciprofloxacin' || 'cipro' => 'ciproflox',
+        'miracin' => 'mirasin',
+        'clobetasol cream' || 'clobetasol ointment' => 'clobetasol',
+        _ => cleaned,
       };
     }
 
+    String normalizeCounselingItem(String raw) {
+      final low = raw.trim().toLowerCase();
+      for (final opt in ClinicalConstants.counselingOptions) {
+        if (opt.toLowerCase() == low) return opt;
+      }
+      return raw.trim();
+    }
+
     final rawDiagnoses = (parsedData['diagnoses'] as List<dynamic>?)
-            ?.map((e) => e.toString().trim())
+            ?.map((e) => normalizeDiagnosisItem(e.toString()))
             .where((e) => e.isNotEmpty && e.toLowerCase() != 'null')
-            .map(normalizeDiagnosisItem)
             .toSet()
             .toList() ??
         <String>[];
     final rawMeds = (parsedData['medications'] as List<dynamic>?)
-            ?.map((e) => e.toString().trim())
+            ?.map((e) => normalizeMedicationItem(e.toString()))
             .where((e) =>
                 e.isNotEmpty &&
                 e.toLowerCase() != 'null' &&
                 !ReportAggregationService.isDosageInstruction(e))
-            .map(normalizeMedicationItem)
             .toSet()
             .toList() ??
         <String>[];
-    final rawCounseling = (parsedData['counseling'] as List<dynamic>?)?.map((e) => e.toString().trim()).where((e) => e.isNotEmpty && e.toLowerCase() != 'null').toList() ?? <String>[];
+    final rawCounseling = (parsedData['counseling'] as List<dynamic>?)
+            ?.map((e) => normalizeCounselingItem(e.toString()))
+            .where((e) => e.isNotEmpty && e.toLowerCase() != 'null')
+            .toSet()
+            .toList() ??
+        <String>[];
     // Station 5 extra items (Ring Pessary & Surgery)
     // NOTE: Pessary is a device fitting, NOT a dispensed medication.
     // We do NOT inject it into rawMeds. It stays in ringPessary/pessaryType/ringPessarySize.
-    final ringPessary = parsedData['ringPessary'] == true || rawPop['ringPessary'] == true;
-    final ringPessarySize = parseHandwrittenInt(parsedData['ringPessarySize']) ??
+    final rawPessarySize = parseHandwrittenInt(parsedData['ringPessarySize']) ??
         parseHandwrittenInt(rawPop['ringPessarySize']);
+    final bool pessarySizeOutOfRange = rawPessarySize != null && (rawPessarySize < 45 || rawPessarySize > 110);
+    final ringPessarySize = pessarySizeOutOfRange ? null : rawPessarySize;
     // Read pessaryType from Gemini (ring / ring with support / ring with knob)
-    final rawPessaryType = parsedData['pessaryType']?.toString().trim();
-    final String? pessaryType = (rawPessaryType != null && rawPessaryType.isNotEmpty && rawPessaryType.toLowerCase() != 'null')
-        ? rawPessaryType.toLowerCase()
-        : null;
+    final rawPessaryType = cleanNullableText(parsedData['pessaryType']).toLowerCase();
+    final String? pessaryType = rawPessaryType.isEmpty
+        ? null
+        : (rawPessaryType.contains('support')
+            ? 'ring with support'
+            : (rawPessaryType.contains('knob')
+                ? 'ring with knob'
+                : (rawPessaryType.contains('ring') ? 'ring' : rawPessaryType)));
+    final ringPessary = parseHandwrittenBool(parsedData['ringPessary']) == true ||
+        parseHandwrittenBool(rawPop['ringPessary']) == true ||
+        pessaryType != null ||
+        ringPessarySize != null;
 
-    final rawSurgicalRef = parsedData['surgicalReferral']?.toString().trim();
-    final surgicalRef = (rawSurgicalRef != null &&
-            rawSurgicalRef.toLowerCase().replaceAll('.', '').trim() == 'model hosp')
-        ? 'Model Hospital'
-        : rawSurgicalRef;
-    final rawFollowUp = parsedData['followUpDestination']?.toString().trim();
-    final rawFollowUpHospital = parsedData['followUpHospital']?.toString().trim();
+    final rawSurgicalRef = cleanNullableText(parsedData['surgicalReferral']);
+    final String? surgicalRef = ClinicalConstants.normalizeSurgicalReferral(rawSurgicalRef);
+    final bool? parsedFollowUpNeeded = parseHandwrittenBool(parsedData['followUpNeeded']);
+    final rawFollowUp = cleanNullableText(parsedData['followUpDestination']);
+    final rawFollowUpHospital = cleanNullableText(parsedData['followUpHospital']);
     String? followUp;
-    if (rawFollowUpHospital != null &&
-        rawFollowUpHospital.isNotEmpty &&
-        rawFollowUpHospital.toLowerCase() != 'null') {
-      followUp = rawFollowUpHospital;
-    } else if (rawFollowUp != null &&
-        rawFollowUp.isNotEmpty &&
-        rawFollowUp.toLowerCase() != 'null') {
-      followUp = rawFollowUp;
+    if (rawFollowUpHospital.isNotEmpty) {
+      final lowH = rawFollowUpHospital.toLowerCase();
+      if (lowH != 'none' && lowH != 'n/a' && lowH != 'na' && lowH != 'nil') {
+        followUp = rawFollowUpHospital;
+      }
     }
-    final rawExaminingDoctor = parsedData['examiningDoctor']?.toString().trim();
-    final String? examiningDoctor = (rawExaminingDoctor != null && rawExaminingDoctor.isNotEmpty && rawExaminingDoctor.toLowerCase() != 'null')
-        ? (rawExaminingDoctor.toLowerCase().startsWith('dr') ? rawExaminingDoctor : 'Dr. $rawExaminingDoctor')
-        : null;
+    if (followUp == null && rawFollowUp.isNotEmpty) {
+      final stripped = ClinicalConstants.stripParentheses(rawFollowUp);
+      final lowF = stripped.toLowerCase();
+      if (lowF == 'none' || lowF == 'n/a' || lowF == 'na' || lowF == 'nil') {
+        followUp = null;
+      } else if (lowF == 'health post') {
+        followUp = 'Health Post';
+      } else if (lowF == 'gynaesupport nurse') {
+        followUp = 'GynaeSupport Nurse';
+      } else if (lowF == 'no follow up needed') {
+        followUp = 'No follow up needed';
+      } else {
+        followUp = rawFollowUp;
+      }
+    }
+
+    String? cleanDoctorEntry(String raw) {
+      final cleaned = cleanNullableText(raw);
+      if (cleaned.isEmpty) return null;
+      final low = cleaned.toLowerCase();
+      if (low == 'examining doctor' || low == 'doctor' || low == 'signature' || low == 'signature & nmc no.' || low == 'nmc no') {
+        return null;
+      }
+      final parsed = DoctorProfile.parse(cleaned);
+      if (!parsed.isValid) return null;
+      return parsed.toStorageString();
+    }
+
+    String? cleanNurseEntry(String raw) {
+      final cleaned = cleanNullableText(raw);
+      if (cleaned.isEmpty) return null;
+      final low = cleaned.toLowerCase();
+      if (low.contains('gynaesupport') || low == 'attending nurse' || low == 'nurse' || low == 'signature' || low == 'signature & nnc no.' || low == 'nnc no') {
+        return null;
+      }
+      final stripped = NurseProfile.stripPrefixes(cleaned);
+      return stripped.isEmpty ? null : stripped;
+    }
+
+    final String? examiningDoctor = cleanDoctorEntry(parsedData['examiningDoctor']?.toString() ?? '');
     final List<String> rawAttendingDoctors = (parsedData['attendingDoctors'] as List?)
-            ?.map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty && e.toLowerCase() != 'null')
-            .map((e) => e.toLowerCase().startsWith('dr') ? e : 'Dr. $e')
+            ?.map((e) => cleanDoctorEntry(e.toString()))
+            .whereType<String>()
             .toSet()
-            .toList()
-            .cast<String>() ??
+            .toList() ??
         <String>[];
     if (examiningDoctor != null &&
         examiningDoctor.isNotEmpty &&
-        !rawAttendingDoctors.contains(examiningDoctor)) {
+        !rawAttendingDoctors.any((d) => DoctorProfile.namesMatch(d, examiningDoctor))) {
       rawAttendingDoctors.insert(0, examiningDoctor);
     }
-    final rawExaminingNurse = parsedData['examiningNurse']?.toString().trim();
-    final String? examiningNurse = (rawExaminingNurse != null &&
-            rawExaminingNurse.isNotEmpty &&
-            rawExaminingNurse.toLowerCase() != 'null')
-        ? NurseProfile.stripPrefixes(rawExaminingNurse)
-        : null;
+    final String? examiningNurse = cleanNurseEntry(parsedData['examiningNurse']?.toString() ?? '');
     final List<String> rawAttendingNurses = (parsedData['attendingNurses'] as List?)
-            ?.map((e) => NurseProfile.stripPrefixes(e.toString().trim()))
-            .where((e) => e.isNotEmpty)
+            ?.map((e) => cleanNurseEntry(e.toString()))
+            .whereType<String>()
             .toSet()
-            .toList()
-            .cast<String>() ??
+            .toList() ??
         <String>[];
     if (examiningNurse != null &&
         examiningNurse.isNotEmpty &&
-        !rawAttendingNurses.contains(examiningNurse)) {
+        !rawAttendingNurses.any((n) => NurseProfile.namesMatch(n, examiningNurse))) {
       rawAttendingNurses.insert(0, examiningNurse);
     }
     final rawSummary = parsedData['rawSummary']?.toString().trim() ?? '';
@@ -524,17 +609,6 @@ class GeminiOcrService {
         parsedData['levelOfTreatment']?.toString().trim() ??
         parsedData['consultation']?.toString().trim();
     final String? treatmentLevel = PatientModel.normalizeTreatmentLevel(rawTreatmentLevel);
-
-    // Normalize Province (case-insensitive + 8-box character prefix support e.g. SUDURPAS -> Sudurpashchim)
-    String normProvince(String? raw) {
-      if (raw == null || raw.trim().isEmpty || raw.trim().toLowerCase() == 'null') return '';
-      final clean = raw.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-      for (final p in ClinicalConstants.nepalProvinces) {
-        final pLow = p.toLowerCase();
-        if (pLow == clean || (clean.length >= 4 && pLow.startsWith(clean))) return p;
-      }
-      return '';
-    }
 
     int editDistance(String a, String b) {
       if (a == b) return 0;
@@ -556,6 +630,47 @@ class GeminiOcrService {
       return prev[b.length];
     }
 
+    // Normalize Province (case-insensitive + 10-box prefix + phonetic aliases + 1-2 char fuzzy match)
+    String normProvince(String? raw) {
+      if (raw == null || raw.trim().isEmpty || raw.trim().toLowerCase() == 'null') return '';
+      var clean = raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+      if (clean.isEmpty) return '';
+      const provAliases = <String, String>{
+        'province1': 'koshi',
+        'prov1': 'koshi',
+        'madhes': 'madhesh',
+        'madesh': 'madhesh',
+        'province2': 'madhesh',
+        'bagamati': 'bagmati',
+        'province3': 'bagmati',
+        'province4': 'gandaki',
+        'province5': 'lumbini',
+        'province6': 'karnali',
+        'province7': 'sudurpashchim',
+        'sudurpaschim': 'sudurpashchim',
+        'sudurpasch': 'sudurpashchim',
+      };
+      clean = provAliases[clean] ?? clean;
+      for (final p in ClinicalConstants.nepalProvinces) {
+        final pLow = p.toLowerCase();
+        if (pLow == clean || (clean.length >= 4 && pLow.startsWith(clean))) return p;
+      }
+      if (clean.length >= 4) {
+        String? best;
+        int bestDist = 99;
+        final maxAllowed = clean.length >= 7 ? 2 : 1;
+        for (final p in ClinicalConstants.nepalProvinces) {
+          final d = editDistance(clean, p.toLowerCase());
+          if (d <= maxAllowed && d < bestDist) {
+            bestDist = d;
+            best = p;
+          }
+        }
+        if (best != null) return best;
+      }
+      return '';
+    }
+
     // Normalize District (case-insensitive, space-insensitive & fuzzy handwriting match against NepalGeodata)
     String normDistrict(String? raw, String prov) {
       if (raw == null || raw.trim().isEmpty || raw.trim().toLowerCase() == 'null') return '';
@@ -568,27 +683,32 @@ class GeminiOcrService {
         'sindhupalchowk': 'sindhupalchok',
         'chitawan': 'chitwan',
         'makawanpur': 'makwanpur',
-        'tanahu': 'tanahun',
+        'tanahun': 'tanahu',
         'dhanusa': 'dhanusha',
-        'terhathum': 'tehrathum',
+        'tehrathum': 'terhathum',
         'kapilbastu': 'kapilvastu',
+        'parasi': 'nawalparasiwest',
+        'nawalparasiwest': 'nawalparasiwest',
+        'nawalparasieast': 'nawalparasieast',
       };
       clean = phoneticAliases[clean] ?? clean.replaceAll('chowk', 'chok');
 
+      String cleanGeoKey(String d) => d.replaceAll(RegExp(r'[^A-Za-z]'), '').toLowerCase();
+
       final provDistricts = NepalGeodata.districtsFor(prov);
       for (final d in provDistricts) {
-        if (d.replaceAll(' ', '').toLowerCase() == clean) return d;
+        if (cleanGeoKey(d) == clean) return d;
       }
       for (final d in provDistricts) {
-        final dClean = d.replaceAll(' ', '').toLowerCase();
+        final dClean = cleanGeoKey(d);
         if (clean.contains(dClean) || (clean.length >= 4 && dClean.contains(clean))) return d;
       }
       // Search across all 77 districts if province was blank or misidentified
       for (final d in NepalGeodata.allDistricts) {
-        if (d.replaceAll(' ', '').toLowerCase() == clean) return d;
+        if (cleanGeoKey(d) == clean) return d;
       }
       for (final d in NepalGeodata.allDistricts) {
-        final dClean = d.replaceAll(' ', '').toLowerCase();
+        final dClean = cleanGeoKey(d);
         if (clean.contains(dClean) || (clean.length >= 4 && dClean.contains(clean))) return d;
       }
       // Fuzzy Levenshtein match for 1-2 character handwriting slips (e.g. "KATHMNDU" -> "Kathmandu", "BHAKTPUR" -> "Bhaktapur")
@@ -597,7 +717,7 @@ class GeminiOcrService {
         int bestDist = 99;
         final maxAllowed = clean.length >= 7 ? 2 : 1;
         for (final d in NepalGeodata.allDistricts) {
-          final dClean = d.replaceAll(' ', '').toLowerCase();
+          final dClean = cleanGeoKey(d);
           final dist = editDistance(clean, dClean);
           if (dist <= maxAllowed && dist < bestDist) {
             bestDist = dist;
@@ -642,13 +762,15 @@ class GeminiOcrService {
     }
 
     // Normalize Surgery Done and Surgery Route
-    final rawSurgeryDone = parsedData['surgeryDone'] == true ||
-        rawPop['surgeryDone'] == true ||
-        (parsedData['surgeryType']?.toString().trim().isNotEmpty == true) ||
-        (rawPop['surgeryType']?.toString().trim().isNotEmpty == true);
-    final rawSurgeryType = parsedData['surgeryType']?.toString().trim() ?? rawPop['surgeryType']?.toString().trim();
+    final rawSurgeryDone = parseHandwrittenBool(parsedData['surgeryDone']) == true ||
+        parseHandwrittenBool(rawPop['surgeryDone']) == true ||
+        (cleanNullableText(parsedData['surgeryType']).isNotEmpty) ||
+        (cleanNullableText(rawPop['surgeryType']).isNotEmpty);
+    final rawSurgeryType = cleanNullableText(parsedData['surgeryType']).isNotEmpty
+        ? cleanNullableText(parsedData['surgeryType'])
+        : cleanNullableText(rawPop['surgeryType']);
     String? normSurgeryType;
-    if (rawSurgeryType != null && rawSurgeryType.isNotEmpty && rawSurgeryType.toLowerCase() != 'none') {
+    if (rawSurgeryType.isNotEmpty && rawSurgeryType.toLowerCase() != 'none') {
       final sLower = rawSurgeryType.toLowerCase();
       if (sLower.contains('laparo') || sLower.contains('दूरबिन') || sLower.contains('दुरबिन')) {
         normSurgeryType = 'Laparoscopy';
@@ -662,10 +784,6 @@ class GeminiOcrService {
     }
 
     final bool isConfirmedPage2 = explicitDetectedPage == 2;
-    String cleanNullableText(dynamic raw) {
-      final s = raw?.toString().trim() ?? '';
-      return (s.isEmpty || s.toLowerCase() == 'null') ? '' : s;
-    }
 
     var normProv = normProvince(rawDemo['province']?.toString());
     final normDist = normDistrict(rawDemo['district']?.toString(), normProv);
@@ -677,29 +795,39 @@ class GeminiOcrService {
         ? <String>[]
         : normReasons(rawDemo['reasonsForVisit']);
 
+    final rawAge = parseHandwrittenInt(rawDemo['age']);
+    final bool ageOutOfRange = rawAge != null && (rawAge < 1 || rawAge > 120);
+    final int? validatedAge = ageOutOfRange ? null : rawAge;
+
+    final rawMaritalAge = parseHandwrittenInt(rawDemo['maritalAge']) ??
+        parseHandwrittenInt(rawObs['ageAtMarriage']);
+    final bool maritalAgeOutOfRange = rawMaritalAge != null &&
+        (rawMaritalAge < 5 || rawMaritalAge > 80 || (validatedAge != null && rawMaritalAge > validatedAge));
+    final int? validatedMaritalAge = maritalAgeOutOfRange ? null : rawMaritalAge;
+
+    final rawMuni = cleanNullableText(rawDemo['municipality']);
+    final String normMuni = () {
+      if (rawMuni.isEmpty) return '';
+      final expanded = NepalGeodata.normalizeMunicipality(rawMuni, district: normDist);
+      // Preserve original casing when rawMuni already matches canonical spelling exactly (case-insensitive)
+      if (expanded.toLowerCase() == rawMuni.toLowerCase()) return rawMuni;
+      return expanded;
+    }();
+
     // Normalize demographics (strictly Yellow Form Page 1 fields — NO caste/education/occupation)
     final demographics = <String, dynamic>{
-      'firstName': () {
-        final v = rawDemo['firstName']?.toString().trim() ?? '';
-        return v.toLowerCase() == 'null' ? '' : v;
-      }(),
-      'surname': () {
-        final v = rawDemo['surname']?.toString().trim() ?? '';
-        return v.toLowerCase() == 'null' ? '' : v;
-      }(),
-      'age': parseHandwrittenInt(rawDemo['age']),
+      'firstName': cleanNullableText(rawDemo['firstName']),
+      'surname': cleanNullableText(rawDemo['surname']),
+      'age': validatedAge,
       'maritalStatus': () {
-        final raw = rawDemo['maritalStatus']?.toString().toLowerCase().trim();
-        if (raw == null || raw.isEmpty || raw == 'null') return null;
-        return raw;
+        final norm = ClinicalConstants.normalizeMaritalStatus(rawDemo['maritalStatus']?.toString());
+        return norm.isEmpty ? null : norm;
       }(),
       'relativeName': () {
-        final rawRelName =
-            rawDemo['relativeName']?.toString().trim() ??
-            (rawDemo['spouseOrFatherName']?.toString().trim() ?? '');
-        final relName = rawRelName.toLowerCase() == 'null' ? '' : rawRelName;
-        final rawRelSur = rawDemo['relativeSurname']?.toString().trim() ?? '';
-        final relSur = rawRelSur.toLowerCase() == 'null' ? '' : rawRelSur;
+        final relName = cleanNullableText(rawDemo['relativeName']).isNotEmpty
+            ? cleanNullableText(rawDemo['relativeName'])
+            : cleanNullableText(rawDemo['spouseOrFatherName']);
+        final relSur = cleanNullableText(rawDemo['relativeSurname']);
         if (relName.isEmpty) return relSur;
         if (relSur.isNotEmpty &&
             !relName.toLowerCase().contains(relSur.toLowerCase())) {
@@ -708,9 +836,9 @@ class GeminiOcrService {
         return relName;
       }(),
       'relativeType': () {
-        // Read strictly from ticked/circled label on form; preserve null if unselected
-        final raw = rawDemo['relationType']?.toString().trim();
-        if (raw != null && raw.isNotEmpty && raw.toLowerCase() != 'null') {
+        // Read strictly from ticked/circled label on form (supporting both relationType and relativeType keys)
+        final raw = cleanNullableText(rawDemo['relationType'] ?? rawDemo['relativeType']);
+        if (raw.isNotEmpty) {
           if (raw.toLowerCase().contains('father') || raw.contains('बुबा')) return 'Father';
           if (raw.toLowerCase().contains('husband') || raw.contains('श्रीमान्')) return 'Husband';
           return raw;
@@ -720,23 +848,16 @@ class GeminiOcrService {
       // Legacy relativeSurname values are merged into relativeName above; keep key empty for backward compatibility.
       'relativeSurname': '',
       'mobile': cleanHandwrittenDigits(rawDemo['mobile']),
-      'maritalAge': parseHandwrittenInt(rawDemo['maritalAge']) ??
-          parseHandwrittenInt(rawObs['ageAtMarriage']),
-      'contactPerson': () {
-        final v = rawDemo['contactPerson']?.toString().trim() ?? '';
-        return v.toLowerCase() == 'null' ? '' : v;
-      }(),
+      'maritalAge': validatedMaritalAge,
+      'contactPerson': cleanNullableText(rawDemo['contactPerson']),
       'contactMobile': cleanHandwrittenDigits(rawDemo['contactMobile']),
       'province': normProv,
       'district': normDist,
-      'municipality': () {
-        final v = rawDemo['municipality']?.toString().trim() ?? '';
-        return v.toLowerCase() == 'null' ? '' : v;
-      }(),
+      'municipality': normMuni,
       'ward': cleanHandwrittenDigits(rawDemo['ward']),
       'reasonsForVisit': normalizedReasons,
-      'consentTreatment': rawDemo['consentTreatment'] as bool?,
-      'consentStoreMedicalInfo': rawDemo['consentStoreMedicalInfo'] as bool?,
+      'consentTreatment': parseHandwrittenBool(rawDemo['consentTreatment']),
+      'consentStoreMedicalInfo': parseHandwrittenBool(rawDemo['consentStoreMedicalInfo']),
       'patientId': () {
         final rawId = rawDemo['patientId'] ??
             rawDemo['patientTokenId'] ??
@@ -779,109 +900,170 @@ class GeminiOcrService {
 
     // Normalize obstetrics (strictly Yellow Form Station 1 fields — NO gravida/deliveries-years-ago).
     // Station 1 is printed ONLY on Page 1; when Page 2 is detected, ignore any hallucinated Station 1 complaints.
+    int? validateParity(int? v) => (v != null && v >= 0 && v <= 25) ? v : null;
+
+    String normalizeDurationStr(String raw) {
+      final clean = cleanNullableText(raw);
+      if (clean.isEmpty) return '';
+      final low = clean.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (low == '<1month' || low == '< 1 month' || low == '<1 month') return '< 1month';
+      if (low == '<1year' || low == '<1 year') return '< 1 year';
+      if (low == '>1year' || low == '>1 year') return '> 1 year';
+      if (low == '>5years' || low == '>5 years' || low == '> 5 year') return '> 5 years';
+      if (low == '>10years' || low == '>10 years' || low == '> 10 year') return '> 10 years';
+      return clean;
+    }
+
+    String normalizeComplaintItem(String item) {
+      final s = item.toLowerCase().trim();
+      if (s.contains('prolapse') || s.contains('hanging') || s.contains('पाठेघर')) {
+        return 'prolapse';
+      } else if (s.contains('discharge') || s.contains('itching') || s.contains('स्राव')) {
+        return 'discharge';
+      } else if (s.contains('urine') || s.contains('पिसाब')) {
+        return 'urine';
+      } else if (s.contains('stool') || s.contains('दिसा')) {
+        return 'stool';
+      } else if (s.contains('menstrual') || s.contains('महिनावारी')) {
+        return 'menstrual';
+      } else if (s.contains('infertility') || s.contains('बाँझोपन') || s.contains('निःसन्तान')) {
+        return 'infertility';
+      } else if (s == 'lower_abdomen_pain' ||
+          s.contains('abdomen') ||
+          s.contains('abdominal') ||
+          s.contains('तल्लो पेट') ||
+          (s.contains('pain') && !s.contains('back'))) {
+        return 'lower_abdomen_pain';
+      } else if (s == 'lower_back_pain' || s.contains('back') || s.contains('ढाड') || s.contains('कम्मर')) {
+        return 'lower_back_pain';
+      } else if (s.contains('checkup') || s.contains('जाँच')) {
+        return 'checkup';
+      }
+      return item.trim();
+    }
+
+    final List<String> normalizedComplaints = <String>[];
+    if (!isConfirmedPage2) {
+      final rawList = (rawObs['clinicalComplaints'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          <String>[];
+      for (final item in rawList) {
+        final norm = normalizeComplaintItem(item);
+        if (norm.isNotEmpty && !normalizedComplaints.contains(norm)) {
+          normalizedComplaints.add(norm);
+        }
+      }
+    }
+
+    final Map<String, dynamic> normalizedComplaintDetails = <String, dynamic>{};
+    if (!isConfirmedPage2) {
+      // Gemini returns complaintDetails as a List of {complaint, subOptions, duration, remarks}.
+      // The UI/viewmodel/repository expects a Map keyed by complaint name.
+      final rawDetails = rawObs['complaintDetails'];
+
+      void storeCleanDetail(String key, Map<dynamic, dynamic> rawMap) {
+        final rawSub = rawMap['subOptions'] ?? rawMap['subOption'] ?? rawMap['options'];
+        final subList = (rawSub is List
+                ? rawSub.map(cleanNullableText)
+                : cleanNullableText(rawSub).split(',').map((e) => e.trim()))
+            .map(ClinicalConstants.normalizeComplaintSubOption)
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList();
+        final detailMap = <String, dynamic>{
+          'duration': normalizeDurationStr(rawMap['duration']?.toString() ?? ''),
+          'remarks': cleanNullableText(rawMap['remarks']),
+          'subOption': subList.join(', '),
+          if (subList.isNotEmpty) 'subOptions': subList,
+        };
+        // Drop empty placeholder entries so unchecked Station 1 rows never resurrect in repositories.
+        if (!ClinicalConstants.hasMeaningfulComplaintDetail(detailMap)) return;
+        final canonical = normalizeComplaintItem(key);
+        // Promote filled Station 1 row into clinicalComplaints even if the nurse forgot to tick the far-left row checkbox!
+        if (canonical.isNotEmpty && !normalizedComplaints.contains(canonical)) {
+          normalizedComplaints.add(canonical);
+        }
+        normalizedComplaintDetails[key] = detailMap;
+        if (canonical.isNotEmpty) {
+          normalizedComplaintDetails[canonical] = detailMap;
+        }
+      }
+
+      if (rawDetails is List) {
+        for (final item in rawDetails) {
+          if (item is Map) {
+            final key = cleanNullableText(item['complaint']);
+            if (key.isNotEmpty) {
+              storeCleanDetail(key, item);
+            }
+          }
+        }
+      } else if (rawDetails is Map) {
+        for (final entry in rawDetails.entries) {
+          final key = cleanNullableText(entry.key);
+          if (key.isNotEmpty && entry.value is Map) {
+            storeCleanDetail(key, entry.value as Map);
+          }
+        }
+      }
+    }
+
     final obstetrics = <String, dynamic>{
-      'deliveries': parseHandwrittenInt(rawObs['deliveries']) ??
-          parseHandwrittenInt(rawObs['para']),
-      'livingChildren': parseHandwrittenInt(rawObs['livingChildren']),
-      'abortions': parseHandwrittenInt(rawObs['abortions']),
+      'deliveries': validateParity(
+        parseHandwrittenInt(rawObs['deliveries']) ?? parseHandwrittenInt(rawObs['para']),
+      ),
+      'livingChildren': validateParity(parseHandwrittenInt(rawObs['livingChildren'])),
+      'abortions': validateParity(parseHandwrittenInt(rawObs['abortions'])),
       'complaintsDuration':
-          isConfirmedPage2 ? '' : cleanNullableText(rawObs['complaintsDuration']),
-      'clinicalComplaints': () {
-        if (isConfirmedPage2) return <String>[];
-        final rawList = (rawObs['clinicalComplaints'] as List<dynamic>?)?.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList() ?? <String>[];
-        final normalized = <String>[];
-        for (final item in rawList) {
-          final s = item.toLowerCase();
-          if (s.contains('prolapse') || s.contains('hanging') || s.contains('पाठेघर')) {
-            if (!normalized.contains('prolapse')) normalized.add('prolapse');
-          } else if (s.contains('discharge') || s.contains('itching') || s.contains('स्राव')) {
-            if (!normalized.contains('discharge')) normalized.add('discharge');
-          } else if (s.contains('urine') || s.contains('पिसाब')) {
-            if (!normalized.contains('urine')) normalized.add('urine');
-          } else if (s.contains('stool') || s.contains('दिसा')) {
-            if (!normalized.contains('stool')) normalized.add('stool');
-          } else if (s.contains('menstrual') || s.contains('महिनावारी')) {
-            if (!normalized.contains('menstrual')) normalized.add('menstrual');
-          } else if (s.contains('infertility') || s.contains('बाँझोपन') || s.contains('निःसन्तान')) {
-            if (!normalized.contains('infertility')) normalized.add('infertility');
-          } else if (s == 'lower_abdomen_pain' || (s.contains('pain') && !s.contains('back'))) {
-            if (!normalized.contains('lower_abdomen_pain')) normalized.add('lower_abdomen_pain');
-          } else if (s == 'lower_back_pain' || s.contains('back') || s.contains('ढाड') || s.contains('कम्मर')) {
-            if (!normalized.contains('lower_back_pain')) normalized.add('lower_back_pain');
-          } else if (s.contains('checkup') || s.contains('जाँच')) {
-            if (!normalized.contains('checkup')) normalized.add('checkup');
-          } else {
-            if (!normalized.contains(item)) normalized.add(item);
-          }
-        }
-        return normalized;
-      }(),
-      'complaintDetails': () {
-        if (isConfirmedPage2) return <String, dynamic>{};
-        // Gemini returns complaintDetails as a List of {complaint, subOptions, duration, remarks}.
-        // The UI/viewmodel/repository expects a Map keyed by complaint name.
-        final rawDetails = rawObs['complaintDetails'];
-        final result = <String, dynamic>{};
-
-        void storeCleanDetail(String key, Map<dynamic, dynamic> rawMap) {
-          final rawSub = rawMap['subOptions'] ?? rawMap['subOption'] ?? rawMap['options'];
-          final subList = rawSub is List
-              ? rawSub.map(cleanNullableText).where((e) => e.isNotEmpty).toList()
-              : cleanNullableText(rawSub)
-                  .split(',')
-                  .map((e) => e.trim())
-                  .where((e) => e.isNotEmpty)
-                  .toList();
-          final detailMap = <String, dynamic>{
-            'duration': cleanNullableText(rawMap['duration']),
-            'remarks': cleanNullableText(rawMap['remarks']),
-            'subOption': subList.join(', '),
-          };
-          // Drop empty placeholder entries so unchecked Station 1 rows never resurrect in repositories.
-          if (!ClinicalConstants.hasMeaningfulComplaintDetail(detailMap)) return;
-          result[key] = detailMap;
-          final kLow = key.toLowerCase();
-          if (kLow.contains('prolapse') || kLow.contains('hanging')) result['prolapse'] = detailMap;
-          if (kLow.contains('discharge') || kLow.contains('itching')) result['discharge'] = detailMap;
-          if (kLow.contains('urine')) result['urine'] = detailMap;
-          if (kLow.contains('stool')) result['stool'] = detailMap;
-          if (kLow.contains('menstrual')) result['menstrual'] = detailMap;
-          if (kLow.contains('infertility')) result['infertility'] = detailMap;
-          if (kLow.contains('abdomen')) result['lower_abdomen_pain'] = detailMap;
-          if (kLow.contains('back')) result['lower_back_pain'] = detailMap;
-          if (kLow.contains('checkup')) result['checkup'] = detailMap;
-        }
-
-        if (rawDetails is List) {
-          for (final item in rawDetails) {
-            if (item is Map) {
-              final key = cleanNullableText(item['complaint']);
-              if (key.isNotEmpty) {
-                storeCleanDetail(key, item);
-              }
-            }
-          }
-        } else if (rawDetails is Map) {
-          for (final entry in rawDetails.entries) {
-            final key = cleanNullableText(entry.key);
-            if (key.isNotEmpty && entry.value is Map) {
-              storeCleanDetail(key, entry.value as Map);
-            }
-          }
-        }
-        return result;
-      }(),
+          isConfirmedPage2 ? '' : normalizeDurationStr(rawObs['complaintsDuration']?.toString() ?? ''),
+      'clinicalComplaints': normalizedComplaints,
+      'complaintDetails': normalizedComplaintDetails,
     };
 
-    // Normalize vitals (strictly Yellow Form Station 3 fields — NO respiratory rate/temp/weight/height)
-    final parsedSys = parseHandwrittenInt(rawVitals['systolicBp']);
-    final parsedDia = parseHandwrittenInt(rawVitals['diastolicBp']);
-    final parsedPulse = parseHandwrittenInt(rawVitals['pulseRate']) ??
+    // Normalize vitals with clinical range validation (strictly Yellow Form Station 3 fields)
+    final rawSys = parseHandwrittenInt(rawVitals['systolicBp']);
+    final rawDia = parseHandwrittenInt(rawVitals['diastolicBp']);
+    final rawPulse = parseHandwrittenInt(rawVitals['pulseRate']) ??
         parseHandwrittenInt(rawVitals['pulse']);
-    final parsedSpo2 = parseHandwrittenInt(rawVitals['spo2']);
-    final parsedGlucose = parseHandwrittenInt(rawVitals['bloodGlucose']) ??
+    final rawSpo2 = parseHandwrittenInt(rawVitals['spo2']);
+    final rawGlucose = parseHandwrittenInt(rawVitals['bloodGlucose']) ??
         parseHandwrittenInt(rawVitals['glucose']) ??
         parseHandwrittenInt(rawVitals['bloodSugar']);
+
+    final bool bpOutOfRange =
+        (rawSys != null && (rawSys < ClinicalConstants.minSystolicError || rawSys > ClinicalConstants.maxSystolicError)) ||
+        (rawDia != null && (rawDia < ClinicalConstants.minDiastolicError || rawDia > ClinicalConstants.maxDiastolicError)) ||
+        (rawSys != null && rawDia != null && rawSys <= rawDia);
+    final bool pulseOutOfRange = rawPulse != null &&
+        (rawPulse < ClinicalConstants.minPulseError || rawPulse > ClinicalConstants.maxPulseError);
+    final bool spo2OutOfRange = rawSpo2 != null &&
+        (rawSpo2 < ClinicalConstants.minSpO2Error || rawSpo2 > ClinicalConstants.maxSpO2Error);
+    final bool glucoseOutOfRange = rawGlucose != null &&
+        (rawGlucose < ClinicalConstants.minGlucoseError || rawGlucose > ClinicalConstants.maxGlucoseError);
+
+    final parsedSys = (rawSys != null && rawSys >= ClinicalConstants.minSystolicError && rawSys <= ClinicalConstants.maxSystolicError)
+        ? rawSys
+        : null;
+    final parsedDia = (rawDia != null && rawDia >= ClinicalConstants.minDiastolicError && rawDia <= ClinicalConstants.maxDiastolicError)
+        ? rawDia
+        : null;
+    final parsedPulse = pulseOutOfRange ? null : rawPulse;
+    final parsedSpo2 = spo2OutOfRange ? null : rawSpo2;
+    final parsedGlucose = glucoseOutOfRange ? null : rawGlucose;
+
+    final cleanEcg = () {
+      final raw = cleanNullableText(rawVitals['ecg']);
+      if (raw.isEmpty) return '';
+      final low = raw.toLowerCase();
+      if (low == 'normal' || low == 'normal sinus' || low == 'nsr') return 'Normal Sinus';
+      if (low == 'abnormal') return 'Abnormal';
+      if (low == 'not done' || low == 'not_done') return 'Not Done';
+      return raw;
+    }();
+    final cleanEcgNotes = cleanNullableText(rawVitals['ecgNotes']);
+
     final vitals = <String, dynamic>{
       'systolicBp': parsedSys,
       'diastolicBp': parsedDia,
@@ -891,37 +1073,63 @@ class GeminiOcrService {
       'bloodGlucose': parsedGlucose,
       'glucose': parsedGlucose,
       'urineTest': () {
-        final raw = rawVitals['urineTest']?.toString().trim();
-        if (raw == null || raw.isEmpty || raw.toLowerCase() == 'null') return null;
-        return raw.toLowerCase() == 'normal' ? 'normal' : (raw.toLowerCase() == 'pos' || raw.toLowerCase() == 'positive' ? 'pos' : raw);
+        final raw = cleanNullableText(rawVitals['urineTest']);
+        if (raw.isEmpty) return null;
+        final low = raw.toLowerCase();
+        if (low == 'normal' || low == 'neg' || low == 'negative') return 'normal';
+        if (low == 'pos' || low == 'positive') return 'pos';
+        return raw;
       }(),
       'pregnancyTest': () {
-        final raw = rawVitals['pregnancyTest']?.toString().trim().toLowerCase() ?? '';
-        if (raw.isEmpty || raw == 'null') return null;
+        final raw = cleanNullableText(rawVitals['pregnancyTest']).toLowerCase();
+        if (raw.isEmpty) return null;
         if (raw.contains('pos')) return 'pos';
         if (raw.contains('not') || raw.contains('done')) return 'not_done';
         if (raw.contains('neg')) return 'neg';
         return null;
       }(),
-      'ecg': rawVitals['ecg']?.toString().trim() ?? '',
-      'ecgNotes': rawVitals['ecgNotes']?.toString().trim() ?? rawVitals['ecg']?.toString().trim() ?? '',
+      'ecg': cleanEcg,
+      // Never copy ecg chip value into ecgNotes when handwritten notes are blank
+      'ecgNotes': cleanEcgNotes,
     };
 
-    // Normalize POP Staging (strictly Yellow Form Station 2 fields)
+    // Normalize POP Staging (strictly Yellow Form Station 2 fields) with bounds enforcement
     // Preserve null for undetected stages — do NOT default to 0
-    final int? ant = parseHandwrittenInt(rawPop['anteriorStage']);
-    final int? mid = parseHandwrittenInt(rawPop['middleStage']);
-    final int? post = parseHandwrittenInt(rawPop['posteriorStage']);
+    int? clampPopStage(int? v, int maxAllowed) =>
+        (v != null && v >= 0 && v <= maxAllowed) ? v : null;
+    final rawAnt = parseHandwrittenInt(rawPop['anteriorStage']);
+    final rawMid = parseHandwrittenInt(rawPop['middleStage']);
+    final rawPost = parseHandwrittenInt(rawPop['posteriorStage']);
+    final int? ant = clampPopStage(rawAnt, ClinicalConstants.maxStageAnterior);
+    final int? mid = clampPopStage(rawMid, ClinicalConstants.maxStageMiddle);
+    final int? post = clampPopStage(rawPost, ClinicalConstants.maxStagePosterior);
     final List<int> nonNullCompStages = [?ant, ?mid, ?post];
     final int? maxCompStage = nonNullCompStages.isNotEmpty
         ? nonNullCompStages.reduce((a, b) => a > b ? a : b)
         : null;
-    final int? rawHighestStage = parseHandwrittenInt(rawPop['highestPopStage']) ??
-        parseHandwrittenInt(rawPop['highestStage']) ??
-        parseHandwrittenInt(rawPop['stage']);
+    final int? rawHighestStage = clampPopStage(
+      parseHandwrittenInt(rawPop['highestPopStage']) ??
+          parseHandwrittenInt(rawPop['highestStage']) ??
+          parseHandwrittenInt(rawPop['stage']),
+      ClinicalConstants.maxStageHighest,
+    );
     final int? popStageNum = rawHighestStage ?? maxCompStage;
     final bool hasPopStageMismatch =
         rawHighestStage != null && maxCompStage != null && rawHighestStage != maxCompStage;
+
+    String? nullableRemark(dynamic raw) {
+      final s = cleanNullableText(raw);
+      return s.isEmpty ? null : s;
+    }
+
+    final cleanPelvicTone = () {
+      final s = cleanNullableText(rawPop['pelvicFloorTone']).toLowerCase();
+      if (s.isEmpty) return null;
+      if (s.contains('hypertonic') || s.contains('tight')) return 'hypertonic';
+      if (s.contains('weak') || s.contains('lax')) return 'weak';
+      if (s.contains('normal')) return 'normal';
+      return s;
+    }();
 
     final popStaging = <String, dynamic>{
       'anteriorStage': ant,
@@ -930,12 +1138,12 @@ class GeminiOcrService {
       'highestPopStage': popStageNum,
       'highestStage': popStageNum,
       'stage': popStageNum,
-      'uterusInside': rawPop['uterusInside'],  // preserve null if undetected
-      'pelvicFloorTone': rawPop['pelvicFloorTone']?.toString().toLowerCase().trim(),  // null if undetected
-      'vulvaRemarks': rawPop['vulvaRemarks']?.toString().trim(),
-      'cervixRemarks': rawPop['cervixRemarks']?.toString().trim() ?? (rawPop['cervixDescription']?.toString().trim()),
-      'vaginaRemarks': rawPop['vaginaRemarks']?.toString().trim(),
-      'uterusRemarks': rawPop['uterusRemarks']?.toString().trim(),
+      'uterusInside': parseHandwrittenBool(rawPop['uterusInside']),
+      'pelvicFloorTone': cleanPelvicTone,
+      'vulvaRemarks': nullableRemark(rawPop['vulvaRemarks']),
+      'cervixRemarks': nullableRemark(rawPop['cervixRemarks'] ?? rawPop['cervixDescription']),
+      'vaginaRemarks': nullableRemark(rawPop['vaginaRemarks']),
+      'uterusRemarks': nullableRemark(rawPop['uterusRemarks']),
       'ringPessary': ringPessary,
       'ringPessarySize': ringPessarySize,
       'surgeryDone': rawSurgeryDone,
@@ -978,6 +1186,31 @@ class GeminiOcrService {
     obstetrics.forEach(markConf);
     vitals.forEach(markConf);
     popStaging.forEach(markConf);
+
+    // Populate composite Tab-5 verification confidence keys so valid Gemini fields don't show LOW 50%
+    if (normProv.isNotEmpty || normDist.isNotEmpty || normMuni.isNotEmpty) {
+      confidences['location'] = 0.95;
+    }
+    if (demographics['consentTreatment'] != null || demographics['consentStoreMedicalInfo'] != null) {
+      confidences['consent'] = 0.98;
+    }
+    if (parsedSys != null || parsedDia != null) {
+      confidences['bp'] = bpOutOfRange ? 0.55 : 0.96;
+    }
+    if (vitals['urineTest'] != null || vitals['pregnancyTest'] != null) {
+      confidences['labs'] = 0.96;
+    }
+    if (ageOutOfRange) confidences['age'] = 0.55;
+    if (maritalAgeOutOfRange) confidences['maritalAge'] = 0.55;
+    if (bpOutOfRange) {
+      confidences['bp'] = 0.55;
+      confidences['systolicBp'] = 0.55;
+      confidences['diastolicBp'] = 0.55;
+    }
+    if (pulseOutOfRange) confidences['pulseRate'] = 0.55;
+    if (spo2OutOfRange) confidences['spo2'] = 0.55;
+    if (glucoseOutOfRange) confidences['bloodGlucose'] = 0.55;
+    if (pessarySizeOutOfRange) confidences['ringPessarySize'] = 0.55;
     if (hasPopStageMismatch) {
       // Flag low confidence when Station 4 highest POP stage conflicts with Station 2 compartments
       // so the verification UI highlights POP Staging for manual confirmation.
@@ -1078,7 +1311,8 @@ class GeminiOcrService {
     String? treatmentDate = _extractDate(parsedData['treatmentDate']);
     String? outtakeDate = _extractDate(parsedData['outtakeDate']);
 
-    // Single-page station date consensus check
+    // Single-page station date consensus check: ONLY fix 01 vs 07 month confusion on
+    // ALREADY non-null station dates — NEVER backfill intentionally blank station dates!
     final stationDates = [examDate, labTestDate, conclusionDate, treatmentDate, outtakeDate]
         .where((d) => d != null && d.isNotEmpty)
         .map((d) => d!)
@@ -1090,23 +1324,36 @@ class GeminiOcrService {
       }
       final dominant = counts.entries.reduce((a, b) => a.value > b.value ? a : b).key;
       if ((counts[dominant] ?? 0) >= 2) {
+        if (intakeDate != null && _differsOnlyByMonth01vs07(intakeDate, dominant)) {
+          intakeDate = dominant;
+        }
         if (anamnesisDate != null && _differsOnlyByMonth01vs07(anamnesisDate, dominant)) {
           anamnesisDate = dominant;
         }
-        examDate = (examDate == null || _differsOnlyByMonth01vs07(examDate, dominant)) ? dominant : examDate;
-        labTestDate = (labTestDate == null || _differsOnlyByMonth01vs07(labTestDate, dominant)) ? dominant : labTestDate;
-        conclusionDate = (conclusionDate == null || _differsOnlyByMonth01vs07(conclusionDate, dominant)) ? dominant : conclusionDate;
-        treatmentDate = (treatmentDate == null || _differsOnlyByMonth01vs07(treatmentDate, dominant)) ? dominant : treatmentDate;
-        outtakeDate = (outtakeDate == null || _differsOnlyByMonth01vs07(outtakeDate, dominant)) ? dominant : outtakeDate;
+        if (examDate != null && _differsOnlyByMonth01vs07(examDate, dominant)) {
+          examDate = dominant;
+        }
+        if (labTestDate != null && _differsOnlyByMonth01vs07(labTestDate, dominant)) {
+          labTestDate = dominant;
+        }
+        if (conclusionDate != null && _differsOnlyByMonth01vs07(conclusionDate, dominant)) {
+          conclusionDate = dominant;
+        }
+        if (treatmentDate != null && _differsOnlyByMonth01vs07(treatmentDate, dominant)) {
+          treatmentDate = dominant;
+        }
+        if (outtakeDate != null && _differsOnlyByMonth01vs07(outtakeDate, dominant)) {
+          outtakeDate = dominant;
+        }
       }
     }
-    intakeDate ??= stationDates.isNotEmpty ? stationDates.first : null;
-    anamnesisDate ??= intakeDate;
-
     if (intakeDate != null && intakeDate.isNotEmpty) {
+      confidences['date'] = 0.96;
       demographics['intakeDate'] = intakeDate;
       demographics['date'] = intakeDate;
       buffer.writeln('Date: $intakeDate BS');
+    } else if (stationDates.isNotEmpty) {
+      confidences['date'] = 0.96;
     }
     if (anamnesisDate != null && anamnesisDate.isNotEmpty) {
       demographics['anamnesisDate'] = anamnesisDate;
@@ -1133,7 +1380,8 @@ class GeminiOcrService {
       diagnoses: rawDiagnoses,
       counseling: rawCounseling,
       medications: rawMeds,
-      surgicalReferral: (surgicalRef?.isNotEmpty == true && surgicalRef != 'None') ? surgicalRef : null,
+      surgicalReferral: surgicalRef,
+      followUpNeeded: parsedFollowUpNeeded,
       followUpDestination: (followUp?.isNotEmpty == true) ? followUp : null,
       surgeryDone: rawSurgeryDone,
       surgeryType: normSurgeryType,
@@ -1232,12 +1480,12 @@ class GeminiOcrService {
       }
     }
 
-    // Try to parse other ISO formats
+    // Try to parse other ISO formats; return null on unparseable garbage
     try {
       final dt = DateTime.parse(str);
       return '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
     } catch (_) {
-      return str;
+      return null;
     }
   }
 
@@ -1267,8 +1515,11 @@ class GeminiOcrService {
 /// Top-level worker function for offloading software image resizing to a background isolate.
 Uint8List? _resizeImageIsolate(Uint8List bytes) {
   try {
-    final decoded = img.decodeImage(bytes);
-    if (decoded != null && (decoded.width > 2200 || decoded.height > 2200)) {
+    final rawDecoded = img.decodeImage(bytes);
+    if (rawDecoded == null) return null;
+    // Bake EXIF orientation before resizing/encoding so phone camera scans stay upright
+    final decoded = img.bakeOrientation(rawDecoded);
+    if (decoded.width > 2200 || decoded.height > 2200) {
       final resized = img.copyResize(
         decoded,
         width: decoded.width > decoded.height ? 2200 : null,
@@ -1276,6 +1527,7 @@ Uint8List? _resizeImageIsolate(Uint8List bytes) {
       );
       return Uint8List.fromList(img.encodeJpg(resized, quality: 88));
     }
+    return Uint8List.fromList(img.encodeJpg(decoded, quality: 88));
   } catch (_) {}
   return null;
 }
@@ -1285,8 +1537,9 @@ Uint8List? _resizeImageIsolate(Uint8List bytes) {
 /// for Gemini Vision while SQLite streams large Base64 safely in 800 KB chunks.
 Uint8List? _compressForSqliteStorageIsolate(Uint8List bytes) {
   try {
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) return null;
+    final rawDecoded = img.decodeImage(bytes);
+    if (rawDecoded == null) return null;
+    final decoded = img.bakeOrientation(rawDecoded);
     final img.Image target = (decoded.width > 2048 || decoded.height > 2048)
         ? img.copyResize(
             decoded,

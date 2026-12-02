@@ -11,8 +11,7 @@ import '../../core/services/clinical_validation_service.dart';
 import '../../core/services/nepali_localization_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/nepali_date_helper.dart';
-import '../../models/doctor_profile.dart';
-import '../../models/nurse_profile.dart';
+import '../../models/camp_model.dart';
 import '../../models/ocr_scan_result_model.dart';
 import '../../models/patient_model.dart';
 import '../../viewmodels/auth_viewmodel.dart';
@@ -83,6 +82,27 @@ class _FormScanViewState extends ConsumerState<FormScanView>
   bool _archiveNeedsReviewOnly = false;
   bool _isArchiveExpanded = true;
   int _archiveVisibleCount = 10;
+  int _tokenFieldResetVersion = 0;
+  int _intakeDateResetVersion = 0;
+  int _organRemarksResetVersion = 0;
+  int _pessarySizeResetVersion = 0;
+  int _followUpHospResetVersion = 0;
+
+  CampModel? _resolveEffectiveCamp(OcrScanState ocrState) {
+    final campState = ref.read(campStateProvider);
+    if (ocrState.activeArchiveItemId != null) {
+      final archivedItem = ocrState.offlineQueue
+          .where((q) => q.id == ocrState.activeArchiveItemId)
+          .firstOrNull;
+      if (archivedItem != null && archivedItem.campId.trim().isNotEmpty) {
+        final matchedCamp = campState.camps
+            .where((c) => c.id == archivedItem.campId)
+            .firstOrNull;
+        if (matchedCamp != null) return matchedCamp;
+      }
+    }
+    return ref.read(userActiveCampProvider) ?? campState.activeCamp;
+  }
 
   @override
   void initState() {
@@ -119,6 +139,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     final deviceState = ref.watch(deviceSecurityProvider);
 
     ref.listen<OcrScanState>(ocrScanProvider, (previous, next) {
+      if (next.scanResult?.scannedAt != previous?.scanResult?.scannedAt ||
+          next.activeArchiveItemId != previous?.activeArchiveItemId) {
+        _verifyMap.clear();
+      }
       if (next.scanResult != null && next.scanResult != previous?.scanResult) {
         final prevToken = (previous?.scanResult?.demographics['patientId'] ??
                 previous?.scanResult?.demographics['patientTokenId'] ??
@@ -131,7 +155,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             .toString()
             .trim();
         if (previous?.scanResult == null || prevToken != nextToken) {
-          final camp = ref.read(userActiveCampProvider);
+          final camp = _resolveEffectiveCamp(next);
           ocrVm.validateExtractedScan(
             campId: camp?.id,
             campCode: camp?.campCode,
@@ -434,7 +458,17 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     imageBytes: ocrState.page1ImageBytes,
                     imagePath: ocrState.page1ImagePath,
                     summaryText: ocrState.hasPage1
-                        ? '${ocrState.page1Scan!.demographics["firstName"] ?? "Patient"} ${ocrState.page1Scan!.demographics["surname"] ?? ""} (${ocrState.page1Scan!.demographics["age"] ?? 35}y) • Ward ${ocrState.page1Scan!.demographics["ward"] ?? "03"}'
+                        ? () {
+                            final d = ocrState.page1Scan!.demographics;
+                            final fn = (d['firstName'] as String? ?? '').trim();
+                            final sn = (d['surname'] as String? ?? '').trim();
+                            final name = '$fn $sn'.trim();
+                            final age = (d['age'] as num?)?.toInt();
+                            final ward = (d['ward'] as String? ?? '').trim();
+                            final ageStr = (age != null && age > 0) ? '(${age}y)' : '(Age —)';
+                            final wardStr = ward.isNotEmpty ? 'Ward $ward' : 'Ward —';
+                            return '${name.isNotEmpty ? name : "Patient"} $ageStr • $wardStr';
+                          }()
                         : (ocrState.hasPage1Image
                             ? 'Page 1 image captured — scan Page 2 or save to local queue'
                             : null),
@@ -2877,8 +2911,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         : result.rawText;
 
     final Uint8List? activeImageBytes = activePage == 1
-        ? (ocrState.page1ImageBytes ?? ocrState.page2ImageBytes)
-        : (ocrState.page2ImageBytes ?? ocrState.page1ImageBytes);
+        ? ocrState.page1ImageBytes
+        : ocrState.page2ImageBytes;
     final bool hasVisualImage =
         activeImageBytes != null && activeImageBytes.isNotEmpty;
 
@@ -3378,8 +3412,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             final activeBytes = selectedPage == 1
-                ? (page1Bytes ?? page2Bytes)
-                : (page2Bytes ?? page1Bytes);
+                ? page1Bytes
+                : page2Bytes;
             final hasP1 = page1Bytes != null && page1Bytes.isNotEmpty;
             final hasP2 = page2Bytes != null && page2Bytes.isNotEmpty;
 
@@ -3875,7 +3909,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   onPressed: ocrState.isSaving
                       ? null
                       : () async {
-                          final activeCamp = ref.read(userActiveCampProvider);
+                          final activeCamp = _resolveEffectiveCamp(ocrState);
                           if (activeCamp == null) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -4005,6 +4039,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 campId: activeCamp.id,
                                 campCode: activeCamp.campCode,
                               );
+                              setState(() => _tokenFieldResetVersion++);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
@@ -4106,7 +4141,15 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             }
                           }
                           final List<String> resultAttendingDoctors =
-                              dedupedDoctors.values.toList();
+                              activeCamp.showDoctorOnForms
+                                  ? dedupedDoctors.values.toList()
+                                  : const <String>[];
+                          final String? effectivePrimaryDoctor =
+                              activeCamp.showDoctorOnForms
+                                  ? (resultAttendingDoctors.isNotEmpty
+                                      ? resultAttendingDoctors.first
+                                      : resultDoc)
+                                  : null;
 
                           final rawResultNurse =
                               ocrState.scanResult?.examiningNurse;
@@ -4130,7 +4173,15 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             }
                           }
                           final List<String> resultAttendingNurses =
-                              dedupedNurses.values.toList();
+                              activeCamp.showNurseOnForms
+                                  ? dedupedNurses.values.toList()
+                                  : const <String>[];
+                          final String? effectivePrimaryNurse =
+                              activeCamp.showNurseOnForms
+                                  ? (resultAttendingNurses.isNotEmpty
+                                      ? resultAttendingNurses.first
+                                      : resultNurse)
+                                  : null;
 
                           final savedPatient = await ocrVm.confirmAndCommit(
                             campId: activeCamp.id,
@@ -4143,9 +4194,9 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 'DataTaker',
                             deviceId:
                                 deviceState.device?.deviceId ?? 'dev-local',
-                            primaryDoctorName: resultDoc,
+                            primaryDoctorName: effectivePrimaryDoctor,
                             attendingDoctorNames: resultAttendingDoctors,
-                            primaryNurseName: resultNurse,
+                            primaryNurseName: effectivePrimaryNurse,
                             attendingNurseNames: resultAttendingNurses,
                           );
 
@@ -4300,6 +4351,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                         campId: campId,
                         campCode: campCode,
                       );
+                      setState(() => _tokenFieldResetVersion++);
                     },
                   ),
                 ],
@@ -4445,8 +4497,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                           result.intakeDate ??
                           demo['intakeDate'] as String? ??
                           demo['date'] as String?,
-                      onDateSelected: (d) =>
-                          vm.updateStationDate('intakeDate', d),
+                      onDateSelected: (d) {
+                        vm.updateStationDate('intakeDate', d);
+                        setState(() => _intakeDateResetVersion++);
+                      },
                     ),
                     extraChip: !result.isUnassigned
                         ? Chip(
@@ -4669,7 +4723,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ),
                     const SizedBox(height: 8),
                     TextFormField(
-                      key: ValueKey('token_id_${result.rawText.hashCode}'),
+                      key: ValueKey('token_id_${ocrState.activeArchiveItemId ?? ''}_${result.scannedAt.millisecondsSinceEpoch}_$_tokenFieldResetVersion'),
                       initialValue: detectedId,
                       textCapitalization: TextCapitalization.characters,
                       decoration: InputDecoration(
@@ -4694,6 +4748,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                     campId: campId,
                                     campCode: campCode,
                                   );
+                                  setState(() => _tokenFieldResetVersion++);
                                 },
                               )
                             : null,
@@ -4749,7 +4804,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ),
                     const SizedBox(height: 6),
                     TextFormField(
-                      key: ValueKey('intake_date_${result.rawText.hashCode}'),
+                      key: ValueKey('intake_date_${ocrState.activeArchiveItemId ?? ''}_${result.scannedAt.millisecondsSinceEpoch}_$_intakeDateResetVersion'),
                       initialValue: detectedDate,
                       decoration: InputDecoration(
                         isDense: true,
@@ -4769,6 +4824,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 tooltip: 'Clear date',
                                 onPressed: () {
                                   vm.updateStationDate('intakeDate', null);
+                                  setState(() => _intakeDateResetVersion++);
                                 },
                               )
                             : null,
@@ -6134,28 +6190,26 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                           spacing: 6,
                                           runSpacing: 6,
                                           children: options.map((opt) {
+                                            final normOpt = ClinicalConstants
+                                                .normalizeComplaintSubOption(opt)
+                                                .toLowerCase()
+                                                .trim();
                                             final isOptChecked =
-                                                selectedSubOptions.any(
-                                                  (s) =>
-                                                      s ==
-                                                          opt
-                                                              .toLowerCase()
-                                                              .trim() ||
-                                                      opt
-                                                          .toLowerCase()
-                                                          .trim()
-                                                          .contains(s) ||
-                                                      s.contains(
-                                                        opt
-                                                            .toLowerCase()
-                                                            .trim(),
-                                                      ),
-                                                );
+                                                selectedSubOptions.any((s) {
+                                                  final normSel = ClinicalConstants
+                                                      .normalizeComplaintSubOption(s)
+                                                      .toLowerCase()
+                                                      .trim();
+                                                  return normSel == normOpt ||
+                                                      normOpt.contains(normSel) ||
+                                                      normSel.contains(normOpt);
+                                                });
                                             return FilterChip(
                                               visualDensity:
                                                   VisualDensity.compact,
                                               label: Text(
-                                                '${NepaliLocalizationService.translate(opt)} ($opt)',
+                                                NepaliLocalizationService
+                                                    .formatBilingualLabel(opt),
                                                 style: TextStyle(
                                                   fontSize: 11,
                                                   fontWeight: isOptChecked
@@ -6179,17 +6233,21 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                                       selectedSubOptions,
                                                     );
                                                 if (sel) {
-                                                  if (!updatedList.contains(
-                                                    opt.toLowerCase(),
-                                                  )) {
+                                                  if (!updatedList.any((e) =>
+                                                      ClinicalConstants
+                                                          .normalizeComplaintSubOption(e)
+                                                          .toLowerCase() ==
+                                                      normOpt)) {
                                                     updatedList.add(
                                                       opt.toLowerCase(),
                                                     );
                                                   }
                                                 } else {
-                                                  updatedList.remove(
-                                                    opt.toLowerCase(),
-                                                  );
+                                                  updatedList.removeWhere((e) =>
+                                                      ClinicalConstants
+                                                          .normalizeComplaintSubOption(e)
+                                                          .toLowerCase() ==
+                                                      normOpt);
                                                 }
                                                 vm.updateComplaintDetail(
                                                   cKey,
@@ -6204,7 +6262,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                       const SizedBox(height: 4),
                                       TextFormField(
                                         key: ValueKey(
-                                          'complaint_remarks_${cKey}_$currentRemarks',
+                                          'complaint_remarks_${cKey}_${result.scannedAt.millisecondsSinceEpoch}',
                                         ),
                                         initialValue: currentRemarks,
                                         decoration: InputDecoration(
@@ -6615,13 +6673,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             'vulvaRemarks',
                             sel ? 'Normal' : '',
                           );
+                          setState(() => _organRemarksResetVersion++);
                         },
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
-                    key: Key('vulvaRemarks_${pop['vulvaRemarks']}'),
+                    key: ValueKey('vulvaRemarks_${result.scannedAt.millisecondsSinceEpoch}_$_organRemarksResetVersion'),
                     initialValue: pop['vulvaRemarks'] as String? ?? '',
                     decoration: const InputDecoration(
                       labelText: 'Vulva Remarks (सामान्य नभएमा कैफियत)',
@@ -6682,13 +6741,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             'vaginaRemarks',
                             sel ? 'Normal' : '',
                           );
+                          setState(() => _organRemarksResetVersion++);
                         },
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
-                    key: Key('vaginaRemarks_${pop['vaginaRemarks']}'),
+                    key: ValueKey('vaginaRemarks_${result.scannedAt.millisecondsSinceEpoch}_$_organRemarksResetVersion'),
                     initialValue: pop['vaginaRemarks'] as String? ?? '',
                     decoration: const InputDecoration(
                       labelText: 'Vagina Remarks (सामान्य नभएमा कैफियत)',
@@ -6754,13 +6814,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             'cervixRemarks',
                             sel ? 'Normal / Smooth' : '',
                           );
+                          setState(() => _organRemarksResetVersion++);
                         },
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
-                    key: Key('cervixRemarks_${pop['cervixRemarks']}'),
+                    key: ValueKey('cervixRemarks_${result.scannedAt.millisecondsSinceEpoch}_$_organRemarksResetVersion'),
                     initialValue: pop['cervixRemarks'] as String? ?? '',
                     decoration: const InputDecoration(
                       labelText: 'Cervix Remarks (सामान्य नभएमा कैफियत)',
@@ -6826,13 +6887,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             'uterusRemarks',
                             sel ? 'Normal' : '',
                           );
+                          setState(() => _organRemarksResetVersion++);
                         },
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
-                    key: Key('uterusRemarks_${pop['uterusRemarks']}'),
+                    key: ValueKey('uterusRemarks_${result.scannedAt.millisecondsSinceEpoch}_$_organRemarksResetVersion'),
                     initialValue: pop['uterusRemarks'] as String? ?? '',
                     decoration: const InputDecoration(
                       labelText: 'Uterus Remarks (सामान्य नभएमा कैफियत)',
@@ -7752,20 +7814,20 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                           },
                         ].map((item) {
                           final rawEcg = (vitals['ecg'] as String? ?? '')
-                              .trim();
+                              .trim()
+                              .toLowerCase();
+                          final isAbnormal = rawEcg.contains('abnormal');
+                          final isNotDone =
+                              rawEcg.contains('not done') || rawEcg == 'not_done';
                           final isSelected =
-                              rawEcg.toLowerCase() ==
-                                  item['val']!.toLowerCase() ||
                               (item['val'] == 'Normal Sinus' &&
-                                  (rawEcg.toLowerCase().contains('normal') ||
-                                      rawEcg.toLowerCase().contains(
-                                        'sinus',
-                                      ))) ||
-                              (item['val'] == 'Abnormal' &&
-                                  rawEcg.toLowerCase().contains('abnormal')) ||
-                              (item['val'] == 'Not Done' &&
-                                  (rawEcg.toLowerCase().contains('not') ||
-                                      rawEcg.toLowerCase().contains('done')));
+                                  !isAbnormal &&
+                                  !isNotDone &&
+                                  (rawEcg == 'normal sinus' ||
+                                      rawEcg.contains('normal') ||
+                                      rawEcg.contains('sinus'))) ||
+                              (item['val'] == 'Abnormal' && isAbnormal) ||
+                              (item['val'] == 'Not Done' && isNotDone);
                           return ChoiceChip(
                             label: Text(item['label']!),
                             selected: isSelected,
@@ -7781,8 +7843,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                   : FontWeight.normal,
                               fontSize: 11.5,
                             ),
-                            onSelected: (_) {
-                              vm.updateVital('ecg', item['val']);
+                            onSelected: (sel) {
+                              vm.updateVital('ecg', sel ? item['val'] : null);
                             },
                           );
                         }).toList(),
@@ -7805,7 +7867,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       ),
                     ),
                     onChanged: (val) {
-                      vm.updateVital('ecgNotes', val.trim());
+                      vm.updateVital('ecgNotes', val);
                     },
                   ),
                 ],
@@ -7935,34 +7997,44 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: ClinicalConstants.defaultDiagnoses.map((dx) {
-                      final isSelected = result.diagnoses.contains(dx);
-                      return FilterChip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(
-                          dx,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                        ),
-                        selected: isSelected,
-                        selectedColor: AppTheme.primaryLight,
-                        checkmarkColor: AppTheme.primaryTeal,
-                        onSelected: (selected) {
-                          if (selected) {
-                            vm.addDiagnosis(dx);
-                          } else {
-                            vm.removeDiagnosis(dx);
-                          }
-                        },
+                  Builder(
+                    builder: (context) {
+                      final lookup = ref.watch(masterLookupProvider);
+                      final diagOptions = lookup.activeDiagnoses.isNotEmpty
+                          ? lookup.activeDiagnoses.map((d) => d.labelEn).toList()
+                          : ClinicalConstants.defaultDiagnoses;
+                      return Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: diagOptions.map((dx) {
+                          final isSelected = result.diagnoses.any(
+                            (d) => d.trim().toLowerCase() == dx.trim().toLowerCase(),
+                          );
+                          return FilterChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              dx,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: isSelected
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            selected: isSelected,
+                            selectedColor: AppTheme.primaryLight,
+                            checkmarkColor: AppTheme.primaryTeal,
+                            onSelected: (selected) {
+                              if (selected) {
+                                vm.addDiagnosis(dx);
+                              } else {
+                                vm.removeDiagnosis(dx);
+                              }
+                            },
+                          );
+                        }).toList(),
                       );
-                    }).toList(),
+                    },
                   ),
                   const SizedBox(height: 12),
 
@@ -8142,34 +8214,44 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: ClinicalConstants.defaultMedications.map((rx) {
-                      final isSelected = result.medications.contains(rx);
-                      return FilterChip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(
-                          rx,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                        ),
-                        selected: isSelected,
-                        selectedColor: Colors.indigo.shade100,
-                        checkmarkColor: Colors.indigo.shade900,
-                        onSelected: (selected) {
-                          if (selected) {
-                            vm.addMedication(rx);
-                          } else {
-                            vm.removeMedication(rx);
-                          }
-                        },
+                  Builder(
+                    builder: (context) {
+                      final lookup = ref.watch(masterLookupProvider);
+                      final medOptions = lookup.activeMedicines.isNotEmpty
+                          ? lookup.activeMedicines.map((m) => m.labelEn).toList()
+                          : ClinicalConstants.defaultMedications;
+                      return Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: medOptions.map((rx) {
+                          final isSelected = result.medications.any(
+                            (m) => m.trim().toLowerCase() == rx.trim().toLowerCase(),
+                          );
+                          return FilterChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              rx,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: isSelected
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            selected: isSelected,
+                            selectedColor: Colors.indigo.shade100,
+                            checkmarkColor: Colors.indigo.shade900,
+                            onSelected: (selected) {
+                              if (selected) {
+                                vm.addMedication(rx);
+                              } else {
+                                vm.removeMedication(rx);
+                              }
+                            },
+                          );
+                        }).toList(),
                       );
-                    }).toList(),
+                    },
                   ),
                   const SizedBox(height: 12),
 
@@ -8478,6 +8560,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 pessaryType: result.pessaryType ?? 'ring',
                                 size: sz,
                               );
+                              setState(() => _pessarySizeResetVersion++);
                             }
                           },
                         );
@@ -8490,7 +8573,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                           width: 140,
                           child: TextFormField(
                             key: ValueKey(
-                              'custom_pessary_size_${result.ringPessarySize}',
+                              'custom_pessary_size_${result.scannedAt.millisecondsSinceEpoch}_$_pessarySizeResetVersion',
                             ),
                             initialValue:
                                 result.ringPessarySize != null &&
@@ -8590,7 +8673,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                           )
                           .toList();
 
-                      final items = [
+                      final items = <Map<String, String?>>[
                         {'val': null, 'label': 'None (छैन)'},
                         {'val': 'Scheer Memorial', 'label': 'Scheer Memorial'},
                         {'val': 'Model Hospital', 'label': 'Model Hospital'},
@@ -8601,22 +8684,29 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                         ...referralHosps.map((h) => {'val': h, 'label': h}),
                       ];
 
+                      final normCurRef = ClinicalConstants.normalizeSurgicalReferral(
+                        result.surgicalReferral,
+                      );
+                      final curRefLower = (normCurRef ?? '').trim().toLowerCase();
+                      if (normCurRef != null &&
+                          normCurRef.isNotEmpty &&
+                          !items.any((it) =>
+                              (it['val'] ?? '').toLowerCase() == curRefLower)) {
+                        items.add({'val': normCurRef, 'label': normCurRef});
+                      }
+
                       return Wrap(
                         spacing: 8,
                         runSpacing: 8,
                         children: items.map((item) {
                           final val = item['val'];
+                          final normVal = ClinicalConstants.normalizeSurgicalReferral(val) ?? val;
                           final isSelected =
                               (val == null &&
-                                  (result.surgicalReferral == null ||
-                                      result.surgicalReferral!.isEmpty)) ||
+                                  (normCurRef == null || normCurRef.isEmpty)) ||
                               (val != null &&
-                                  result.surgicalReferral
-                                          ?.toLowerCase()
-                                          .contains(
-                                            val.toLowerCase().split(' ').first,
-                                          ) ==
-                                      true);
+                                  normVal != null &&
+                                  curRefLower == normVal.trim().toLowerCase());
                           return ChoiceChip(
                             label: Text(item['label']!),
                             selected: isSelected,
@@ -8641,6 +8731,61 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     },
                   ),
                   const Divider(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Surgery Performed (शल्यक्रिया गरिएको)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Switch(
+                        value: result.surgeryDone,
+                        activeThumbColor: AppTheme.primaryTeal,
+                        onChanged: (done) => vm.updateSurgery(
+                          done: done,
+                          type: done
+                              ? (result.surgeryType ?? ClinicalConstants.surgeryTypes.first)
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (result.surgeryDone) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: () {
+                        final routes = List<String>.from(ClinicalConstants.surgeryTypes);
+                        final cur = (result.surgeryType ?? '').trim();
+                        if (cur.isNotEmpty &&
+                            !routes.any((r) => r.toLowerCase() == cur.toLowerCase())) {
+                          routes.add(cur);
+                        }
+                        return routes;
+                      }().map((stype) {
+                        final isSel = (result.surgeryType ?? '')
+                                .trim()
+                                .toLowerCase() ==
+                            stype.toLowerCase();
+                        return ChoiceChip(
+                          label: Text(stype, style: const TextStyle(fontSize: 11.5)),
+                          selected: isSel,
+                          selectedColor: AppTheme.primaryLight,
+                          onSelected: (sel) => vm.updateSurgery(
+                            done: true,
+                            type: sel ? stype : null,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const Divider(height: 20),
                   const Text(
                     'Follow-up Destination (फलो-अप कहाँ गर्ने):',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
@@ -8649,25 +8794,42 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   Builder(
                     builder: (context) {
                       final lookupState = ref.watch(masterLookupProvider);
-                      final referralHosps = lookupState.activeReferralHospitals
-                          .map((h) => h.labelEn)
-                          .where(
-                            (h) =>
-                                !h.toLowerCase().contains('scheer') &&
-                                !h.toLowerCase().contains('model') &&
-                                h != 'Health Post' &&
-                                h != 'GynaeSupport Nurse',
-                          )
-                          .toList();
+                      final seenHospLower = <String>{};
+                      final referralHosps = <String>[];
+                      for (final h in lookupState.activeReferralHospitals) {
+                        final label = h.labelEn.trim();
+                        final low = label.toLowerCase();
+                        if (label.isEmpty ||
+                            low == 'health post' ||
+                            low == 'gynaesupport nurse' ||
+                            low == 'other' ||
+                            low.contains('scheer') ||
+                            low.contains('model')) {
+                          continue;
+                        }
+                        if (seenHospLower.add(low)) {
+                          referralHosps.add(label);
+                        }
+                      }
 
                       final rawDest = (result.followUpDestination ?? '').trim();
-                      final rawDestLow = rawDest.toLowerCase();
-                      final isNoFollowUp = rawDestLow == 'no follow up needed';
-                      final isHealthPost = rawDestLow == 'health post';
-                      final isGynaeNurse = rawDestLow == 'gynaesupport nurse';
+                      final rawDestLow = ClinicalConstants.stripParentheses(rawDest)
+                          .trim()
+                          .toLowerCase();
+                      final isBlankOrNone = rawDestLow.isEmpty ||
+                          rawDestLow == 'none' ||
+                          rawDestLow == 'n/a' ||
+                          rawDestLow == 'nil';
+                      final isNoFollowUp =
+                          rawDestLow.contains('no follow') ||
+                          (isBlankOrNone && result.followUpNeeded == false);
+                      final isHealthPost = rawDestLow == 'health post' ||
+                          rawDestLow == 'local health post';
+                      final isGynaeNurse = rawDestLow == 'gynaesupport nurse' ||
+                          rawDestLow == 'gynaesupport';
                       final isCampFollowUp = rawDestLow == 'camp follow-up day';
                       final isHospital =
-                          rawDest.isNotEmpty &&
+                          !isBlankOrNone &&
                           !isNoFollowUp &&
                           !isHealthPost &&
                           !isGynaeNurse &&
@@ -8701,9 +8863,15 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             runSpacing: 8,
                             children: destItems.map((item) {
                               final val = item['val']!;
-                              final isSelected = (val == 'Hospital')
+                              final isSelected = val == 'Hospital'
                                   ? isHospital
-                                  : (rawDestLow == val.toLowerCase());
+                                  : val == 'No follow up needed'
+                                      ? isNoFollowUp
+                                      : val == 'Health Post'
+                                          ? isHealthPost
+                                          : val == 'GynaeSupport Nurse'
+                                              ? isGynaeNurse
+                                              : isCampFollowUp;
                               return ChoiceChip(
                                 label: Text(item['label']!),
                                 selected: isSelected,
@@ -8811,7 +8979,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                   const SizedBox(height: 8),
                                   TextFormField(
                                     key: ValueKey(
-                                      'hosp_dest_field_${rawDestLow == 'hospital' ? '' : rawDest}',
+                                      'hosp_dest_field_${result.scannedAt.millisecondsSinceEpoch}_$_followUpHospResetVersion',
                                     ),
                                     initialValue: (rawDestLow == 'hospital')
                                         ? ''
@@ -8836,17 +9004,18 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                                 size: 16,
                                               ),
                                               tooltip: 'Clear hospital name',
-                                              onPressed: () =>
-                                                  vm.updateFollowUpDestination(
-                                                    'Hospital',
-                                                  ),
+                                              onPressed: () {
+                                                vm.updateFollowUpDestination(
+                                                  'Hospital',
+                                                );
+                                                setState(() => _followUpHospResetVersion++);
+                                              },
                                             )
                                           : null,
                                     ),
                                     onChanged: (val) {
-                                      final clean = val.trim();
                                       vm.updateFollowUpDestination(
-                                        clean.isNotEmpty ? clean : 'Hospital',
+                                        val.trim().isNotEmpty ? val : 'Hospital',
                                       );
                                     },
                                   ),
@@ -8884,8 +9053,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                                   ? FontWeight.bold
                                                   : FontWeight.normal,
                                             ),
-                                            onPressed: () =>
-                                                vm.updateFollowUpDestination(h),
+                                            onPressed: () {
+                                              vm.updateFollowUpDestination(h);
+                                              setState(() => _followUpHospResetVersion++);
+                                            },
                                           );
                                         }),
                                       ],
@@ -8906,15 +9077,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           const SizedBox(height: 16),
 
           // ── 9. EXAMINING DOCTOR ASSIGNMENT (जाँच गर्ने चिकित्सक) ───
-          if (ref.watch(userActiveCampProvider)?.showDoctorOnForms ?? false) ...[
+          if (_resolveEffectiveCamp(ref.watch(ocrScanProvider))?.showDoctorOnForms ?? false) ...[
           Card(
             elevation: 1.5,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
               side: BorderSide(
                 color:
-                    (result.examiningDoctor != null &&
-                        result.examiningDoctor!.isNotEmpty)
+                    (result.attendingDoctors.isNotEmpty ||
+                        (result.examiningDoctor != null &&
+                            result.examiningDoctor!.isNotEmpty))
                     ? AppTheme.primaryTeal
                     : Colors.amber.shade400,
                 width: 1.5,
@@ -8989,7 +9161,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                   ? result.attendingDoctors
                                   : [result.examiningDoctor!])
                               .map(
-                                (doc) => Chip(
+                                (doc) => InputChip(
                                   visualDensity: VisualDensity.compact,
                                   backgroundColor: AppTheme.primaryLight,
                                   avatar: const Icon(
@@ -9005,6 +9177,12 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                       color: AppTheme.primaryDark,
                                     ),
                                   ),
+                                  deleteIcon: const Icon(
+                                    Icons.cancel,
+                                    size: 15,
+                                    color: AppTheme.primaryDark,
+                                  ),
+                                  onDeleted: () => vm.toggleAttendingDoctor(doc),
                                 ),
                               )
                               .toList(),
@@ -9021,7 +9199,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   const SizedBox(height: 10),
                   Builder(
                     builder: (context) {
-                      final activeCamp = ref.watch(userActiveCampProvider);
+                      final activeCamp = _resolveEffectiveCamp(ref.watch(ocrScanProvider));
                       final List<String> campDoctors =
                           activeCamp?.doctorNames.isNotEmpty == true
                           ? activeCamp!.doctorNames
@@ -9048,14 +9226,13 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                               ? doc
                               : 'Dr. $doc';
                           final isSelected =
-                              result.examiningDoctor == cleanDoc ||
-                              result.examiningDoctor == doc ||
-                              result.attendingDoctors.contains(cleanDoc) ||
-                              result.attendingDoctors.contains(doc) ||
-                              _isNameFuzzyMatch(
-                                doc,
-                                result.attendingDoctors,
-                                result.examiningDoctor,
+                              (result.examiningDoctor != null &&
+                                  DoctorProfile.namesMatch(
+                                    result.examiningDoctor!,
+                                    doc,
+                                  )) ||
+                              result.attendingDoctors.any(
+                                (d) => DoctorProfile.namesMatch(d, doc),
                               );
                           return FilterChip(
                             avatar: CircleAvatar(
@@ -9103,7 +9280,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           ],
 
           // ── 10. ATTENDING NURSE ASSIGNMENT (सेवा दिने नर्स) ───
-          if (ref.watch(userActiveCampProvider)?.showNurseOnForms ?? false) ...[
+          if (_resolveEffectiveCamp(ref.watch(ocrScanProvider))?.showNurseOnForms ?? false) ...[
           Card(
             elevation: 1.5,
             shape: RoundedRectangleBorder(
@@ -9187,7 +9364,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                   ? result.attendingNurses
                                   : [result.examiningNurse!])
                               .map(
-                                (nurse) => Chip(
+                                (nurse) => InputChip(
                                   visualDensity: VisualDensity.compact,
                                   backgroundColor: const Color(0xFFFCE7F3),
                                   avatar: const Icon(
@@ -9203,6 +9380,12 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                       color: Color(0xFF81005D),
                                     ),
                                   ),
+                                  deleteIcon: const Icon(
+                                    Icons.cancel,
+                                    size: 15,
+                                    color: Color(0xFF81005D),
+                                  ),
+                                  onDeleted: () => vm.toggleAttendingNurse(nurse),
                                 ),
                               )
                               .toList(),
@@ -9219,7 +9402,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   const SizedBox(height: 10),
                   Builder(
                     builder: (context) {
-                      final activeCamp = ref.watch(userActiveCampProvider);
+                      final activeCamp = _resolveEffectiveCamp(ref.watch(ocrScanProvider));
                       final List<NurseProfile> campNurses =
                           activeCamp?.nurseProfiles ?? <NurseProfile>[];
 
@@ -9238,14 +9421,15 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                         spacing: 8,
                         runSpacing: 8,
                         children: campNurses.map((nurse) {
-                          final cleanNurse = nurse.displayName;
+                          final storageNurse = nurse.toStorageString();
                           final isSelected =
-                              result.attendingNurses.contains(cleanNurse) ||
-                              result.attendingNurses.contains(nurse.name) ||
-                              _isNameFuzzyMatch(
-                                nurse.name,
-                                result.attendingNurses,
-                                result.examiningNurse,
+                              (result.examiningNurse != null &&
+                                  NurseProfile.namesMatch(
+                                    result.examiningNurse!,
+                                    storageNurse,
+                                  )) ||
+                              result.attendingNurses.any(
+                                (n) => NurseProfile.namesMatch(n, storageNurse),
                               );
                           return FilterChip(
                             avatar: CircleAvatar(
@@ -9275,7 +9459,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             selectedColor: const Color(0xFFFCE7F3),
                             checkmarkColor: const Color(0xFF81005D),
                             onSelected: (selected) {
-                              vm.toggleAttendingNurse(cleanNurse);
+                              vm.toggleAttendingNurse(storageNurse);
                             },
                           );
                         }).toList(),
@@ -9358,10 +9542,21 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     final vitals = result.vitals;
     final pop = result.popStaging;
     final conf = result.fieldConfidences;
+    final effectiveCamp = _resolveEffectiveCamp(ref.watch(ocrScanProvider));
 
     // Build the master list of all detected fields to verify
     final List<Map<String, dynamic>> fields = [
       // ── Demographics ──────────────────────────────────────
+      {
+        'key': 'patientTokenId',
+        'label': 'Patient Token ID',
+        'section': 'Demographics',
+        'tabIndex': 0,
+        'value': (demo['patientId'] ?? demo['patientTokenId'])?.toString().trim().isNotEmpty == true
+            ? (demo['patientId'] ?? demo['patientTokenId']).toString().trim()
+            : '—',
+        'confKey': 'patientId',
+      },
       {
         'key': 'firstName',
         'label': 'First Name',
@@ -9393,6 +9588,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'tabIndex': 0,
         'value': demo['maritalStatus']?.toString() ?? '—',
         'confKey': 'maritalStatus',
+      },
+      {
+        'key': 'relativeType',
+        'label': 'Relation Type',
+        'section': 'Demographics',
+        'tabIndex': 0,
+        'value': (demo['relativeType'] ?? demo['relationType'])?.toString().trim().isNotEmpty == true
+            ? (demo['relativeType'] ?? demo['relationType']).toString().trim()
+            : '—',
+        'confKey': 'relative',
       },
       {
         'key': 'relativeName',
@@ -9519,13 +9724,27 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'value': obs['abortions']?.toString() ?? '—',
         'confKey': 'obstetrics',
       },
+      {
+        'key': 'clinicalComplaints',
+        'label': 'Station 1 Complaints',
+        'section': 'Obstetrics',
+        'tabIndex': 1,
+        'value': () {
+          final list = obs['clinicalComplaints'];
+          if (list is List && list.isNotEmpty) return list.join(', ');
+          return '—';
+        }(),
+        'confKey': 'obstetrics',
+      },
       // ── Visit Reasons ─────────────────────────────────────
       {
         'key': 'reasonsForVisit',
         'label': 'Reasons for Visit',
         'section': 'Visit Reasons',
-        'tabIndex': 1,
-        'value': (demo['reasonsForVisit'] as List?)?.join(', ') ?? '—',
+        'tabIndex': 0,
+        'value': (demo['reasonsForVisit'] as List?)?.isNotEmpty == true
+            ? (demo['reasonsForVisit'] as List).join(', ')
+            : '—',
         'confKey': 'reasonsForVisit',
       },
       // ── POP & Physical Examination ────────────────────────
@@ -9551,6 +9770,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'section': 'POP Exam',
         'tabIndex': 2,
         'value': pop['posteriorStage']?.toString() ?? '—',
+        'confKey': 'popStaging',
+      },
+      {
+        'key': 'highestPopStage',
+        'label': 'Highest POP Stage',
+        'section': 'POP Exam',
+        'tabIndex': 2,
+        'value': (pop['highestPopStage'] ?? pop['highestStage'] ?? pop['stage'])?.toString() ?? '—',
         'confKey': 'popStaging',
       },
       {
@@ -9636,7 +9863,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'label': 'Pulse Rate',
         'section': 'Vitals',
         'tabIndex': 3,
-        'value': '${vitals['pulseRate'] ?? '—'} bpm',
+        'value': '${vitals['pulseRate'] ?? vitals['pulse'] ?? '—'} bpm',
         'confKey': 'pulse',
       },
       {
@@ -9652,7 +9879,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'label': 'Blood Glucose',
         'section': 'Vitals',
         'tabIndex': 3,
-        'value': '${vitals['bloodGlucose'] ?? '—'} mg/dL',
+        'value': '${vitals['bloodGlucose'] ?? vitals['glucose'] ?? '—'} mg/dL',
         'confKey': 'glucose',
       },
       {
@@ -9671,6 +9898,29 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'value': vitals['pregnancyTest']?.toString() ?? '—',
         'confKey': 'labs',
       },
+      {
+        'key': 'ecg',
+        'label': 'ECG',
+        'section': 'Vitals',
+        'tabIndex': 3,
+        'value': () {
+          final e = (vitals['ecg'] as String? ?? '').trim();
+          final en = (vitals['ecgNotes'] as String? ?? '').trim();
+          if (e.isNotEmpty && en.isNotEmpty && !en.toLowerCase().contains(e.toLowerCase())) {
+            return '$e ($en)';
+          }
+          return e.isNotEmpty ? e : (en.isNotEmpty ? en : '—');
+        }(),
+        'confKey': 'labs',
+      },
+      {
+        'key': 'labTestDate',
+        'label': 'Lab Test Date',
+        'section': 'Vitals',
+        'tabIndex': 3,
+        'value': result.labTestDate ?? '—',
+        'confKey': 'date',
+      },
       // ── Diagnoses & Treatment ─────────────────────────────
       {
         'key': 'diagnoses',
@@ -9679,6 +9929,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'tabIndex': 3,
         'value': result.diagnoses.isEmpty ? '—' : result.diagnoses.join(', '),
         'confKey': 'diagnoses',
+      },
+      {
+        'key': 'conclusionDate',
+        'label': 'Conclusion Date',
+        'section': 'Treatment Plan',
+        'tabIndex': 3,
+        'value': result.conclusionDate ?? '—',
+        'confKey': 'date',
       },
       {
         'key': 'counseling',
@@ -9711,6 +9969,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'confKey': 'medications',
       },
       {
+        'key': 'treatmentDate',
+        'label': 'Treatment Date',
+        'section': 'Treatment Plan',
+        'tabIndex': 3,
+        'value': result.treatmentDate ?? '—',
+        'confKey': 'date',
+      },
+      {
         'key': 'referral',
         'label': 'Surgical Referral',
         'section': 'Treatment Plan',
@@ -9719,11 +9985,40 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'confKey': 'diagnoses',
       },
       {
+        'key': 'surgeryDone',
+        'label': 'Surgery Performed',
+        'section': 'Treatment Plan',
+        'tabIndex': 3,
+        'value': result.surgeryDone
+            ? (result.surgeryType?.isNotEmpty == true ? 'Yes (${result.surgeryType})' : 'Yes')
+            : 'No',
+        'confKey': 'diagnoses',
+      },
+      {
         'key': 'followUp',
         'label': 'Follow-up',
         'section': 'Treatment Plan',
         'tabIndex': 3,
-        'value': result.followUpDestination ?? '—',
+        'value': result.followUpDestination ??
+            (result.followUpNeeded == false ? 'No follow up needed' : '—'),
+        'confKey': 'diagnoses',
+      },
+      {
+        'key': 'outtakeDate',
+        'label': 'Outtake Date',
+        'section': 'Treatment Plan',
+        'tabIndex': 3,
+        'value': result.outtakeDate ?? '—',
+        'confKey': 'date',
+      },
+      {
+        'key': 'clinicalNotes',
+        'label': 'Clinical Notes',
+        'section': 'Treatment Plan',
+        'tabIndex': 3,
+        'value': (result.clinicalNotes?.trim().isNotEmpty == true)
+            ? result.clinicalNotes!.trim()
+            : '—',
         'confKey': 'diagnoses',
       },
       {
@@ -9744,12 +10039,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'section': 'Obstetric History',
         'tabIndex': 1,
         'value':
-            result.effectiveAnamnesisDate ??
             result.anamnesisDate ??
             result.demographics['anamnesisDate']?.toString() ??
-            result.intakeDate ??
-            demo['intakeDate']?.toString() ??
-            demo['date']?.toString() ??
             '—',
         'confKey': 'date',
       },
@@ -9768,16 +10059,18 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   : 'Unassigned'),
         'confKey': 'treatmentLevel',
       },
-      if (ref.watch(userActiveCampProvider)?.showDoctorOnForms ?? false)
+      if (effectiveCamp?.showDoctorOnForms ?? false)
         {
           'key': 'examiningDoctor',
           'label': 'Examining Doctor',
           'section': 'Signatures',
           'tabIndex': 3,
-          'value': result.examiningDoctor ?? 'Unassigned',
+          'value': result.attendingDoctors.isNotEmpty
+              ? result.attendingDoctors.join(', ')
+              : (result.examiningDoctor ?? 'Unassigned'),
           'confKey': 'diagnoses',
         },
-      if (ref.watch(userActiveCampProvider)?.showNurseOnForms ?? false)
+      if (effectiveCamp?.showNurseOnForms ?? false)
         {
           'key': 'attendingNurse',
           'label': 'Attending Nurse',
@@ -10276,67 +10569,6 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     );
   }
 
-  bool _isNameFuzzyMatch(
-    String campStaffName,
-    List<String> detectedStaffList,
-    String? primaryDetected,
-  ) {
-    final targets = <String>[
-      ...detectedStaffList,
-      if (primaryDetected != null && primaryDetected.trim().isNotEmpty)
-        primaryDetected,
-    ];
-    if (targets.isEmpty) return false;
-
-    String clean(String s) {
-      return s
-          .toLowerCase()
-          .replaceAll(
-            RegExp(
-              r'\b(dr|dr\.|doctor|sister|sr|sr\.|nurse|staff\s*nurse)\b',
-              caseSensitive: false,
-            ),
-            '',
-          )
-          .replaceAll(RegExp(r'[^a-z0-9]'), '')
-          .trim();
-    }
-
-    final staffClean = clean(campStaffName);
-    if (staffClean.isEmpty) return false;
-
-    for (final rawTarget in targets) {
-      final targetClean = clean(rawTarget);
-      if (targetClean.isEmpty) continue;
-      if (staffClean == targetClean) return true;
-      if (staffClean.contains(targetClean) ||
-          targetClean.contains(staffClean)) {
-        if (targetClean.length >= 3 && staffClean.length >= 3) return true;
-      }
-      final staffTokens = campStaffName
-          .toLowerCase()
-          .split(RegExp(r'\s+'))
-          .map(clean)
-          .where((t) => t.length >= 3)
-          .toList();
-      final targetTokens = rawTarget
-          .toLowerCase()
-          .split(RegExp(r'\s+'))
-          .map(clean)
-          .where((t) => t.length >= 3)
-          .toList();
-      for (final st in staffTokens) {
-        for (final tt in targetTokens) {
-          if (st == tt ||
-              (st.length >= 4 && (st.contains(tt) || tt.contains(st)))) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-
   Widget _buildOcrSectionHeader({
     required IconData icon,
     required Color iconColor,
@@ -10414,9 +10646,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
               : Colors.blueGrey,
         ),
         label: Text(
-          dateStr != null && dateStr.isNotEmpty
-              ? '$label: ${dateStr.replaceAll(RegExp(r'\s*BS', caseSensitive: false), '').trim()} BS'
-              : '$label: Set Date',
+          () {
+            if (dateStr == null || dateStr.trim().isEmpty) return '$label: Set Date';
+            final stripped = dateStr
+                .replaceAll(RegExp(r'\s*(?:BS|AD)\b', caseSensitive: false), '')
+                .trim();
+            final yearMatch = RegExp(r'\b(20\d{2})\b').firstMatch(stripped);
+            final yr = yearMatch != null ? int.tryParse(yearMatch.group(1)!) : null;
+            final suffix = (yr != null && yr >= 2070) ? ' BS' : (yr != null && yr >= 1990 && yr < 2050 ? ' AD' : '');
+            return '$label: $stripped$suffix';
+          }(),
           style: TextStyle(
             fontSize: 11,
             fontWeight: (dateStr != null && dateStr.isNotEmpty)
@@ -10438,27 +10677,36 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     required ValueChanged<String?> onDateSelected,
     String? field,
   }) {
-    // Parse initial date components
+    // Parse initial date components (supports YYYY-MM-DD and DD-MM-YYYY)
     final todayNp = NepaliDateHelper.toNepali(DateTime.now());
     int selectedYear = todayNp.year;
     int selectedMonth = todayNp.month;
     int selectedDay = todayNp.day;
 
-    final cleanStr = (dateStr ?? '')
-        .replaceAll(RegExp(r'\s*BS', caseSensitive: false), '')
-        .trim();
-    if (cleanStr.isNotEmpty) {
-      final parts = cleanStr.split(RegExp(r'[-/]'));
-      if (parts.length == 3) {
-        final y = int.tryParse(parts[0]);
-        final m = int.tryParse(parts[1]);
-        final d = int.tryParse(parts[2]);
-        if (y != null && m != null && d != null) {
-          selectedYear = y;
-          selectedMonth = m.clamp(1, 12);
-          selectedDay = d.clamp(1, 32);
-        }
+    (int, int, int)? parseYmdOrDmy(String raw) {
+      final clean = raw
+          .replaceAll(RegExp(r'\s*(?:BS|AD)\b', caseSensitive: false), '')
+          .trim();
+      final parts = clean.split(RegExp(r'[-/.]'));
+      if (parts.length != 3) return null;
+      final p0 = int.tryParse(parts[0]);
+      final p1 = int.tryParse(parts[1]);
+      final p2 = int.tryParse(parts[2]);
+      if (p0 == null || p1 == null || p2 == null) return null;
+      if (p0 >= 1900 && p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 32) {
+        return (p0, p1, p2);
       }
+      if (p2 >= 1900 && p1 >= 1 && p1 <= 12 && p0 >= 1 && p0 <= 32) {
+        return (p2, p1, p0);
+      }
+      return null;
+    }
+
+    final initialParsed = parseYmdOrDmy(dateStr ?? '');
+    if (initialParsed != null) {
+      selectedYear = initialParsed.$1;
+      selectedMonth = initialParsed.$2.clamp(1, 12);
+      selectedDay = initialParsed.$3.clamp(1, 32);
     }
 
     final textController = TextEditingController(
@@ -10485,27 +10733,13 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             }
 
             void updateFromText(String val) {
-              final clean = val
-                  .replaceAll(RegExp(r'\s*BS', caseSensitive: false), '')
-                  .trim();
-              final parts = clean.split(RegExp(r'[-/]'));
-              if (parts.length == 3) {
-                final y = int.tryParse(parts[0]);
-                final m = int.tryParse(parts[1]);
-                final d = int.tryParse(parts[2]);
-                if (y != null &&
-                    m != null &&
-                    d != null &&
-                    m >= 1 &&
-                    m <= 12 &&
-                    d >= 1 &&
-                    d <= 32) {
-                  setDlgState(() {
-                    selectedYear = y;
-                    selectedMonth = m;
-                    selectedDay = d;
-                  });
-                }
+              final parsed = parseYmdOrDmy(val);
+              if (parsed != null) {
+                setDlgState(() {
+                  selectedYear = parsed.$1;
+                  selectedMonth = parsed.$2;
+                  selectedDay = parsed.$3;
+                });
               }
             }
 
@@ -10513,7 +10747,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             String dualPreview = '';
             if (selectedYear >= 2070 && selectedYear <= 2120) {
               try {
-                final safeDay = selectedDay > 30 ? 30 : selectedDay;
+                final maxBsDay = NepaliDateTime(selectedYear, selectedMonth).totalDays;
+                final safeDay = selectedDay.clamp(1, maxBsDay);
                 final nepaliDt = NepaliDateTime(
                   selectedYear,
                   selectedMonth,
@@ -10524,18 +10759,19 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ? NepaliDateHelper.nepaliMonthPureNp[selectedMonth - 1]
                     : '';
                 dualPreview =
-                    '🇳🇵 वि.सं. $selectedYear $nepMonthName ${selectedDay.toString().padLeft(2, '0')}  •  🌍 ${engDt.year}-${engDt.month.toString().padLeft(2, '0')}-${engDt.day.toString().padLeft(2, '0')} AD';
+                    '🇳🇵 वि.सं. $selectedYear $nepMonthName ${safeDay.toString().padLeft(2, '0')}  •  🌍 ${engDt.year}-${engDt.month.toString().padLeft(2, '0')}-${engDt.day.toString().padLeft(2, '0')} AD';
               } catch (_) {
                 dualPreview =
                     '🇳🇵 Bikram Sambat: $selectedYear-${selectedMonth.toString().padLeft(2, '0')}-${selectedDay.toString().padLeft(2, '0')} BS';
               }
             } else {
               try {
-                final safeDay = selectedDay > 28 ? 28 : selectedDay;
+                final maxAdDay = DateTime(selectedYear, selectedMonth + 1, 0).day;
+                final safeDay = selectedDay.clamp(1, maxAdDay);
                 final engDt = DateTime(selectedYear, selectedMonth, safeDay);
                 final nepDt = NepaliDateHelper.toNepali(engDt);
                 dualPreview =
-                    '🌍 $selectedYear-${selectedMonth.toString().padLeft(2, '0')}-${selectedDay.toString().padLeft(2, '0')} AD  •  🇳🇵 वि.सं. ${nepDt.year}-${nepDt.month.toString().padLeft(2, '0')}-${nepDt.day.toString().padLeft(2, '0')} BS';
+                    '🌍 $selectedYear-${selectedMonth.toString().padLeft(2, '0')}-${safeDay.toString().padLeft(2, '0')} AD  •  🇳🇵 वि.सं. ${nepDt.year}-${nepDt.month.toString().padLeft(2, '0')}-${nepDt.day.toString().padLeft(2, '0')} BS';
               } catch (_) {
                 dualPreview =
                     '$selectedYear-${selectedMonth.toString().padLeft(2, '0')}-${selectedDay.toString().padLeft(2, '0')}';
@@ -10847,10 +11083,11 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                         // Year
                         Expanded(
                           child: DropdownButtonFormField<int>(
+                            key: ValueKey('bs_year_$selectedYear'),
                             initialValue:
-                                (selectedYear >= 2075 && selectedYear <= 2090)
+                                (selectedYear >= 2075 && selectedYear <= 2095)
                                 ? selectedYear
-                                : 2083,
+                                : todayNp.year.clamp(2075, 2095),
                             isExpanded: true,
                             decoration: InputDecoration(
                               labelText: 'Year / वर्ष (BS)',
@@ -10867,7 +11104,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                               ),
                             ),
                             items: [
-                              for (int y = 2078; y <= 2090; y++)
+                              for (int y = 2075; y <= 2095; y++)
                                 DropdownMenuItem(
                                   value: y,
                                   child: Text(
@@ -10993,6 +11230,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       ref
                           .read(ocrScanProvider.notifier)
                           .syncAllStationDates(null);
+                      setState(() => _intakeDateResetVersion++);
                     } else {
                       onDateSelected(null);
                     }
@@ -11018,6 +11256,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       ref
                           .read(ocrScanProvider.notifier)
                           .syncAllStationDates(finalFormatted);
+                      setState(() => _intakeDateResetVersion++);
                     } else {
                       onDateSelected(finalFormatted);
                     }
@@ -11039,7 +11278,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      // Wait for dialog exit transition to finish unmounting EditableText before disposing
+      Future.delayed(const Duration(milliseconds: 350), textController.dispose);
+    });
   }
 
   void _showSuccessDialog(BuildContext context, PatientModel patient) {

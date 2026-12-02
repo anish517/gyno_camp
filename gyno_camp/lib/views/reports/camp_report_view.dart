@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/constants/clinical_constants.dart';
 import '../../core/services/file_download_helper.dart';
 import '../../core/services/report_aggregation_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -129,7 +130,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         treatmentLevelFilter: _selectedTreatmentLevel,
       );
       if (targetCampId != null && targetCampId != 'all') {
-        ref.read(patientListProvider.notifier).loadPatients(targetCampId);
+        ref
+            .read(patientListProvider.notifier)
+            .loadPatients(targetCampId, false, false, allowedCampIds);
       }
       if (campState.camps.isEmpty) {
         ref.read(campStateProvider.notifier).loadCamps(silent: true);
@@ -146,6 +149,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
   void _onCampChanged(String? campId) {
     setState(() {
+      _startDate = null;
+      _endDate = null;
       _selectedDoctor = null;
       _selectedNurse = null;
       _selectedDiagnosis = null;
@@ -178,8 +183,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     ref.read(reportingViewModelProvider.notifier).loadSummary(
       campId: isAll ? null : safeCampId,
       allowedCampIds: allowedCampIds,
-      startDate: _startDate,
-      endDate: _endDate,
+      startDate: null,
+      endDate: null,
       doctorFilter: null,
       nurseFilter: null,
       diagnosisFilter: null,
@@ -189,8 +194,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       complaintFilter: null,
       treatmentLevelFilter: null,
     );
-    // When null or 'all', load all patients across all camps without filtering
-    ref.read(patientListProvider.notifier).loadPatients(isAll ? null : safeCampId);
+    // Load patients scoped strictly to allowedCampIds
+    ref.read(patientListProvider.notifier).loadPatients(
+      isAll ? null : safeCampId,
+      false,
+      false,
+      allowedCampIds,
+    );
   }
 
   void _onRefresh() {
@@ -229,7 +239,12 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       complaintFilter: _selectedComplaint,
       treatmentLevelFilter: _selectedTreatmentLevel,
     );
-    ref.read(patientListProvider.notifier).loadPatients(isAll ? null : currentCampId);
+    ref.read(patientListProvider.notifier).loadPatients(
+      isAll ? null : currentCampId,
+      false,
+      false,
+      allowedCampIds,
+    );
   }
 
   String _formatShortBsAdDate(DateTime dt) {
@@ -240,25 +255,40 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   }
 
   Future<void> _pickStartDate(BuildContext context) async {
+    final firstBound = DateTime(2020);
+    final maxBound = _endDate ?? DateTime.now().add(const Duration(days: 365));
+    var initial = _startDate ?? DateTime.now().subtract(const Duration(days: 30));
+    if (initial.isAfter(maxBound)) initial = maxBound;
+    if (initial.isBefore(firstBound)) initial = firstBound;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _startDate ?? DateTime.now().subtract(const Duration(days: 30)),
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      initialDate: initial,
+      firstDate: firstBound,
+      lastDate: maxBound,
       helpText: 'Select Start Date',
     );
     if (picked != null) {
-      setState(() => _startDate = picked);
+      setState(() {
+        _startDate = picked;
+        if (_endDate != null && _endDate!.isBefore(picked)) {
+          _endDate = picked;
+        }
+      });
       _onRefresh();
     }
   }
 
   Future<void> _pickEndDate(BuildContext context) async {
+    final firstBound = _startDate ?? DateTime(2020);
+    final maxBound = DateTime.now().add(const Duration(days: 365));
+    var initial = _endDate ?? DateTime.now();
+    if (initial.isBefore(firstBound)) initial = firstBound;
+    if (initial.isAfter(maxBound)) initial = maxBound;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _endDate ?? DateTime.now(),
-      firstDate: _startDate ?? DateTime(2020),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      initialDate: initial,
+      firstDate: firstBound,
+      lastDate: maxBound,
       helpText: 'Select End Date',
     );
     if (picked != null) {
@@ -287,17 +317,49 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   }
 
   // ── Dynamic Filter Counts ───────────────────────────────────────────────
+  List<ClinicalVisitModel> _latestInitialVisits(CampReportSummaryModel summary) {
+    final uuidToCanon = <String, String>{};
+    for (final p in summary.patients) {
+      final canon = p.patientId.trim().toLowerCase();
+      uuidToCanon[canon] = canon;
+      if (p.id.trim().isNotEmpty) {
+        uuidToCanon[p.id.trim().toLowerCase()] = canon;
+      }
+    }
+    final latest = <String, ClinicalVisitModel>{};
+    for (final v in summary.visits) {
+      if (v.isFollowUp) continue;
+      final rawKey = v.patientId.trim().toLowerCase();
+      if (summary.patients.isNotEmpty && !uuidToCanon.containsKey(rawKey)) continue;
+      final canon = uuidToCanon[rawKey] ?? rawKey;
+      final prev = latest[canon];
+      if (prev == null || !v.visitDate.isBefore(prev.visitDate)) {
+        latest[canon] = v;
+      }
+    }
+    return latest.values.toList();
+  }
+
+  static String _foldAccents(String s) {
+    return s
+        .toLowerCase()
+        .replaceAll('crème', 'cream')
+        .replaceAll(RegExp(r'[àáâãäå]'), 'a')
+        .replaceAll(RegExp(r'[èéêë]'), 'e')
+        .replaceAll(RegExp(r'[ìíîï]'), 'i')
+        .replaceAll(RegExp(r'[òóôõö]'), 'o')
+        .replaceAll(RegExp(r'[ùúûü]'), 'u')
+        .replaceAll('creme', 'cream');
+  }
+
   int _getNurseCount(String nurse, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    // Decision 5: Visit-based only (exclude Follow-Up visits to match ReportingRepository)
-    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    final initialVisits = _latestInitialVisits(summary);
     if (initialVisits.isNotEmpty) {
       return initialVisits
           .where((v) =>
               (v.primaryNurseName != null && NurseProfile.namesMatch(v.primaryNurseName!, nurse)) ||
               v.attendingNurseNames.any((n) => NurseProfile.namesMatch(n, nurse)))
-          .map((v) => v.patientId.trim().toLowerCase())
-          .toSet()
           .length;
     }
     return summary.patients
@@ -309,17 +371,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         .length;
   }
 
-  // ── Dynamic Filter Counts ───────────────────────────────────────────────
   int _getDoctorCount(String doc, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    final initialVisits = _latestInitialVisits(summary);
     if (initialVisits.isNotEmpty) {
       return initialVisits
           .where((v) =>
               (v.primaryDoctorName != null && DoctorProfile.namesMatch(v.primaryDoctorName!, doc)) ||
               v.attendingDoctorNames.any((d) => DoctorProfile.namesMatch(d, doc)))
-          .map((v) => v.patientId.trim().toLowerCase())
-          .toSet()
           .length;
     }
     return summary.patients
@@ -333,12 +392,11 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
   int _getDiagnosisCount(String dx, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    final initialVisits = _latestInitialVisits(summary);
     if (initialVisits.isNotEmpty) {
-      final matchingVisits = initialVisits.where((v) {
-        return v.diagnoses.any((d) => ReportingRepository.diagnosisMatchesFilter(d, dx));
-      });
-      return matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet().length;
+      return initialVisits
+          .where((v) => v.diagnoses.any((d) => ReportingRepository.diagnosisMatchesFilter(d, dx)))
+          .length;
     }
     for (final entry in summary.diagnosisCounts.entries) {
       if (ReportingRepository.diagnosisMatchesFilter(entry.key, dx)) {
@@ -350,37 +408,46 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
   int _getTreatmentCount(String txKey, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final initialVisits = summary.visits.where((v) => !v.isFollowUp).toList();
+    final initialVisits = _latestInitialVisits(summary);
     if (initialVisits.isNotEmpty) {
-      final matchingVisits = initialVisits.where((v) {
+      return initialVisits.where((v) {
         if (txKey == 'pessary') {
           return (v.pessaryType != null && v.pessaryType!.trim().isNotEmpty) ||
               (v.pessarySize != null && v.pessarySize!.trim().isNotEmpty);
         }
         if (txKey == 'surgery') {
-          return v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty;
+          return ClinicalConstants.normalizeSurgicalReferral(v.surgicalReferral) != null;
         }
         if (txKey == 'surgery_done') {
-          return v.surgeryDone == true ||
-              (v.surgeryType != null && v.surgeryType!.trim().isNotEmpty);
+          return v.surgeryDone == true;
         }
         if (txKey == 'counseling') {
           return v.counseling.isNotEmpty;
         }
         if (txKey == 'medications') {
-          return v.uniqueAllMedications.any((m) => !ReportAggregationService.isDosageInstruction(m));
+          return v.uniqueAllMedications.any((m) {
+            final low = m.trim().toLowerCase();
+            return !ReportAggregationService.isDosageInstruction(m) &&
+                low != 'ring pessary' &&
+                low != 'pessary';
+          });
         }
         if (txKey.startsWith('med:')) {
-          final targetMed = txKey.substring(4).toLowerCase().trim();
-          return v.uniqueAllMedications.any((m) => m.toLowerCase().contains(targetMed));
+          final targetMed = _foldAccents(txKey.substring(4).trim());
+          return v.uniqueAllMedications.any((m) => _foldAccents(m).contains(targetMed));
         }
         if (txKey.startsWith('hosp:')) {
-          final targetHosp = txKey.substring(5).toLowerCase().trim();
-          return v.surgicalReferral?.toLowerCase().contains(targetHosp) ?? false;
+          final rawTarget = txKey.substring(5).trim();
+          final targetHosp = rawTarget.toLowerCase();
+          final targetNorm = (ClinicalConstants.normalizeSurgicalReferral(rawTarget) ?? rawTarget).toLowerCase();
+          final ref = v.surgicalReferral?.trim() ?? '';
+          if (ref.isEmpty) return false;
+          final refLow = ref.toLowerCase();
+          final refNorm = (ClinicalConstants.normalizeSurgicalReferral(ref) ?? ref).toLowerCase();
+          return refLow == targetHosp || refNorm == targetNorm || refLow.contains(targetHosp) || targetHosp.contains(refLow);
         }
         return true;
-      });
-      return matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet().length;
+      }).length;
     }
     if (txKey == 'pessary') return summary.totalPessariesInserted;
     if (txKey == 'surgery') return summary.totalSurgicalReferrals;
@@ -388,9 +455,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     if (txKey == 'counseling') return summary.pelvicFloorCounselingCount;
     if (txKey == 'medications') return summary.totalPrescriptionsCount;
     if (txKey.startsWith('med:')) {
-      final targetMed = txKey.substring(4).toLowerCase().trim();
+      final targetMed = _foldAccents(txKey.substring(4).trim());
       for (final e in summary.medicationDispensedCounts.entries) {
-        if (e.key.toLowerCase().contains(targetMed)) return e.value;
+        if (_foldAccents(e.key).contains(targetMed)) return e.value;
       }
     }
     if (txKey.startsWith('hosp:')) {
@@ -404,51 +471,67 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
   int _getVisitReasonCount(String reasonKey, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final target = reasonKey.toLowerCase().trim();
+    final target = reasonKey.toLowerCase().replaceAll('_', ' ').trim();
+    final targetBase = ClinicalConstants.stripParentheses(target).toLowerCase();
     final matchingLookup = _campVisitReasons.where((r) =>
-        r.code.toLowerCase().trim() == target ||
-        r.labelEn.toLowerCase().trim() == target ||
+        r.code.toLowerCase().replaceAll('_', ' ').trim() == target ||
+        r.labelEn.toLowerCase().replaceAll('_', ' ').trim() == target ||
         r.labelNe.toLowerCase().trim() == target);
     final lookupAliases = matchingLookup.isNotEmpty
         ? [
-            matchingLookup.first.code.toLowerCase().trim(),
-            matchingLookup.first.labelEn.toLowerCase().trim(),
+            matchingLookup.first.code.toLowerCase().replaceAll('_', ' ').trim(),
+            matchingLookup.first.labelEn.toLowerCase().replaceAll('_', ' ').trim(),
             if (matchingLookup.first.labelNe.trim().isNotEmpty) matchingLookup.first.labelNe.toLowerCase().trim(),
-          ]
+          ].where((a) => a.isNotEmpty).toList()
         : <String>[];
 
     return summary.patients.where((p) {
-      final reasons = p.reasonsForVisit.map((r) => r.toLowerCase().trim()).toList();
-      if (reasons.any((r) => r == target || r.contains(target) || target.contains(r))) return true;
-      if (lookupAliases.any((alias) => reasons.any((r) => r == alias || r.contains(alias) || alias.contains(r)))) return true;
+      final reasons = p.reasonsForVisit
+          .map((r) => r.toLowerCase().replaceAll('_', ' ').trim())
+          .where((r) => r.isNotEmpty)
+          .toList();
+      if (reasons.isEmpty) return false;
+      if (reasons.any((r) =>
+          r == target ||
+          (targetBase.isNotEmpty && r == targetBase) ||
+          (targetBase.length >= 5 && targetBase != 'pain' && r != 'pain' &&
+              (r.contains(targetBase) || (r.length >= 5 && targetBase.contains(r)))))) {
+        return true;
+      }
+      if (lookupAliases.any((alias) => reasons.any((r) =>
+          r == alias ||
+          (alias.length >= 5 && alias != 'pain' && r != 'pain' &&
+              (r.contains(alias) || (r.length >= 5 && alias.contains(r))))))) {
+        return true;
+      }
       if (target == 'prolapse' || target.contains('hanging') || target.contains('खस्ने') || target.contains('खसेको')) {
         return reasons.any((r) => r.contains('hanging') || r.contains('prolapse') || r.contains('खस्ने') || r.contains('खसेको'));
       }
       if (target == 'discharge' || target.contains('itching') || target.contains('स्राव') || target.contains('चिलाउने') || target.contains('सेतो')) {
         return reasons.any((r) => r.contains('discharge') || r.contains('itching') || r.contains('स्राव') || r.contains('चिलाउने') || r.contains('सेतो'));
       }
-      if (target == 'urine' || target.contains('dysuria') || target.contains('पिसाब')) {
+      if (target == 'urine' || target.contains('urine') || target.contains('dysuria') || target.contains('पिसाब')) {
         return reasons.any((r) => r.contains('urine') || r.contains('dysuria') || r.contains('पिसाब'));
       }
-      if (target == 'stool' || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
+      if (target == 'stool' || target.contains('stool') || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
         return reasons.any((r) => r.contains('stool') || r.contains('bowel') || r.contains('constipation') || r.contains('दिसा'));
       }
       if (target.contains('abdomen') || target.contains('abdominal') || (target.contains('तल्लो पेट') && !target.contains('कम्मर'))) {
-        return reasons.any((r) => r.contains('abdomen') || r.contains('abdominal') || r.contains('pain') || r.contains('तल्लो पेट') || r.contains('दुखाई') || r.contains('दुख्ने'));
+        return reasons.any((r) => r.contains('abdomen') || r.contains('abdominal') || r.contains('तल्लो पेट'));
       }
       if (target.contains('back') || target.contains('backache') || target.contains('कम्मर') || target.contains('ढाड')) {
-        return reasons.any((r) => r.contains('back') || r.contains('backache') || r.contains('कम्मर') || r.contains('ढाड') || r.contains('pain') || r.contains('दुखाई'));
+        return reasons.any((r) => r.contains('back') || r.contains('backache') || r.contains('कम्मर') || r.contains('ढाड'));
       }
-      if (target == 'pain' || target.contains('दुखाई') || target.contains('दुख्ने') || target.contains('तल्लो पेट')) {
+      if (target == 'pain' || (target.contains('pain') && !target.contains('abdomen') && !target.contains('back')) || target.contains('दुखाई') || target.contains('दुख्ने')) {
         return reasons.any((r) => r.contains('pain') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट') || r.contains('abdomen') || r.contains('back') || r.contains('कम्मर'));
       }
-      if (target == 'menstrual' || target.contains('महिनावारी') || target.contains('bleeding')) {
+      if (target == 'menstrual' || target.contains('menstrual') || target.contains('महिनावारी') || target.contains('bleeding')) {
         return reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी') || r.contains('bleeding'));
       }
-      if (target == 'infertility' || target.contains('बाँझोपन') || target.contains('निःसन्तान')) {
+      if (target == 'infertility' || target.contains('infertility') || target.contains('बाँझोपन') || target.contains('निःसन्तान')) {
         return reasons.any((r) => r.contains('infertility') || r.contains('बाँझोपन') || r.contains('निःसन्तान'));
       }
-      if (target == 'checkup' || target.contains('routine') || target.contains('जाँच')) {
+      if (target == 'checkup' || target.contains('checkup') || target.contains('routine') || target.contains('जाँच')) {
         return reasons.any((r) => r.contains('checkup') || r.contains('routine') || r.contains('जाँच'));
       }
       return false;
@@ -457,66 +540,110 @@ class _CampReportViewState extends ConsumerState<CampReportView>
 
   int _getComplaintCount(String compKey, CampReportSummaryModel? summary) {
     if (summary == null) return 0;
-    final target = compKey.toLowerCase().trim();
+    final target = compKey.toLowerCase().replaceAll('_', ' ').trim();
+    final targetBase = ClinicalConstants.stripParentheses(target).toLowerCase();
     final matchingLookup = _campChiefComplaints.where((c) =>
-        c.code.toLowerCase().trim() == target ||
-        c.labelEn.toLowerCase().trim() == target ||
+        c.code.toLowerCase().replaceAll('_', ' ').trim() == target ||
+        c.labelEn.toLowerCase().replaceAll('_', ' ').trim() == target ||
         c.labelNe.toLowerCase().trim() == target);
     final lookupAliases = matchingLookup.isNotEmpty
         ? [
-            matchingLookup.first.code.toLowerCase().trim(),
-            matchingLookup.first.labelEn.toLowerCase().trim(),
+            matchingLookup.first.code.toLowerCase().replaceAll('_', ' ').trim(),
+            matchingLookup.first.labelEn.toLowerCase().replaceAll('_', ' ').trim(),
             if (matchingLookup.first.labelNe.trim().isNotEmpty) matchingLookup.first.labelNe.toLowerCase().trim(),
-          ]
+          ].where((a) => a.isNotEmpty).toList()
         : <String>[];
 
+    const metaComplaintKeys = {
+      'clinicalcomplaints',
+      'clinical_complaints',
+      'complaintsduration',
+      'complaints_duration',
+      'reasons',
+      'new_issues',
+      'newissues',
+      'visitreasons',
+    };
+
     final visitMap = <String, ClinicalVisitModel>{};
-    for (final v in summary.visits) {
-      if (v.isFollowUp) continue;
+    for (final v in _latestInitialVisits(summary)) {
       visitMap[v.patientId.trim().toLowerCase()] = v;
     }
     return summary.patients.where((p) {
       final visit = visitMap[p.patientId.trim().toLowerCase()] ??
           (p.id.trim().isNotEmpty ? visitMap[p.id.trim().toLowerCase()] : null);
       if (visit == null) return false;
-      final anamnesis = visit.anamnesisComplaints.toString().toLowerCase();
-      final clinicalComplaints = (visit.anamnesisComplaints['clinicalComplaints'] as List?)
-          ?.map((e) => e.toString().toLowerCase())
-          .toList() ?? [];
+      final activeSet = <String>{};
+      final cc = visit.anamnesisComplaints['clinicalComplaints'] ??
+          visit.anamnesisComplaints['clinical_complaints'];
+      if (cc is List) {
+        for (final item in cc) {
+          final s = item?.toString().trim().toLowerCase().replaceAll('_', ' ') ?? '';
+          if (s.isNotEmpty) activeSet.add(s);
+        }
+      }
+      final reasons = visit.anamnesisComplaints['reasons'];
+      if (reasons is List) {
+        for (final item in reasons) {
+          final s = item?.toString().trim().toLowerCase().replaceAll('_', ' ') ?? '';
+          if (s.isNotEmpty) activeSet.add(s);
+        }
+      }
+      for (final entry in visit.anamnesisComplaints.entries) {
+        final kLow = entry.key.trim().toLowerCase();
+        if (metaComplaintKeys.contains(kLow)) continue;
+        if (entry.value is Map) {
+          final m = entry.value as Map;
+          final isExplicitFalse = m['active'] == false || m['present'] == false;
+          final hasDetails = (m['duration']?.toString().trim().isNotEmpty == true) ||
+              (m['subOption']?.toString().trim().isNotEmpty == true) ||
+              (m['options'] is List && (m['options'] as List).isNotEmpty) ||
+              (m['remarks']?.toString().trim().isNotEmpty == true);
+          if (!isExplicitFalse && (m['active'] == true || m['present'] == true || hasDetails)) {
+            final cleanK = kLow.replaceAll('_', ' ').trim();
+            if (cleanK.isNotEmpty) activeSet.add(cleanK);
+          }
+        }
+      }
+      if (activeSet.isEmpty) return false;
 
-      if (clinicalComplaints.any((c) => c == target || c.contains(target) || target.contains(c))) {
+      if (activeSet.any((c) =>
+          c == target ||
+          (targetBase.isNotEmpty && c == targetBase) ||
+          (targetBase.length >= 5 && targetBase != 'pain' && c != 'pain' &&
+              (c.contains(targetBase) || (c.length >= 5 && targetBase.contains(c)))))) {
         return true;
       }
-      if (lookupAliases.any((alias) =>
-          clinicalComplaints.any((c) => c == alias || c.contains(alias) || alias.contains(c)) ||
-          anamnesis.contains(alias))) {
+      if (lookupAliases.any((alias) => activeSet.any((c) =>
+          c == alias ||
+          (alias.length >= 5 && alias != 'pain' && c != 'pain' &&
+              (c.contains(alias) || (c.length >= 5 && alias.contains(c))))))) {
         return true;
       }
-      if (target == 'something hanging out' || target == 'prolapse' || target == 'pelvic_organ_prolapse') {
-        return anamnesis.contains('hanging') || anamnesis.contains('prolapse') || anamnesis.contains('खस्ने') || anamnesis.contains('pelvic_organ_prolapse');
-      } else if (target == 'discharge and or itching' || target == 'discharge') {
-        return anamnesis.contains('discharge') || anamnesis.contains('itching') || anamnesis.contains('स्राव') || anamnesis.contains('चिलाउने') || anamnesis.contains('सेतो');
-      } else if (target == 'problems passing urine' || target == 'urine') {
-        return anamnesis.contains('urine') || anamnesis.contains('dysuria') || anamnesis.contains('पिसाब');
-      } else if (target == 'problems passing stool' || target == 'stool') {
-        return anamnesis.contains('stool') || anamnesis.contains('bowel') || anamnesis.contains('constipation') || anamnesis.contains('दिसा');
+      if (target.contains('hanging') || target.contains('prolapse') || target.contains('खस्ने')) {
+        return activeSet.any((c) => c.contains('hanging') || c.contains('prolapse') || c.contains('mass') || c.contains('खस्ने'));
+      } else if (target.contains('discharge') || target.contains('itching') || target.contains('स्राव') || target.contains('चिलाउने')) {
+        return activeSet.any((c) => c.contains('discharge') || c.contains('itching') || c.contains('स्राव') || c.contains('चिलाउने') || c.contains('सेतो'));
+      } else if (target.contains('urine') || target.contains('dysuria') || target.contains('पिसाब')) {
+        return activeSet.any((c) => c.contains('urine') || c.contains('dysuria') || c.contains('पिसाब'));
+      } else if (target.contains('stool') || target.contains('bowel') || target.contains('constipation') || target.contains('दिसा')) {
+        return activeSet.any((c) => c.contains('stool') || c.contains('bowel') || c.contains('constipation') || c.contains('दिसा'));
       } else if (target.contains('abdomen') || target.contains('abdominal') || (target.contains('तल्लो पेट') && !target.contains('कम्मर'))) {
-        return anamnesis.contains('abdomen') || anamnesis.contains('abdominal') || anamnesis.contains('तल्लो पेट');
+        return activeSet.any((c) => c.contains('abdomen') || c.contains('abdominal') || c.contains('तल्लो पेट'));
       } else if (target.contains('back') || target.contains('backache') || (target.contains('कम्मर') && !target.contains('तल्लो पेट'))) {
-        return anamnesis.contains('back') || anamnesis.contains('backache') || anamnesis.contains('कम्मर') || anamnesis.contains('ढाड');
-      } else if (target == 'pain' || target.contains('pain')) {
-        return anamnesis.contains('pain') || anamnesis.contains('दुखाई') || anamnesis.contains('दुख्ने') || anamnesis.contains('तल्लो पेट') || anamnesis.contains('कम्मर');
-      } else if (target == 'menstrual problem' || target == 'menstrual' || target == 'menstrual_disorder') {
-        return anamnesis.contains('menstrual') || anamnesis.contains('महिनावारी') || anamnesis.contains('bleeding') || anamnesis.contains('menstrual_disorder');
-      } else if (target == 'infertility' || target == 'infertility_screening') {
-        return anamnesis.contains('infertility') || anamnesis.contains('बाँझोपन') || anamnesis.contains('निःसन्तान') || anamnesis.contains('infertility_screening');
-      } else if (target == 'checkup' || target == 'routine_checkup') {
-        return anamnesis.contains('checkup') || anamnesis.contains('routine') || anamnesis.contains('जाँच') || anamnesis.contains('routine_checkup');
-      } else if (target == 'gynaecological_oncology' || target == 'oncology' || target == 'cancer') {
-        return anamnesis.contains('cancer') || anamnesis.contains('oncology') || anamnesis.contains('क्यान्सर') || anamnesis.contains('gynaecological_oncology');
-      } else {
-        return anamnesis.contains(target);
+        return activeSet.any((c) => c.contains('back') || c.contains('backache') || c.contains('कम्मर') || c.contains('ढाड'));
+      } else if (target == 'pain' || (target.contains('pain') && !target.contains('abdomen') && !target.contains('back'))) {
+        return activeSet.any((c) => c.contains('pain') || c.contains('दुखाई') || c.contains('दुख्ने') || c.contains('तल्लो पेट') || c.contains('कम्मर'));
+      } else if (target.contains('menstrual') || target.contains('महिनावारी') || target.contains('bleeding')) {
+        return activeSet.any((c) => c.contains('menstrual') || c.contains('महिनावारी') || c.contains('bleeding'));
+      } else if (target.contains('infertility') || target.contains('बाँझोपन') || target.contains('निःसन्तान')) {
+        return activeSet.any((c) => c.contains('infertility') || c.contains('बाँझोपन') || c.contains('निःसन्तान'));
+      } else if (target.contains('checkup') || target.contains('routine') || target.contains('जाँच')) {
+        return activeSet.any((c) => c.contains('checkup') || c.contains('routine') || c.contains('जाँच'));
+      } else if (target.contains('oncology') || target.contains('cancer') || target.contains('क्यान्सर')) {
+        return activeSet.any((c) => c.contains('cancer') || c.contains('oncology') || c.contains('क्यान्सर'));
       }
+      return false;
     }).length;
   }
 
@@ -546,10 +673,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   ) async {
     setState(() => _exportingPatientId = patient.patientId);
     try {
-      final visit = await ref.read(patientRepositoryProvider).getInitialClinicalVisit(
-            patient.patientId,
-            patientUuid: patient.id,
-          );
+      final repo = ref.read(patientRepositoryProvider);
+      final allVisits = await repo.getClinicalVisits(
+        patient.patientId,
+        patientUuid: patient.id,
+      );
+      final visit = allVisits.where((v) => !v.isFollowUp).firstOrNull ??
+          (allVisits.isNotEmpty ? allVisits.first : null);
       final targetCamp = campState.camps
               .where((c) => c.id == patient.campId)
               .firstOrNull ??
@@ -561,6 +691,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       final saved = await ref.read(reportingViewModelProvider.notifier).exportIndividualPatientPdf(
             patient: patient,
             visit: visit,
+            allVisits: allVisits,
             camp: targetCamp,
             organizationName: targetCamp?.organizationName,
             userId: user?.id ?? 'usr-analyst',
@@ -675,12 +806,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         .toList();
     final finalDoctors = activeDoctors
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    if (_selectedDoctor != null && !finalDoctors.contains(_selectedDoctor)) {
-      final matchedDoc = finalDoctors
-          .where((d) => DoctorProfile.namesMatch(d, _selectedDoctor!))
-          .firstOrNull;
-      _selectedDoctor = matchedDoc;
-    }
+    final matchedSelectedDoctor = (_selectedDoctor != null && !finalDoctors.contains(_selectedDoctor))
+        ? finalDoctors.where((d) => DoctorProfile.namesMatch(d, _selectedDoctor!)).firstOrNull
+        : _selectedDoctor;
     final allDoctors = finalDoctors.toSet();
 
     // 1b. DYNAMIC NURSES: Strictly scoped to nurses who actually have patient data records,
@@ -734,12 +862,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         .toList();
     final finalNurses = activeNurses
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    if (_selectedNurse != null && !finalNurses.contains(_selectedNurse)) {
-      final matchedNurse = finalNurses
-          .where((n) => NurseProfile.namesMatch(n, _selectedNurse!))
-          .firstOrNull;
-      _selectedNurse = matchedNurse;
-    }
+    final matchedSelectedNurse = (_selectedNurse != null && !finalNurses.contains(_selectedNurse))
+        ? finalNurses.where((n) => NurseProfile.namesMatch(n, _selectedNurse!)).firstOrNull
+        : _selectedNurse;
     final allNurses = finalNurses.toSet();
 
     // 2. DYNAMIC DIAGNOSES: Master Data + Clinical Records (case-insensitively deduplicated, >0 patients in camp scope)
@@ -780,9 +905,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         if (countA != countB) return countB.compareTo(countA);
         return a.toLowerCase().compareTo(b.toLowerCase());
       });
-    if (_selectedDiagnosis != null && !sortedDiagnoses.contains(_selectedDiagnosis)) {
-      _selectedDiagnosis = null;
-    }
 
     // 3. DYNAMIC TREATMENTS: Standard Interventions + Master Data + Actual Clinical Records
     final dynamicTreatments = <Map<String, String>>[
@@ -838,9 +960,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
           });
         }
       }
-    }
-    if (_selectedTreatment != null && !dynamicTreatments.any((t) => t['key'] == _selectedTreatment)) {
-      _selectedTreatment = null;
     }
 
     String canonicalReasonOrComplaintKey(String raw) {
@@ -951,9 +1070,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         if (countA != countB) return countB.compareTo(countA);
         return 0;
       });
-    if (_selectedVisitReason != null && !dynamicVisitReasons.any((r) => r['key'] == _selectedVisitReason)) {
-      _selectedVisitReason = null;
-    }
 
     // 5. DYNAMIC CHIEF COMPLAINTS: Master Data + Actual Clinical Visits + Standard Categories (deduplicated)
     final candidateComplaints = <Map<String, String>>[];
@@ -1024,8 +1140,31 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         if (countA != countB) return countB.compareTo(countA);
         return 0;
       });
-    if (_selectedComplaint != null && !dynamicComplaints.any((c) => c['key'] == _selectedComplaint)) {
-      _selectedComplaint = null;
+
+    // Reconcile any stale filter selections cleanly AFTER build instead of mutating state inside build().
+    if (docSummary != null && !reportState.isLoading) {
+      final staleDoc = _selectedDoctor != matchedSelectedDoctor;
+      final staleNurse = _selectedNurse != matchedSelectedNurse;
+      final staleDiag = _selectedDiagnosis != null && !sortedDiagnoses.contains(_selectedDiagnosis);
+      final staleTx = _selectedTreatment != null && !dynamicTreatments.any((t) => t['key'] == _selectedTreatment);
+      final staleReason = _selectedVisitReason != null && !dynamicVisitReasons.any((r) => r['key'] == _selectedVisitReason);
+      final staleComp = _selectedComplaint != null && !dynamicComplaints.any((c) => c['key'] == _selectedComplaint);
+      if (staleDoc || staleNurse || staleDiag || staleTx || staleReason || staleComp) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() {
+            if (staleDoc) _selectedDoctor = matchedSelectedDoctor;
+            if (staleNurse) _selectedNurse = matchedSelectedNurse;
+            if (staleDiag) _selectedDiagnosis = null;
+            if (staleTx) _selectedTreatment = null;
+            if (staleReason) _selectedVisitReason = null;
+            if (staleComp) _selectedComplaint = null;
+          });
+          if (staleDiag || staleTx || staleReason || staleComp || (staleDoc && matchedSelectedDoctor == null) || (staleNurse && matchedSelectedNurse == null)) {
+            _onRefresh();
+          }
+        });
+      }
     }
 
     final allCampsLabel = isSuperAdmin
@@ -3770,33 +3909,6 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   }) {
     final patientState = ref.watch(patientListProvider);
 
-    final effectiveCampId = campId;
-    if (effectiveCampId != null &&
-        (!patientState.hasLoaded || patientState.loadedCampId != effectiveCampId) &&
-        !patientState.isLoading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        ref.read(patientListProvider.notifier).loadPatients(effectiveCampId);
-      });
-    } else if (effectiveCampId == null &&
-        (!patientState.hasLoaded || patientState.loadedCampId != null) &&
-        !patientState.isLoading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        ref.read(patientListProvider.notifier).loadPatients(null);
-      });
-    }
-
-    // Source of truth is summary.patients (which reflects all active filters and camp selection)
-    final hasActiveFilter = (_startDate != null) ||
-        (_endDate != null) ||
-        (_selectedDoctor != null) ||
-        (_selectedNurse != null) ||
-        (_selectedDiagnosis != null) ||
-        (_selectedPopStage != null) ||
-        (_selectedVisitReason != null) ||
-        (_selectedTreatment != null) ||
-        (_selectedComplaint != null) ||
-        (_selectedTreatmentLevel != null);
-
     final isSuperAdmin = user?.role == UserRole.superAdmin || (user?.isSuperAdmin ?? false);
     final allowedCampIdSet = !isSuperAdmin && user != null
         ? {
@@ -3806,6 +3918,33 @@ class _CampReportViewState extends ConsumerState<CampReportView>
             ...user.assignedCampIds,
           }
         : null;
+    final allowedCampIdList = allowedCampIdSet?.toList();
+
+    final effectiveCampId = campId;
+    if (effectiveCampId != null &&
+        (!patientState.hasLoaded || patientState.loadedCampId != effectiveCampId) &&
+        !patientState.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(patientListProvider.notifier).loadPatients(
+          effectiveCampId,
+          false,
+          false,
+          allowedCampIdList,
+        );
+      });
+    } else if (effectiveCampId == null &&
+        (!patientState.hasLoaded || patientState.loadedCampId != null) &&
+        !patientState.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(patientListProvider.notifier).loadPatients(
+          null,
+          false,
+          false,
+          allowedCampIdList,
+        );
+      });
+    }
+
     final scopedFallbackPatients = patientState.patients.where((p) {
       if (effectiveCampId != null && effectiveCampId.isNotEmpty) {
         return p.campId == effectiveCampId;
@@ -3816,7 +3955,24 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       return true;
     }).toList();
 
-    final sourcePatients = (summary != null && (summary.patients.isNotEmpty || hasActiveFilter))
+    final hasActiveFilter = _startDate != null ||
+        _endDate != null ||
+        _selectedDoctor != null ||
+        _selectedNurse != null ||
+        _selectedDiagnosis != null ||
+        _selectedPopStage != null ||
+        _selectedTreatment != null ||
+        _selectedVisitReason != null ||
+        _selectedComplaint != null ||
+        _selectedTreatmentLevel != null;
+
+    // Treat summary.patients as authoritative whenever filters are active, the camp genuinely
+    // has 0 registered patients, or summary.patients is populated; fall back only when a
+    // synthetic summary reports totalPatientsRegistered > 0 without hydrating the patients list.
+    final sourcePatients = (summary != null &&
+            (summary.patients.isNotEmpty ||
+                hasActiveFilter ||
+                summary.totalPatientsRegistered == 0))
         ? summary.patients
         : scopedFallbackPatients;
 
@@ -3827,7 +3983,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
           p.patientId.toLowerCase().contains(query) ||
           p.mobile.contains(query) ||
           p.ward.toLowerCase().contains(query) ||
-          p.municipality.toLowerCase().contains(query);
+          p.district.toLowerCase().contains(query) ||
+          p.province.toLowerCase().contains(query) ||
+          p.municipality.toLowerCase().contains(query) ||
+          p.campCode.toLowerCase().contains(query) ||
+          (p.spouseOrFatherName?.toLowerCase().contains(query) ?? false) ||
+          (p.contactPerson?.toLowerCase().contains(query) ?? false) ||
+          (p.contactMobile?.toLowerCase().contains(query) ?? false);
     }).toList();
 
     final visitByPatientId = <String, ClinicalVisitModel>{};
@@ -4707,7 +4869,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                           'Blood Glucose',
                           visit.glucose != null ? '${visit.glucose}' : 'N/A',
                           'mg/dL',
-                          isAlert: visit.glucose != null && visit.glucose! > 180,
+                          isAlert: visit.glucose != null &&
+                              visit.glucose! >=
+                                  ClinicalConstants.hyperglycemiaScreeningThreshold,
                         ),
                       ),
                     ],
@@ -4750,7 +4914,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                           'Blood Glucose',
                           visit.glucose != null ? '${visit.glucose}' : 'N/A',
                           'mg/dL',
-                          isAlert: visit.glucose != null && visit.glucose! > 180,
+                          isAlert: visit.glucose != null &&
+                              visit.glucose! >=
+                                  ClinicalConstants.hyperglycemiaScreeningThreshold,
                         ),
                       ),
                     ],

@@ -114,7 +114,7 @@ class _PatientRegistrationViewState
     _patientIdController.text = patient.patientId;
     _firstNameController.text = patient.firstName.toUpperCase();
     _surnameController.text = patient.surname.toUpperCase();
-    _ageController.text = patient.age.toString();
+    _ageController.text = patient.age > 0 ? patient.age.toString() : '';
     _wardController.text = patient.ward;
     _districtController.text = patient.district.toUpperCase();
     _municipalityController.text = patient.municipality.toUpperCase();
@@ -512,6 +512,7 @@ class _PatientRegistrationViewState
     final isSuperAdmin = user?.role == UserRole.superAdmin;
     final isLockedCamp =
         patientCamp != null && patientCamp.status.isLocked && !isSuperAdmin;
+    final effectiveCamp = widget.patientToEdit != null ? (patientCamp ?? camp) : camp;
 
     return Scaffold(
       appBar: AppBar(
@@ -553,7 +554,7 @@ class _PatientRegistrationViewState
           IconButton(
             tooltip: 'Print Blank Grid Form (खाली फाराम)',
             icon: const Icon(Icons.print_outlined, size: 20),
-            onPressed: () => _printBlankRegistrationForm(camp),
+            onPressed: () => _printBlankRegistrationForm(effectiveCamp),
           ),
           IconButton(
             tooltip: 'Clear Form',
@@ -1274,24 +1275,26 @@ class _PatientRegistrationViewState
                               const SizedBox(height: 12),
                               Builder(
                                 builder: (context) {
-                                  final availableDistricts =
-                                      NepalGeodata.districtsFor(
-                                        state.province.isNotEmpty
-                                            ? state.province
-                                            : 'Bagmati',
-                                      );
-                                  final currentDistrict = availableDistricts
-                                      .firstWhere(
-                                        (d) =>
-                                            d.toUpperCase() ==
-                                            _districtController.text
-                                                .trim()
-                                                .toUpperCase(),
-                                        orElse: () =>
-                                            availableDistricts.isNotEmpty
-                                            ? availableDistricts.first
-                                            : '',
-                                      );
+                                  final availableDistricts = List<String>.from(
+                                    NepalGeodata.districtsFor(
+                                      state.province.isNotEmpty
+                                          ? state.province
+                                          : 'Bagmati',
+                                    ),
+                                  );
+                                  final typedDist = _districtController.text.trim();
+                                  if (typedDist.isNotEmpty &&
+                                      !availableDistricts.any(
+                                        (d) => d.toUpperCase() == typedDist.toUpperCase(),
+                                      )) {
+                                    availableDistricts.add(typedDist);
+                                  }
+                                  final currentDistrict = typedDist.isEmpty
+                                      ? ''
+                                      : availableDistricts.firstWhere(
+                                          (d) => d.toUpperCase() == typedDist.toUpperCase(),
+                                          orElse: () => '',
+                                        );
                                   return DropdownButtonFormField<String>(
                                     isExpanded: true,
                                     key: ValueKey(
@@ -1348,28 +1351,20 @@ class _PatientRegistrationViewState
                                       _districtController.text.isNotEmpty
                                       ? _districtController.text
                                       : state.district;
+                                  final typedPalika = _municipalityController.text.trim();
                                   final availablePalikas =
                                       NepalGeodata.palikasFor(
                                         dist,
-                                        extraPalikas:
-                                            _municipalityController
-                                                .text
-                                                .isNotEmpty
-                                            ? [_municipalityController.text]
+                                        extraPalikas: typedPalika.isNotEmpty
+                                            ? [typedPalika]
                                             : null,
                                       );
-                                  final currentPalika = availablePalikas
-                                      .firstWhere(
-                                        (p) =>
-                                            p.toUpperCase() ==
-                                            _municipalityController.text
-                                                .trim()
-                                                .toUpperCase(),
-                                        orElse: () =>
-                                            availablePalikas.isNotEmpty
-                                            ? availablePalikas.first
-                                            : '',
-                                      );
+                                  final currentPalika = typedPalika.isEmpty
+                                      ? ''
+                                      : availablePalikas.firstWhere(
+                                          (p) => p.toUpperCase() == typedPalika.toUpperCase(),
+                                          orElse: () => '',
+                                        );
                                   return DropdownButtonFormField<String>(
                                     isExpanded: true,
                                     key: ValueKey(
@@ -1576,24 +1571,26 @@ class _PatientRegistrationViewState
                                     flex: 3,
                                     child: Builder(
                                       builder: (context) {
-                                        final availableDistricts =
-                                            NepalGeodata.districtsFor(
-                                              state.province.isNotEmpty
-                                                  ? state.province
-                                                  : 'Bagmati',
-                                            );
-                                        final currentDistrict =
-                                            availableDistricts.firstWhere(
-                                              (d) =>
-                                                  d.toUpperCase() ==
-                                                  _districtController.text
-                                                      .trim()
-                                                      .toUpperCase(),
-                                              orElse: () =>
-                                                  availableDistricts.isNotEmpty
-                                                  ? availableDistricts.first
-                                                  : '',
-                                            );
+                                        final availableDistricts = List<String>.from(
+                                          NepalGeodata.districtsFor(
+                                            state.province.isNotEmpty
+                                                ? state.province
+                                                : 'Bagmati',
+                                          ),
+                                        );
+                                        final typedDist = _districtController.text.trim();
+                                        if (typedDist.isNotEmpty &&
+                                            !availableDistricts.any(
+                                              (d) => d.toUpperCase() == typedDist.toUpperCase(),
+                                            )) {
+                                          availableDistricts.add(typedDist);
+                                        }
+                                        final currentDistrict = typedDist.isEmpty
+                                            ? ''
+                                            : availableDistricts.firstWhere(
+                                                (d) => d.toUpperCase() == typedDist.toUpperCase(),
+                                                orElse: () => '',
+                                              );
                                         return DropdownButtonFormField<String>(
                                           isExpanded: true,
                                           key: ValueKey(
@@ -1656,31 +1653,20 @@ class _PatientRegistrationViewState
                                             _districtController.text.isNotEmpty
                                             ? _districtController.text
                                             : state.district;
+                                        final typedPalika = _municipalityController.text.trim();
                                         final availablePalikas =
                                             NepalGeodata.palikasFor(
                                               dist,
-                                              extraPalikas:
-                                                  _municipalityController
-                                                      .text
-                                                      .isNotEmpty
-                                                  ? [
-                                                      _municipalityController
-                                                          .text,
-                                                    ]
+                                              extraPalikas: typedPalika.isNotEmpty
+                                                  ? [typedPalika]
                                                   : null,
                                             );
-                                        final currentPalika = availablePalikas
-                                            .firstWhere(
-                                              (p) =>
-                                                  p.toUpperCase() ==
-                                                  _municipalityController.text
-                                                      .trim()
-                                                      .toUpperCase(),
-                                              orElse: () =>
-                                                  availablePalikas.isNotEmpty
-                                                  ? availablePalikas.first
-                                                  : '',
-                                            );
+                                        final currentPalika = typedPalika.isEmpty
+                                            ? ''
+                                            : availablePalikas.firstWhere(
+                                                (p) => p.toUpperCase() == typedPalika.toUpperCase(),
+                                                orElse: () => '',
+                                              );
                                         return DropdownButtonFormField<String>(
                                           isExpanded: true,
                                           key: ValueKey(
@@ -2394,14 +2380,8 @@ class _PatientRegistrationViewState
                       ),
                       child: Builder(
                         builder: (context) {
-                          final isCounsel =
-                              state.isCounseling ||
-                              (state.treatmentLevel == null &&
-                                  widget.patientToEdit?.isCounseling == true);
-                          final isGyno =
-                              state.isGynocheckup ||
-                              (state.treatmentLevel == null &&
-                                  widget.patientToEdit?.isGynocheckup == true);
+                          final isCounsel = state.isCounseling;
+                          final isGyno = state.isGynocheckup;
                           final isNone = !isCounsel && !isGyno;
                           return Padding(
                             padding: const EdgeInsets.all(16.0),
@@ -2684,14 +2664,14 @@ class _PatientRegistrationViewState
                               ),
                               onPressed:
                                   state.isSubmitting ||
-                                      camp == null ||
+                                      effectiveCamp == null ||
                                       isLockedCamp
                                   ? null
                                   : () => _submitRegistrationForm(
                                       context: context,
                                       state: state,
                                       vm: vm,
-                                      camp: camp,
+                                      camp: effectiveCamp,
                                       user: user,
                                       device: device,
                                     ),
@@ -2787,14 +2767,14 @@ class _PatientRegistrationViewState
                               ),
                               onPressed:
                                   state.isSubmitting ||
-                                      camp == null ||
+                                      effectiveCamp == null ||
                                       isLockedCamp
                                   ? null
                                   : () => _submitRegistrationForm(
                                       context: context,
                                       state: state,
                                       vm: vm,
-                                      camp: camp,
+                                      camp: effectiveCamp,
                                       user: user,
                                       device: device,
                                     ),
@@ -3130,7 +3110,7 @@ class _BlockLetterGridFieldState extends State<_BlockLetterGridField> {
       final textValue = widget.controller != null
           ? widget.controller!.text
           : widget.value;
-      final chars = textValue.toUpperCase().split('');
+      final chars = textValue.toUpperCase().characters.toList();
       final total = chars.length > widget.minBoxes
           ? chars.length
           : widget.minBoxes;
@@ -3145,7 +3125,14 @@ class _BlockLetterGridFieldState extends State<_BlockLetterGridField> {
 
       final cursorIndex = isFocused
           ? (widget.controller != null && widget.controller!.selection.isValid
-                ? widget.controller!.selection.baseOffset.clamp(0, total - 1)
+                ? textValue
+                    .substring(
+                      0,
+                      widget.controller!.selection.baseOffset.clamp(0, textValue.length),
+                    )
+                    .characters
+                    .length
+                    .clamp(0, total - 1)
                 : chars.length.clamp(0, total - 1))
           : -1;
 
