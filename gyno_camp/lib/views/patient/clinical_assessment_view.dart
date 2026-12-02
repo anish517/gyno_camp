@@ -216,16 +216,26 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
     _customMedController.text = visit.customMedication ?? '';
     _outtakeNotesController.text = visit.outtakeNotes ?? '';
     _customFollowUpHospitalController.clear();
-    final partnerHospitals = ref.read(masterLookupProvider).activeReferralHospitals
-        .map((h) => h.labelEn)
-        .where((h) => h != 'Health Post' && h != 'GynaeSupport Nurse' && h != 'Other')
-        .toList();
-    if (visit.followUpDestination != null &&
-        visit.followUpDestination!.isNotEmpty &&
-        visit.followUpDestination != 'Health Post' &&
-        visit.followUpDestination != 'GynaeSupport Nurse' &&
-        !partnerHospitals.contains(visit.followUpDestination)) {
-      _customFollowUpHospitalController.text = visit.followUpDestination!;
+    final partnerHospitalsLower = ref.read(masterLookupProvider).activeReferralHospitals
+        .map((h) => h.labelEn.trim().toLowerCase())
+        .where((h) => h.isNotEmpty && h != 'health post' && h != 'gynaesupport nurse' && h != 'other')
+        .toSet();
+    final rawDest = visit.followUpDestination?.trim() ?? '';
+    final cleanDest = ClinicalConstants.stripParentheses(rawDest).trim().toLowerCase();
+    final isNoFollowUp = cleanDest.isEmpty ||
+        cleanDest == 'none' ||
+        cleanDest == 'n/a' ||
+        cleanDest == 'nil' ||
+        cleanDest.contains('no follow');
+    final isSpecialChip = cleanDest == 'health post' ||
+        cleanDest == 'local health post' ||
+        cleanDest == 'gynaesupport nurse' ||
+        cleanDest == 'gynaesupport';
+    if (!isNoFollowUp &&
+        !isSpecialChip &&
+        !partnerHospitalsLower.contains(rawDest.toLowerCase()) &&
+        !partnerHospitalsLower.contains(cleanDest)) {
+      _customFollowUpHospitalController.text = rawDest;
     }
     for (final c in _complaintRemarksControllers.values) {
       c.clear();
@@ -312,7 +322,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
               ),
             ),
             Text(
-              'ID: ${widget.patient.patientId} • Age: ${widget.patient.age} • Ward: ${widget.patient.ward}',
+              'ID: ${widget.patient.patientId} • Age: ${widget.patient.age > 0 ? '${widget.patient.age}y' : '—'} • Ward: ${widget.patient.ward.trim().isNotEmpty ? widget.patient.ward : '—'}',
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 11,
@@ -389,6 +399,12 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                 patientId: widget.patient.patientId,
                 campId: widget.patient.campId,
                 visitDate: state.visitDate ?? state.savedVisit?.visitDate ?? DateTime.now(),
+                anamnesisDate: state.anamnesisDate ?? state.savedVisit?.anamnesisDate,
+                examDate: state.examDate ?? state.savedVisit?.examDate,
+                labTestDate: state.labTestDate ?? state.savedVisit?.labTestDate,
+                conclusionDate: state.conclusionDate ?? state.savedVisit?.conclusionDate,
+                treatmentDate: state.treatmentDate ?? state.savedVisit?.treatmentDate,
+                outtakeDate: state.outtakeDate ?? state.savedVisit?.outtakeDate,
                 deliveries: state.deliveries ?? state.savedVisit?.deliveries,
                 livingChildren: state.livingChildren ?? state.savedVisit?.livingChildren,
                 abortions: state.abortions ?? state.savedVisit?.abortions,
@@ -428,6 +444,10 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                 followUpNeeded: state.followUpNeeded,
                 followUpDestination: state.followUpDestination ?? state.savedVisit?.followUpDestination,
                 outtakeNotes: state.outtakeNotes ?? state.savedVisit?.outtakeNotes,
+                isFollowUp: state.isFollowUp,
+                followUpNotes: state.followUpNotes ?? state.savedVisit?.followUpNotes,
+                surgeryDone: state.surgeryDone,
+                surgeryType: state.surgeryDone ? (state.surgeryType ?? state.savedVisit?.surgeryType) : null,
                 attendingDoctorNames: state.attendingDoctorNames.isNotEmpty
                     ? state.attendingDoctorNames
                     : (state.savedVisit?.attendingDoctorNames ?? const []),
@@ -1279,7 +1299,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                   _expandedComplaints.add(complaintKey);
                   final defDuration = (selectedDuration != null && selectedDuration.isNotEmpty)
                       ? selectedDuration
-                      : '< 1 year';
+                      : (allDurations.isNotEmpty ? allDurations.first : '< 1 year');
                   if (hasDuration && (selectedDuration == null || selectedDuration.isEmpty)) {
                     vm.setComplaintDuration(complaintKey, defDuration);
                   }
@@ -1348,14 +1368,17 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                       spacing: 6,
                       runSpacing: 6,
                       children: options.map((opt) {
-                        final isChecked = selectedOptions.any((s) =>
-                            s == opt.toLowerCase().trim() ||
-                            opt.toLowerCase().trim().contains(s) ||
-                            s.contains(opt.toLowerCase().trim()));
+                        final normOpt = ClinicalConstants.normalizeComplaintSubOption(opt).toLowerCase().trim();
+                        final isChecked = selectedOptions.any((s) {
+                          final normSel = ClinicalConstants.normalizeComplaintSubOption(s).toLowerCase().trim();
+                          return normSel == normOpt ||
+                              normOpt.contains(normSel) ||
+                              normSel.contains(normOpt);
+                        });
                         return FilterChip(
                           visualDensity: VisualDensity.compact,
                           label: Text(
-                            '${NepaliLocalizationService.translate(opt)} ($opt)',
+                            NepaliLocalizationService.formatBilingualLabel(opt),
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: isChecked ? FontWeight.bold : FontWeight.normal,
@@ -1472,9 +1495,9 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                   spacing: 8,
                   runSpacing: 8,
                   children: ['normal', 'weak', 'hypertonic'].map((tone) {
-                    final isSelected = state.pelvicFloorTone == tone;
+                    final isSelected = state.pelvicFloorTone?.toLowerCase().trim() == tone;
                     return ChoiceChip(
-                      label: Text('${NepaliLocalizationService.translate(tone)} ($tone)', style: const TextStyle(fontSize: 12)),
+                      label: Text(NepaliLocalizationService.formatBilingualLabel(tone), style: const TextStyle(fontSize: 12)),
                       selected: isSelected,
                       selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.18),
                       labelStyle: TextStyle(
@@ -1756,6 +1779,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
     required int? currentStage,
     required ValueChanged<int?> onSelect,
   }) {
+    final effectiveMax = (currentStage != null && currentStage > maxStage) ? currentStage : maxStage;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1764,7 +1788,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
         Wrap(
           spacing: 6,
           runSpacing: 6,
-          children: List.generate(maxStage + 1, (index) {
+          children: List.generate(effectiveMax + 1, (index) {
             final isSelected = currentStage == index;
             return ChoiceChip(
               visualDensity: VisualDensity.compact,
@@ -1820,8 +1844,18 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                     Builder(
                       builder: (context) {
                         final currentUrine = (state.urineTest ?? '').trim().toLowerCase();
-                        final isNormal = currentUrine == 'normal';
-                        final isPos = !isNormal && currentUrine.isNotEmpty && (currentUrine.contains('pos') || currentUrine.contains('+') || currentUrine.contains('protein') || currentUrine.contains('glucose') || currentUrine.contains('blood'));
+                        final isNormal = currentUrine == 'normal' || currentUrine == 'neg' || currentUrine == 'negative';
+                        final isPos = !isNormal &&
+                            currentUrine.isNotEmpty &&
+                            (currentUrine.contains('pos') ||
+                                currentUrine.contains('+') ||
+                                currentUrine.contains('protein') ||
+                                currentUrine.contains('glucose') ||
+                                currentUrine.contains('blood') ||
+                                currentUrine.contains('leuk') ||
+                                currentUrine.contains('nitrite') ||
+                                currentUrine.contains('abnormal'));
+                        final isOtherUrine = currentUrine.isNotEmpty && !isNormal && !isPos;
 
                         return Wrap(
                           spacing: 8,
@@ -1842,7 +1876,11 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                               ),
                             ),
                             ChoiceChip(
-                              label: const Text('Positive (पोजिटिभ)'),
+                              label: Text(
+                                isPos && currentUrine != 'pos' && currentUrine != 'positive'
+                                    ? 'Positive: ${state.urineTest!.trim()}'
+                                    : 'Positive (पोजिटिभ)',
+                              ),
                               selected: isPos,
                               selectedColor: Colors.purple.shade100,
                               labelStyle: TextStyle(
@@ -1855,6 +1893,12 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                                 clearUrineTest: !sel,
                               ),
                             ),
+                            if (isOtherUrine)
+                              InputChip(
+                                label: Text(state.urineTest!.trim(), style: const TextStyle(fontSize: 11.5)),
+                                selected: true,
+                                onDeleted: () => vm.setVitals(urineTest: null, clearUrineTest: true),
+                              ),
                           ],
                         );
                       },
@@ -1875,7 +1919,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                             (rawPreg == item['val'] ||
                                 (item['val'] == 'neg' && (rawPreg == 'negative' || rawPreg.startsWith('neg'))) ||
                                 (item['val'] == 'pos' && (rawPreg == 'positive' || rawPreg.startsWith('pos'))) ||
-                                (item['val'] == 'not_done' && (rawPreg.contains('not') || rawPreg.contains('done'))));
+                                (item['val'] == 'not_done' && (rawPreg == 'not_done' || rawPreg.contains('not done') || rawPreg == 'n/a')));
                         return ChoiceChip(
                           label: Text(item['label']!),
                           selected: isSelected,
@@ -2122,10 +2166,13 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                         {'val': 'Not Done', 'label': 'Not Done (जाँच नगरिएको)'},
                       ].map((item) {
                         final tag = item['val']!;
-                        final isSelected = _ecgController.text.trim().toLowerCase() == tag.toLowerCase() ||
-                            (tag == 'Normal Sinus' && (_ecgController.text.toLowerCase().contains('normal') || _ecgController.text.toLowerCase().contains('sinus'))) ||
-                            (tag == 'Abnormal' && _ecgController.text.toLowerCase().contains('abnormal')) ||
-                            (tag == 'Not Done' && _ecgController.text.toLowerCase().contains('not done'));
+                        final ecgLower = _ecgController.text.trim().toLowerCase();
+                        final isAbnormal = ecgLower.contains('abnormal');
+                        final isNotDone = ecgLower.contains('not done') || ecgLower == 'not_done';
+                        final isSelected =
+                            (tag == 'Normal Sinus' && !isAbnormal && !isNotDone && (ecgLower == 'normal sinus' || ecgLower.contains('normal') || ecgLower.contains('sinus'))) ||
+                            (tag == 'Abnormal' && isAbnormal) ||
+                            (tag == 'Not Done' && isNotDone);
                         return ChoiceChip(
                           label: Text(item['label']!, style: const TextStyle(fontSize: 11.5)),
                           selected: isSelected,
@@ -2296,26 +2343,36 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
         const Text('Select all confirmed conditions from the Yellow Form standard list:', style: TextStyle(fontSize: 12, color: Colors.grey)),
         const SizedBox(height: 12),
 
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: diagnosesList.map((diag) {
-            final isSelected = state.selectedDiagnoses.any((d) => d.toLowerCase().trim() == diag.toLowerCase().trim());
-            return FilterChip(
-              label: Text(
-                getDiagnosisDisplayLabel(diag),
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        () {
+          final allDiagnoses = List<String>.from(diagnosesList);
+          final lowerSet = allDiagnoses.map((d) => d.trim().toLowerCase()).toSet();
+          for (final sel in state.selectedDiagnoses) {
+            final clean = sel.trim();
+            if (clean.isNotEmpty && lowerSet.add(clean.toLowerCase())) {
+              allDiagnoses.add(clean);
+            }
+          }
+          return Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: allDiagnoses.map((diag) {
+              final isSelected = state.selectedDiagnoses.any((d) => d.toLowerCase().trim() == diag.toLowerCase().trim());
+              return FilterChip(
+                label: Text(
+                  getDiagnosisDisplayLabel(diag),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  ),
                 ),
-              ),
-              selected: isSelected,
-              selectedColor: AppTheme.primaryLight,
-              checkmarkColor: AppTheme.primaryTeal,
-              onSelected: (_) => vm.toggleDiagnosis(diag),
-            );
-          }).toList(),
-        ),
+                selected: isSelected,
+                selectedColor: AppTheme.primaryLight,
+                checkmarkColor: AppTheme.primaryTeal,
+                onSelected: (_) => vm.toggleDiagnosis(diag),
+              );
+            }).toList(),
+          );
+        }(),
       ],
     );
   }
@@ -2356,18 +2413,35 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
           titleFontSize: 15,
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          children: ['weak pelvic floor', 'POP', 'stress incontinence', 'urge incontinence', 'abdominal pain'].map((c) {
-            final isSelected = state.selectedCounseling.contains(c);
-            return FilterChip(
-              visualDensity: VisualDensity.compact,
-              label: Text(c, style: const TextStyle(fontSize: 11)),
-              selected: isSelected,
-              onSelected: (_) => vm.toggleCounseling(c),
-            );
-          }).toList(),
-        ),
+        () {
+          final counselingOptions = <String>[
+            'weak pelvic floor',
+            'POP',
+            'stress incontinence',
+            'urge incontinence',
+            'abdominal pain',
+          ];
+          final lowerSet = counselingOptions.map((c) => c.toLowerCase()).toSet();
+          for (final sel in state.selectedCounseling) {
+            final clean = sel.trim();
+            if (clean.isNotEmpty && lowerSet.add(clean.toLowerCase())) {
+              counselingOptions.add(clean);
+            }
+          }
+          return Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: counselingOptions.map((c) {
+              final isSelected = state.selectedCounseling.any((x) => x.trim().toLowerCase() == c.toLowerCase());
+              return FilterChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(c, style: const TextStyle(fontSize: 11)),
+                selected: isSelected,
+                onSelected: (_) => vm.toggleCounseling(c),
+              );
+            }).toList(),
+          );
+        }(),
         const SizedBox(height: 18),
 
         const Text('Ring Pessary Fitting (रिङ पेसरी)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
@@ -2375,9 +2449,18 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
         LayoutBuilder(
           builder: (context, constraints) {
             final isMobile = constraints.maxWidth < 500;
-            final pessaryOptions = const ['ring', 'ring with support', 'ring with knob'];
-            final selectedPessaryType =
-                pessaryOptions.contains(state.pessaryType) ? state.pessaryType : null;
+            final pessaryOptions = <String>['ring', 'ring with support', 'ring with knob'];
+            final rawPessary = state.pessaryType?.trim();
+            String? selectedPessaryType;
+            if (rawPessary != null && rawPessary.isNotEmpty) {
+              final matched = pessaryOptions.where((o) => o.toLowerCase() == rawPessary.toLowerCase()).firstOrNull;
+              if (matched != null) {
+                selectedPessaryType = matched;
+              } else {
+                pessaryOptions.add(rawPessary);
+                selectedPessaryType = rawPessary;
+              }
+            }
             final pessaryDropdown = DropdownButtonFormField<String?>(
               key: ValueKey('pessary_type_$selectedPessaryType'),
               isExpanded: true,
@@ -2487,10 +2570,19 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
             return labelNe.isNotEmpty ? '$med ($labelNe)' : med;
           }
 
+          final allMedicines = List<String>.from(medicinesList);
+          final lowerMeds = allMedicines.map((m) => m.trim().toLowerCase()).toSet();
+          for (final sel in state.selectedMedications) {
+            final clean = sel.trim();
+            if (clean.isNotEmpty && lowerMeds.add(clean.toLowerCase())) {
+              allMedicines.add(clean);
+            }
+          }
+
           return Wrap(
             spacing: 6,
             runSpacing: 6,
-            children: medicinesList.map((m) {
+            children: allMedicines.map((m) {
               final isSelected = state.selectedMedications.any((x) => x.toLowerCase().trim() == m.toLowerCase().trim());
               return FilterChip(
                 visualDensity: VisualDensity.compact,
@@ -2514,35 +2606,52 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
   // --- 6. Outtake & Follow-up ---
   Widget _buildStation6Outtake(ClinicalAssessmentState state, ClinicalAssessmentViewModel vm) {
     final lookupState = ref.watch(masterLookupProvider);
-    final partnerHospitals = lookupState.activeReferralHospitals
-        .map((h) => h.labelEn)
-        .where((h) =>
-            h != 'Health Post' &&
-            h != 'GynaeSupport Nurse' &&
-            h != 'Other' &&
-            !h.toLowerCase().contains('scheer') &&
-            !h.toLowerCase().contains('model'))
-        .toList();
+    final seenPartnerLower = <String>{};
+    final partnerHospitals = <String>[];
+    for (final h in lookupState.activeReferralHospitals) {
+      final label = h.labelEn.trim();
+      final lower = label.toLowerCase();
+      if (label.isEmpty ||
+          lower == 'health post' ||
+          lower == 'gynaesupport nurse' ||
+          lower == 'other' ||
+          lower.contains('scheer') ||
+          lower.contains('model')) {
+        continue;
+      }
+      if (seenPartnerLower.add(lower)) {
+        partnerHospitals.add(label);
+      }
+    }
 
-    final standardOptions = [
-      ...partnerHospitals,
-    ];
-
-    final currentDest = state.followUpDestination;
-    final bool isKnownHospital = currentDest != null && standardOptions.contains(currentDest);
-    final bool isCustom = currentDest != null &&
-        currentDest.trim().isNotEmpty &&
-        currentDest != 'Health Post' &&
-        currentDest != 'GynaeSupport Nurse' &&
-        !currentDest.toLowerCase().contains('scheer') &&
-        !currentDest.toLowerCase().contains('model') &&
+    final currentDest = state.followUpDestination?.trim();
+    final cleanDestLower =
+        ClinicalConstants.stripParentheses(currentDest ?? '').trim().toLowerCase();
+    final bool isNoFollowUpLiteral = cleanDestLower.isEmpty ||
+        cleanDestLower == 'none' ||
+        cleanDestLower == 'n/a' ||
+        cleanDestLower == 'nil' ||
+        cleanDestLower.contains('no follow');
+    final bool isHealthPost =
+        cleanDestLower == 'health post' || cleanDestLower == 'local health post';
+    final bool isGynaeNurse =
+        cleanDestLower == 'gynaesupport nurse' || cleanDestLower == 'gynaesupport';
+    final String? matchedPartner = isNoFollowUpLiteral || isHealthPost || isGynaeNurse
+        ? null
+        : partnerHospitals
+            .where((h) =>
+                h.toLowerCase() == (currentDest ?? '').toLowerCase() ||
+                h.toLowerCase() == cleanDestLower)
+            .firstOrNull;
+    final bool isKnownHospital = matchedPartner != null;
+    final bool isCustom = !isNoFollowUpLiteral &&
+        !isHealthPost &&
+        !isGynaeNurse &&
         !isKnownHospital;
 
-    final dropdownValue = isKnownHospital
-        ? currentDest
-        : (isCustom
-            ? 'Other'
-            : (partnerHospitals.isNotEmpty ? partnerHospitals.first : 'Other'));
+    final String? dropdownValue = (isHealthPost || isGynaeNurse || isNoFollowUpLiteral)
+        ? null
+        : (isKnownHospital ? matchedPartner : (isCustom ? 'Other' : null));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2564,13 +2673,10 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
             groupValue: state.followUpNeeded,
             onChanged: (val) {
               if (val != null) {
-                final defaultDest = partnerHospitals.isNotEmpty ? partnerHospitals.first : 'Other';
-                final effectiveDest = val
-                    ? (standardOptions.contains(state.followUpDestination)
-                        ? state.followUpDestination
-                        : defaultDest)
-                    : null;
-                vm.setOuttake(followUpNeeded: val, destination: effectiveDest);
+                final defaultDest = partnerHospitals.isNotEmpty ? partnerHospitals.first : 'Health Post';
+                final keepCurrent = val && !isNoFollowUpLiteral && currentDest != null && currentDest.isNotEmpty;
+                final effectiveDest = val ? (keepCurrent ? currentDest : defaultDest) : null;
+                vm.setOuttake(followUpNeeded: val, destination: effectiveDest, clearDestination: !val);
               }
             },
             child: Column(
@@ -2596,27 +2702,33 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                             ChoiceChip(
                               avatar: const Icon(Icons.local_hospital_rounded, size: 15),
                               label: const Text('Health Post (स्वास्थ्य चौकी)'),
-                              selected: currentDest == 'Health Post',
+                              selected: isHealthPost,
                               selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
                               labelStyle: TextStyle(
-                                color: currentDest == 'Health Post' ? AppTheme.primaryTeal : const Color(0xFF334155),
-                                fontWeight: currentDest == 'Health Post' ? FontWeight.bold : FontWeight.normal,
+                                color: isHealthPost ? AppTheme.primaryTeal : const Color(0xFF334155),
+                                fontWeight: isHealthPost ? FontWeight.bold : FontWeight.normal,
                               ),
                               onSelected: (sel) {
-                                if (sel) vm.setOuttake(destination: 'Health Post');
+                                if (sel) {
+                                  _customFollowUpHospitalController.clear();
+                                  vm.setOuttake(destination: 'Health Post');
+                                }
                               },
                             ),
                             ChoiceChip(
                               avatar: const Icon(Icons.support_agent_rounded, size: 15),
                               label: const Text('GynaeSupport Nurse (गाइने नर्स)'),
-                              selected: currentDest == 'GynaeSupport Nurse',
+                              selected: isGynaeNurse,
                               selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
                               labelStyle: TextStyle(
-                                color: currentDest == 'GynaeSupport Nurse' ? AppTheme.primaryTeal : const Color(0xFF334155),
-                                fontWeight: currentDest == 'GynaeSupport Nurse' ? FontWeight.bold : FontWeight.normal,
+                                color: isGynaeNurse ? AppTheme.primaryTeal : const Color(0xFF334155),
+                                fontWeight: isGynaeNurse ? FontWeight.bold : FontWeight.normal,
                               ),
                               onSelected: (sel) {
-                                if (sel) vm.setOuttake(destination: 'GynaeSupport Nurse');
+                                if (sel) {
+                                  _customFollowUpHospitalController.clear();
+                                  vm.setOuttake(destination: 'GynaeSupport Nurse');
+                                }
                               },
                             ),
                           ],
@@ -2627,22 +2739,23 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
                         ),
                         const SizedBox(height: 6),
-                        DropdownButtonFormField<String>(
+                        DropdownButtonFormField<String?>(
                           key: ValueKey('followup_dest_$dropdownValue'),
                           isExpanded: true,
                           initialValue: dropdownValue,
+                          hint: const Text('Select referral hospital (optional)'),
                           decoration: const InputDecoration(
                             labelText: 'Follow-up Destination / Hospital (पुनः जाँच गराउने अस्पताल)',
                           ),
                           items: [
                             if (partnerHospitals.isNotEmpty) ...[
                               for (final h in partnerHospitals)
-                                DropdownMenuItem(
+                                DropdownMenuItem<String?>(
                                   value: h,
                                   child: Text('Hospital: $h (अस्पताल)'),
                                 ),
                             ],
-                            const DropdownMenuItem(
+                            const DropdownMenuItem<String?>(
                               value: 'Other',
                               child: Text('Other / Custom Hospital (अन्य / म्यानुअल अस्पताल)'),
                             ),
@@ -2653,6 +2766,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                               final manual = _customFollowUpHospitalController.text.trim();
                               vm.setOuttake(destination: manual.isNotEmpty ? manual : 'Other');
                             } else {
+                              _customFollowUpHospitalController.clear();
                               vm.setOuttake(destination: val);
                             }
                           },
@@ -2709,6 +2823,9 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
             final doctors = pCamp?.doctorNames.isNotEmpty == true
                 ? pCamp!.doctorNames
                 : (pCamp?.doctorName.isNotEmpty == true ? [pCamp!.doctorName] : <String>[]);
+            final nonRosterDoctors = state.attendingDoctorNames
+                .where((d) => !doctors.any((rd) => DoctorProfile.namesMatch(d, rd)))
+                .toList();
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2716,7 +2833,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                 const SizedBox(height: 20),
                 const Text('Attending / Examining Doctor(s) (जाँच गर्ने चिकित्सकहरू)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                if (doctors.isEmpty)
+                if (doctors.isEmpty && nonRosterDoctors.isEmpty)
                   const Text(
                     'No doctors assigned to this camp in camp settings.',
                     style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.blueGrey),
@@ -2725,21 +2842,36 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: doctors.map((doc) {
-                      final isSelected = state.attendingDoctorNames.contains(doc);
-                      return FilterChip(
-                        avatar: CircleAvatar(
-                          radius: 12,
-                          backgroundColor: isSelected ? Colors.white : AppTheme.primaryTeal.withValues(alpha: 0.2),
-                          child: Icon(Icons.person, size: 14, color: isSelected ? AppTheme.primaryTeal : Colors.blueGrey),
-                        ),
-                        label: Text(doc, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
-                        selected: isSelected,
-                        selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
-                        checkmarkColor: AppTheme.primaryTeal,
-                        onSelected: (_) => vm.toggleAttendingDoctor(doc),
-                      );
-                    }).toList(),
+                    children: [
+                      ...doctors.map((doc) {
+                        final isSelected = state.attendingDoctorNames.any((d) =>
+                            d.trim().toLowerCase() == doc.trim().toLowerCase() ||
+                            DoctorProfile.namesMatch(d, doc));
+                        return FilterChip(
+                          avatar: CircleAvatar(
+                            radius: 12,
+                            backgroundColor: isSelected ? Colors.white : AppTheme.primaryTeal.withValues(alpha: 0.2),
+                            child: Icon(Icons.person, size: 14, color: isSelected ? AppTheme.primaryTeal : Colors.blueGrey),
+                          ),
+                          label: Text(doc, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
+                          selected: isSelected,
+                          selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
+                          checkmarkColor: AppTheme.primaryTeal,
+                          onSelected: (_) => vm.toggleAttendingDoctor(doc),
+                        );
+                      }),
+                      ...nonRosterDoctors.map((doc) => InputChip(
+                            avatar: const CircleAvatar(
+                              radius: 12,
+                              backgroundColor: Colors.white,
+                              child: Icon(Icons.person, size: 14, color: AppTheme.primaryTeal),
+                            ),
+                            label: Text(doc, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                            selected: true,
+                            selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
+                            onDeleted: () => vm.toggleAttendingDoctor(doc),
+                          )),
+                    ],
                   ),
               ],
             );
@@ -2756,6 +2888,9 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
               return const SizedBox.shrink();
             }
             final nurses = pCamp?.nurseProfiles ?? <NurseProfile>[];
+            final nonRosterNurses = state.attendingNurseNames
+                .where((n) => !nurses.any((rn) => NurseProfile.namesMatch(n, rn.toStorageString())))
+                .toList();
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2763,7 +2898,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                 const SizedBox(height: 18),
                 const Text('Attending / Assisting Nurse(s) (सेवा दिने नर्सहरू)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF81005D))),
                 const SizedBox(height: 8),
-                if (nurses.isEmpty)
+                if (nurses.isEmpty && nonRosterNurses.isEmpty)
                   const Text(
                     'No nurses assigned to this camp in camp settings.',
                     style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.blueGrey),
@@ -2772,23 +2907,37 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: nurses.map((nurse) {
-                      final nurseKey = nurse.displayName;
-                      final isSelected = state.attendingNurseNames.contains(nurseKey) ||
-                          state.attendingNurseNames.any((n) => n.toLowerCase().trim() == nurse.name.toLowerCase().trim());
-                      return FilterChip(
-                        avatar: CircleAvatar(
-                          radius: 12,
-                          backgroundColor: isSelected ? Colors.white : const Color(0xFF81005D).withValues(alpha: 0.15),
-                          child: Icon(Icons.badge_outlined, size: 14, color: isSelected ? const Color(0xFF81005D) : Colors.pink.shade700),
-                        ),
-                        label: Text(nurse.formattedLabel, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
-                        selected: isSelected,
-                        selectedColor: const Color(0xFFFCE7F3),
-                        checkmarkColor: const Color(0xFF81005D),
-                        onSelected: (_) => vm.toggleAttendingNurse(nurseKey),
-                      );
-                    }).toList(),
+                    children: [
+                      ...nurses.map((nurse) {
+                        final storageValue = nurse.toStorageString();
+                        final isSelected = state.attendingNurseNames.any((n) =>
+                            n.trim().toLowerCase() == storageValue.trim().toLowerCase() ||
+                            NurseProfile.namesMatch(n, storageValue));
+                        return FilterChip(
+                          avatar: CircleAvatar(
+                            radius: 12,
+                            backgroundColor: isSelected ? Colors.white : const Color(0xFF81005D).withValues(alpha: 0.15),
+                            child: Icon(Icons.badge_outlined, size: 14, color: isSelected ? const Color(0xFF81005D) : Colors.pink.shade700),
+                          ),
+                          label: Text(nurse.formattedLabel, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
+                          selected: isSelected,
+                          selectedColor: const Color(0xFFFCE7F3),
+                          checkmarkColor: const Color(0xFF81005D),
+                          onSelected: (_) => vm.toggleAttendingNurse(storageValue),
+                        );
+                      }),
+                      ...nonRosterNurses.map((nurseName) => InputChip(
+                            avatar: const CircleAvatar(
+                              radius: 12,
+                              backgroundColor: Colors.white,
+                              child: Icon(Icons.badge_outlined, size: 14, color: Color(0xFF81005D)),
+                            ),
+                            label: Text(nurseName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                            selected: true,
+                            selectedColor: const Color(0xFFFCE7F3),
+                            onDeleted: () => vm.toggleAttendingNurse(nurseName),
+                          )),
+                    ],
                   ),
               ],
             );

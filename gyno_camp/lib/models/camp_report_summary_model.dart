@@ -61,6 +61,7 @@ class CampReportSummaryModel {
   // Individual Patient Records (for register sheet)
   final List<PatientModel> patients;
   final List<ClinicalVisitModel> visits;
+  final Map<String, String> appliedFilters;
 
   const CampReportSummaryModel({
     required this.campId,
@@ -103,6 +104,7 @@ class CampReportSummaryModel {
     this.unassignedTreatmentLevelCount = 0,
     this.patients = const [],
     this.visits = const [],
+    this.appliedFilters = const {},
   });
 
   factory CampReportSummaryModel.empty({

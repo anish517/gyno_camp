@@ -1028,9 +1028,8 @@ class OcrFormService {
       if (rawAbortions != null && rawAbortions > 15) rawAbortions = null;
 
       obstetrics['deliveries'] = rawDeliveries;
-      obstetrics['livingChildren'] = (rawLiving != null && rawDeliveries != null)
-          ? min(rawLiving, rawDeliveries)
-          : rawLiving;
+      // Do NOT clamp livingChildren <= deliveries because twin/multiple births legitimately exceed deliveries
+      obstetrics['livingChildren'] = rawLiving;
       obstetrics['abortions'] = rawAbortions;
 
       final clinicalComplaints = <String>[];
@@ -2190,16 +2189,7 @@ class OcrFormService {
         for (final rl in refLines) {
           final rm = RegExp(r'surgical\s+referral:[ \t]*([^\r\n]+)', caseSensitive: false).firstMatch(rl);
           if (rm != null && !isNoiseOrSeparator(rm.group(1)!)) {
-            final v = rm.group(1)!.toLowerCase();
-            if (v.contains('scheer')) {
-              surgicalReferral = 'Scheer Memorial Hospital';
-            } else if (v.contains('model')) {
-              surgicalReferral = 'Model Hospital';
-            } else if (v.contains('gov') || v.contains('local')) {
-              surgicalReferral = 'Local Government Hospital';
-            } else {
-              surgicalReferral = rm.group(1)!.trim();
-            }
+            surgicalReferral = ClinicalConstants.normalizeSurgicalReferral(rm.group(1)!);
             break;
           }
         }
@@ -2707,6 +2697,12 @@ class OcrFormService {
   /// - Common OCR letter/digit confusions in medical values
   static String normalizeOcrText(String raw) {
     var text = raw;
+
+    // -1. Convert Devanagari numerals (०-९) to ASCII digits (0-9) for all numeric fields
+    const devDigits = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+    for (int i = 0; i < devDigits.length; i++) {
+      text = text.replaceAll(devDigits[i], i.toString());
+    }
 
     // 0. Decode OCR circled/cross box symbols: '@' or circled marks as checked boxes '[x]'
     text = text.replaceAll(RegExp(r'(?:^|(?<=\s))@\s*'), '[x] ');

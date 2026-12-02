@@ -16,11 +16,15 @@ class PopCompartmentStagePills extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveMax = stageCounts.keys.fold<int>(
+      maxStage,
+      (prev, k) => k > prev ? k : prev,
+    );
     return Wrap(
       spacing: spacing,
       runSpacing: spacing,
       children: [
-        for (int s = 0; s <= maxStage; s++)
+        for (int s = 0; s <= effectiveMax; s++)
           _buildStagePill(s, stageCounts[s] ?? 0),
       ],
     );

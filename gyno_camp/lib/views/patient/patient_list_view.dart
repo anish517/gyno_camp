@@ -154,9 +154,13 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     final patientState = ref.watch(patientListProvider);
     final vm = ref.read(patientListProvider.notifier);
     // Use user-scoped camp so staff see their assigned camp, not the global one
+    final allowedCampIds = _resolveAllowedCampIds();
+    final scopedCamps = allowedCampIds == null
+        ? campState.camps
+        : campState.camps.where((c) => allowedCampIds.contains(c.id)).toList();
     final activeCamp = ref.watch(userActiveCampProvider) ??
-        campState.activeCamp ??
-        (campState.camps.isNotEmpty ? campState.camps.first : null);
+        (allowedCampIds == null ? campState.activeCamp : null) ??
+        (scopedCamps.isNotEmpty ? scopedCamps.first : null);
     final filterCampId = patientState.filters.campId;
     final bool isAllCamps = filterCampId == 'all';
     final effectiveCamp = isAllCamps
@@ -632,7 +636,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
           ? null
           : () => _showScanTokenDialog(
               context,
-              effectiveCampId ?? activeCamp?.id ?? '',
+              isAllCamps ? 'all' : (effectiveCampId ?? activeCamp?.id ?? 'all'),
               vm,
               patientState.rawPatients,
             ),
@@ -1753,11 +1757,13 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
 
     if (activeReferrals.isNotEmpty) {
       for (final h in activeReferrals) {
-        if (h.labelEn.trim().isNotEmpty) {
+        final en = h.labelEn.trim();
+        final ne = h.labelNe.trim();
+        if (en.isNotEmpty) {
           addReferralHospitalOption(
-            h.labelNe.trim().isNotEmpty
-                ? '${h.labelEn.trim()} (${h.labelNe.trim()})'
-                : h.labelEn.trim(),
+            ne.isNotEmpty && ne.toLowerCase() != en.toLowerCase()
+                ? '$en ($ne)'
+                : en,
           );
         }
       }
@@ -1814,9 +1820,13 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       if (normCand.isEmpty) return true;
       return dynamicComplaintsMap.entries.any((e) {
         final kLower = e.key.toLowerCase().replaceAll('_', ' ');
-        final vBase = e.value.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
+        final vBase = ClinicalConstants.stripParentheses(e.value).toLowerCase();
         if (kLower == normCand || vBase == normCand) return true;
-        if (normCand.length >= 4 && (kLower.contains(normCand) || vBase.contains(normCand))) return true;
+        if (ClinicalConstants.complaintsReferToSameSymptom(kLower, normCand) ||
+            ClinicalConstants.complaintsReferToSameSymptom(vBase, normCand)) {
+          return true;
+        }
+        if (normCand.length >= 5 && (kLower.contains(normCand) || vBase.contains(normCand))) return true;
         return false;
       });
     }
@@ -2009,7 +2019,9 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             filters.campId != 'all') {
                           WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (mounted) {
+                              final allowedIds = _resolveAllowedCampIds();
                               vm.updateFilters(filters.copyWith(campId: 'all'));
+                              vm.loadPatients('all', false, false, allowedIds);
                             }
                           });
                         }
@@ -2044,7 +2056,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           ],
                           onChanged: (val) {
                             final allowedIds = _resolveAllowedCampIds();
-                            vm.updateFilters(filters.copyWith(campId: val));
+                            vm.updateFilters(filters.copyWith(
+                              campId: val,
+                              clearDoctor: true,
+                              clearNurse: true,
+                            ));
                             final campScope = (val != null && val != 'all') ? val : null;
                             ref.read(masterLookupProvider.notifier).setCampScope(campScope);
                             if (val != null && val != 'all') {
@@ -2120,10 +2136,35 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final isNarrow = constraints.maxWidth < 450;
-                        final availableDistricts = NepalGeodata.districtsFor(
-                          filters.province == 'all' ? null : filters.province,
+                        final availableDistricts = List<String>.from(
+                          NepalGeodata.districtsFor(
+                            filters.province == 'all' ? null : filters.province,
+                          ),
                         );
-                        final currentDistrict = availableDistricts.contains(filters.district)
+                        final seenDistLower =
+                            availableDistricts.map((d) => d.toLowerCase()).toSet();
+                        final sourcePatients = patientState.rawPatients.isNotEmpty
+                            ? patientState.rawPatients
+                            : patientState.patients;
+                        for (final p in sourcePatients) {
+                          final d = p.district.trim();
+                          if (d.isEmpty) continue;
+                          if (filters.province != null &&
+                              filters.province != 'all' &&
+                              p.province.trim().isNotEmpty &&
+                              p.province.trim().toLowerCase() !=
+                                  filters.province!.toLowerCase()) {
+                            continue;
+                          }
+                          if (seenDistLower.add(d.toLowerCase())) {
+                            availableDistricts.add(d);
+                          }
+                        }
+                        availableDistricts.sort(
+                          (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
+                        );
+                        final currentDistrict = (filters.district != null &&
+                                availableDistricts.contains(filters.district))
                             ? filters.district
                             : null;
 
@@ -2155,7 +2196,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
 
                         final availablePalikas = NepalGeodata.palikasFor(
                           currentDistrict,
-                          extraPalikas: (patientState.rawPatients.isNotEmpty ? patientState.rawPatients : patientState.patients)
+                          extraPalikas: sourcePatients
+                              .where((p) =>
+                                  currentDistrict == null ||
+                                  p.district.trim().toLowerCase() ==
+                                      currentDistrict.toLowerCase())
                               .map((p) => p.municipality.trim())
                               .where((m) => m.isNotEmpty)
                               .toList(),
@@ -2313,26 +2358,29 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           },
                         );
 
-                        final maritalDropdown = DropdownButtonFormField<String>(
-                          key: const ValueKey('marital_status_dropdown'),
-                          initialValue: filters.maritalStatus ?? 'all',
-                          decoration: const InputDecoration(
-                            labelText: 'Marital Status (वैवाहिक स्थिति)',
-                            prefixIcon: Icon(Icons.favorite_outline, size: 18),
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            isDense: true,
+                        final maritalDropdown = KeyedSubtree(
+                          key: ValueKey('marital_status_wrap_${filters.maritalStatus ?? "all"}'),
+                          child: DropdownButtonFormField<String>(
+                            key: const ValueKey('marital_status_dropdown'),
+                            initialValue: filters.maritalStatus ?? 'all',
+                            decoration: const InputDecoration(
+                              labelText: 'Marital Status (वैवाहिक स्थिति)',
+                              prefixIcon: Icon(Icons.favorite_outline, size: 18),
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              isDense: true,
+                            ),
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(value: 'all', child: Text('All Marital Statuses (सबै)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'married', child: Text('Married (विवाहित)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'unmarried', child: Text('Unmarried (अविवाहित)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'widow', child: Text('Widow (एकल/विधवा)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'divorced', child: Text('Divorced (सम्बन्धविच्छेद)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'unspecified', child: Text('Unspecified / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
+                            ],
+                            onChanged: (val) => vm.updateFilters(filters.copyWith(maritalStatus: val)),
                           ),
-                          isExpanded: true,
-                          items: const [
-                            DropdownMenuItem(value: 'all', child: Text('All Marital Statuses (सबै)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'married', child: Text('Married (विवाहित)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'unmarried', child: Text('Unmarried (अविवाहित)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'widow', child: Text('Widow (एकल/विधवा)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'divorced', child: Text('Divorced (सम्बन्धविच्छेद)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'unspecified', child: Text('Unspecified / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
-                          ],
-                          onChanged: (val) => vm.updateFilters(filters.copyWith(maritalStatus: val)),
                         );
 
                         if (isNarrow) {
@@ -2402,24 +2450,27 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                       builder: (context, constraints) {
                         final isNarrow = constraints.maxWidth < 450;
 
-                        final intakeDropdown = DropdownButtonFormField<String>(
-                          key: const ValueKey('clinical_intake_dropdown'),
-                          initialValue: filters.clinicalIntake ?? 'all',
-                          decoration: const InputDecoration(
-                            labelText: 'Clinical Intake Status (क्लिनिकल अवस्था)',
-                            prefixIcon: Icon(Icons.how_to_reg_outlined, size: 18),
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            isDense: true,
+                        final intakeDropdown = KeyedSubtree(
+                          key: ValueKey('clinical_intake_wrap_${filters.clinicalIntake ?? "all"}'),
+                          child: DropdownButtonFormField<String>(
+                            key: const ValueKey('clinical_intake_dropdown'),
+                            initialValue: filters.clinicalIntake ?? 'all',
+                            decoration: const InputDecoration(
+                              labelText: 'Clinical Intake Status (क्लिनिकल अवस्था)',
+                              prefixIcon: Icon(Icons.how_to_reg_outlined, size: 18),
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              isDense: true,
+                            ),
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(value: 'all', child: Text('All Patients (सबै बिरामी)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'completed', child: Text('Intake Completed (जाँच सम्पन्न)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'pending', child: Text('Intake Pending (जाँच बाँकी)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'followup', child: Text('Follow-Up Visit (फलो-अप)', style: TextStyle(fontSize: 13))),
+                            ],
+                            onChanged: (val) => vm.updateFilters(filters.copyWith(clinicalIntake: val)),
                           ),
-                          isExpanded: true,
-                          items: const [
-                            DropdownMenuItem(value: 'all', child: Text('All Patients (सबै बिरामी)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'completed', child: Text('Intake Completed (जाँच सम्पन्न)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'pending', child: Text('Intake Pending (जाँच बाँकी)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'followup', child: Text('Follow-Up Visit (फलो-अप)', style: TextStyle(fontSize: 13))),
-                          ],
-                          onChanged: (val) => vm.updateFilters(filters.copyWith(clinicalIntake: val)),
                         );
 
                         final selectedDoc = filters.doctor == 'unassigned'
@@ -2564,28 +2615,31 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           ),
                         );
 
-                        final popStageDropdown = DropdownButtonFormField<String>(
-                          key: const ValueKey('pop_stage_dropdown'),
-                          initialValue: filters.popStage ?? 'all',
-                          decoration: const InputDecoration(
-                            labelText: 'POP Staging (आङ खस्ने अवस्था) · Highest',
-                            prefixIcon: Icon(Icons.straighten_outlined, size: 18),
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            isDense: true,
+                        final popStageDropdown = KeyedSubtree(
+                          key: ValueKey('pop_stage_wrap_${filters.popStage ?? "all"}'),
+                          child: DropdownButtonFormField<String>(
+                            key: const ValueKey('pop_stage_dropdown'),
+                            initialValue: filters.popStage ?? 'all',
+                            decoration: const InputDecoration(
+                              labelText: 'POP Staging (आङ खस्ने अवस्था) · Highest',
+                              prefixIcon: Icon(Icons.straighten_outlined, size: 18),
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              isDense: true,
+                            ),
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(value: 'all', child: Text('All Stages (सबै स्टेज)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '2+', child: Text('Stage >= 2 - Significant (गम्भीर २+)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '0', child: Text('Stage 0 - Normal (सामान्य)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '1', child: Text('Stage I - Mild (हल्का)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '2', child: Text('Stage II - Moderate (मध्यम)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '3', child: Text('Stage III - Severe (गम्भीर)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '4', child: Text('Stage IV - Complete Procidentia (पूर्ण खसेको)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'unrecorded', child: Text('Not Recorded / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
+                            ],
+                            onChanged: (val) => vm.updateFilters(filters.copyWith(popStage: val)),
                           ),
-                          isExpanded: true,
-                          items: const [
-                            DropdownMenuItem(value: 'all', child: Text('All Stages (सबै स्टेज)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: '2+', child: Text('Stage >= 2 - Significant (गम्भीर २+)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: '0', child: Text('Stage 0 - Normal (सामान्य)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: '1', child: Text('Stage I - Mild (हल्का)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: '2', child: Text('Stage II - Moderate (मध्यम)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: '3', child: Text('Stage III - Severe (गम्भीर)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: '4', child: Text('Stage IV - Complete Procidentia (पूर्ण खसेको)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'unrecorded', child: Text('Not Recorded / Blank (उल्लेख नभएको)', style: TextStyle(fontSize: 13))),
-                          ],
-                          onChanged: (val) => vm.updateFilters(filters.copyWith(popStage: val)),
                         );
 
                         if (isNarrow) {
@@ -2616,26 +2670,29 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                         final surgeryDoneVal = (filters.surgeryDone == 'yes' || filters.surgeryDone == 'no')
                             ? filters.surgeryDone!
                             : 'all';
-                        final surgeryDoneDropdown = DropdownButtonFormField<String>(
-                          key: const ValueKey('surgery_done_dropdown'),
-                          initialValue: surgeryDoneVal,
-                          decoration: const InputDecoration(
-                            labelText: 'Surgery Performed (शल्यक्रिया भएको)',
-                            prefixIcon: Icon(Icons.medical_services_outlined, size: 18),
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            isDense: true,
-                          ),
-                          isExpanded: true,
-                          items: const [
-                            DropdownMenuItem(value: 'all', child: Text('All / Any (सबै)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'yes', child: Text('Surgery Done (शल्यक्रिया भएको)', style: TextStyle(fontSize: 13))),
-                            DropdownMenuItem(value: 'no', child: Text('No Surgery (शल्यक्रिया नभएको)', style: TextStyle(fontSize: 13))),
-                          ],
-                          onChanged: (val) => vm.updateFilters(
-                            filters.copyWith(
-                              surgeryDone: val,
-                              clearSurgeryType: true,
+                        final surgeryDoneDropdown = KeyedSubtree(
+                          key: ValueKey('surgery_done_wrap_$surgeryDoneVal'),
+                          child: DropdownButtonFormField<String>(
+                            key: const ValueKey('surgery_done_dropdown'),
+                            initialValue: surgeryDoneVal,
+                            decoration: const InputDecoration(
+                              labelText: 'Surgery Performed (शल्यक्रिया भएको)',
+                              prefixIcon: Icon(Icons.medical_services_outlined, size: 18),
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              isDense: true,
+                            ),
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(value: 'all', child: Text('All / Any (सबै)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'yes', child: Text('Surgery Done (शल्यक्रिया भएको)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: 'no', child: Text('No Surgery (शल्यक्रिया नभएको)', style: TextStyle(fontSize: 13))),
+                            ],
+                            onChanged: (val) => vm.updateFilters(
+                              filters.copyWith(
+                                surgeryDone: val,
+                                clearSurgeryType: true,
+                              ),
                             ),
                           ),
                         );
@@ -2802,15 +2859,17 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           ),
                         );
 
+                        final safeTreatmentLevel =
+                            (filters.treatmentLevel == 'council_level' || filters.treatmentLevel == 'counseling')
+                                ? 'counseling'
+                                : ((filters.treatmentLevel == 'full_check_up' || filters.treatmentLevel == 'gyno_checkup')
+                                    ? 'gyno_checkup'
+                                    : (filters.treatmentLevel == 'unassigned'
+                                        ? 'unassigned'
+                                        : 'all'));
                         final consultationDropdown = DropdownButtonFormField<String>(
-                          key: ValueKey('treatment_level_dropdown_${filters.treatmentLevel}'),
-                          initialValue: (filters.treatmentLevel == 'council_level' || filters.treatmentLevel == 'counseling')
-                              ? 'counseling'
-                              : ((filters.treatmentLevel == 'full_check_up' || filters.treatmentLevel == 'gyno_checkup')
-                                  ? 'gyno_checkup'
-                                  : (filters.treatmentLevel == 'unassigned'
-                                      ? 'unassigned'
-                                      : (filters.treatmentLevel ?? 'all'))),
+                          key: ValueKey('treatment_level_dropdown_$safeTreatmentLevel'),
+                          initialValue: safeTreatmentLevel,
                           decoration: const InputDecoration(
                             labelText: 'Consultation (परामर्श)',
                             prefixIcon: Icon(Icons.medical_information_outlined, size: 18),
@@ -2873,7 +2932,8 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     String? campId,
     PatientListViewModel vm,
   ) {
-    final isSearching = _searchController.text.isNotEmpty;
+    final submittedQuery = ref.watch(patientListProvider).searchQuery.trim();
+    final isSearching = submittedQuery.isNotEmpty;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(32.0),
@@ -2918,7 +2978,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
             const SizedBox(height: 10),
             Text(
               isSearching
-                  ? 'No patient matched "${_searchController.text}".\nTry a different ID, name, or phone number.'
+                  ? 'No patient matched "$submittedQuery".\nTry a different ID, name, or phone number.'
                   : 'Start registering patients at this camp station\nusing the New Patient button.',
               textAlign: TextAlign.center,
               style: const TextStyle(
@@ -3135,6 +3195,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     try {
       patientCamp = campState.camps.firstWhere((c) => c.id == patient.campId);
     } catch (_) {}
+    final rowCamp = patientCamp ?? activeCamp;
     final listUser = ref.read(authStateProvider).currentUser;
     final isSuperAdminUser = listUser?.role == UserRole.superAdmin;
     final isCampPhysicallyClosed = patientCamp != null && patientCamp.status.isLocked;
@@ -3364,7 +3425,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
               final updated = await Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => PatientFollowUpFormView(patient: patient, camp: activeCamp),
+                  builder: (_) => PatientFollowUpFormView(patient: patient, camp: rowCamp),
                 ),
               );
               if (updated == true && mounted) {
@@ -3386,10 +3447,10 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         final proceed = await PatientFollowUpSlipModal.show(
           context,
           patient: patient,
-          camp: activeCamp,
-          organizationName: (activeCamp?.organizationName.isNotEmpty == true &&
-                  !AppConstants.isLegacyDefaultOrganization(activeCamp!.organizationName))
-              ? activeCamp.organizationName
+          camp: rowCamp,
+          organizationName: (rowCamp?.organizationName.isNotEmpty == true &&
+                  !AppConstants.isLegacyDefaultOrganization(rowCamp!.organizationName))
+              ? rowCamp.organizationName
               : ref.read(effectiveOrganizationProvider),
           showProceedButton: true,
         );
@@ -3509,18 +3570,23 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
             }
             break;
           case 'history':
-            _showClinicalHistoryPanel(context, patient, activeCamp);
+            _showClinicalHistoryPanel(context, patient, rowCamp);
             break;
           case 'pdf_summary':
-            final visit = await ref
-                .read(patientRepositoryProvider)
-                .getInitialClinicalVisit(patient.patientId, patientUuid: patient.id);
+            final repo = ref.read(patientRepositoryProvider);
+            final allVisits = await repo.getClinicalVisits(
+              patient.patientId,
+              patientUuid: patient.id,
+            );
+            final visit = allVisits.where((v) => !v.isFollowUp).firstOrNull ??
+                (allVisits.isNotEmpty ? allVisits.first : null);
             final auth = ref.read(authStateProvider).currentUser;
             final saved = await ref.read(reportingViewModelProvider.notifier).exportIndividualPatientPdf(
                   patient: patient,
                   visit: visit,
-                  camp: activeCamp,
-                  organizationName: activeCamp?.organizationName,
+                  allVisits: allVisits,
+                  camp: rowCamp,
+                  organizationName: rowCamp?.organizationName,
                   userId: auth?.id ?? 'usr-data-taker',
                   userName: auth?.name ?? 'Health Worker',
                   userRole: auth?.role.toDbString() ?? 'DATA_TAKER',
@@ -3535,7 +3601,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
             }
             break;
           case 'follow_up_slip':
-            await _downloadFollowUpSlip(context, patient, activeCamp);
+            await _downloadFollowUpSlip(context, patient, rowCamp);
             break;
           case 'nurse_seen':
             if (isCampLocked) {
@@ -3544,7 +3610,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
               );
               return;
             }
-            await _showNurseSeenQuickDialog(context, patient, activeCamp, vm);
+            await _showNurseSeenQuickDialog(context, patient, rowCamp, vm);
             break;
           case 'delete_patient':
             if (isCampLocked) {
@@ -3661,7 +3727,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _showClinicalHistoryPanel(context, patient, activeCamp),
+          onTap: () => _showClinicalHistoryPanel(context, patient, rowCamp),
           splashColor: AppTheme.primaryTeal.withValues(alpha: 0.05),
           child: Container(
             decoration: BoxDecoration(
@@ -3848,7 +3914,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     return Material(
       color: isEven ? Colors.white : const Color(0xFFFBFDFF),
       child: InkWell(
-        onTap: () => _showClinicalHistoryPanel(context, patient, activeCamp),
+        onTap: () => _showClinicalHistoryPanel(context, patient, rowCamp),
         hoverColor: const Color(0xFFF1F5F9).withValues(alpha: 0.6),
         splashColor: AppTheme.primaryTeal.withValues(alpha: 0.05),
         child: Container(
@@ -4519,7 +4585,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                         if (matchedPatient != null) {
                           Navigator.of(ctx).pop();
                           _searchController.text = matchedPatient!.patientId;
-                          vm.search(campId, matchedPatient!.patientId);
+                          vm.search(
+                            campId,
+                            matchedPatient!.patientId,
+                            allowedCampIds: _resolveAllowedCampIds(),
+                          );
                         }
                       },
                     ),
@@ -4639,12 +4709,15 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                                   ),
                                   onPressed: () {
                                     Navigator.of(ctx).pop();
+                                    final cState = ref.read(campStateProvider);
+                                    final pCamp = cState.camps
+                                            .where((c) => c.id == matchedPatient!.campId)
+                                            .firstOrNull ??
+                                        cState.activeCamp;
                                     PatientFollowUpSlipModal.show(
                                       context,
                                       patient: matchedPatient!,
-                                      camp: ref
-                                          .read(campStateProvider)
-                                          .activeCamp,
+                                      camp: pCamp,
                                       organizationName: ref.read(effectiveOrganizationProvider),
                                       showProceedButton: false,
                                     );
@@ -4754,7 +4827,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                   if (scanned.isNotEmpty) {
                     Navigator.of(ctx).pop();
                     _searchController.text = scanned;
-                    vm.search(campId, scanned);
+                    vm.search(
+                      campId,
+                      scanned,
+                      allowedCampIds: _resolveAllowedCampIds(),
+                    );
                   }
                 },
               ),

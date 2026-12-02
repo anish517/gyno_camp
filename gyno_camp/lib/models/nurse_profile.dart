@@ -41,9 +41,9 @@ class NurseProfile {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return const NurseProfile(name: '');
 
-    // Structured pattern: "... (NNC: 14256)" or "... [Reg 14256]"
+    // Structured pattern: "... (NNC: 14256)" or "... [Reg 14256]" or hyphenated/slashed NNCs
     final match = RegExp(
-      '^(.*?)\\s*[\\(\\[]\\s*${_regLabel.pattern}[:\\s#]*\\s*(\\w+)\\s*[\\)\\]]?\\s*\$',
+      '^(.*?)\\s*[\\(\\[]\\s*${_regLabel.pattern}[:\\s#]*\\s*([\\w\\/-]+)\\s*[\\)\\]]?\\s*\$',
       caseSensitive: false,
     ).firstMatch(trimmed);
 
@@ -54,9 +54,11 @@ class NurseProfile {
       );
     }
 
-    // Inline pattern without brackets: "Sita Sharma NNC 14256"
+    // Inline pattern without brackets: "Sita Sharma NNC 14256" or "Sita Sharma NNC-14256"
+    // Require a word boundary before label and at least one digit in the registration number
+    // so surnames like "Regmi" or "Reg-Karki" are never misparsed as NNC numbers.
     final inlineMatch = RegExp(
-      '^(.*?)\\s*[-–—:]*\\s*${_regLabel.pattern}[:\\s#]*\\s*(\\w+)\\s*\$',
+      '^(.*?)\\s*[-–—:]*\\s*\\b${_regLabel.pattern}[:\\s#-]*\\s*((?=[\\w\\/-]*\\d)[\\w\\/-]+)\\s*\$',
       caseSensitive: false,
     ).firstMatch(trimmed);
 
@@ -138,7 +140,19 @@ class NurseProfile {
         ? nurseB.canonicalNameKey
         : _canonicalizeName(_stripPrefix(b));
     if (keyA.isEmpty || keyB.isEmpty) return false;
-    if (keyA == keyB || keyA.contains(keyB) || keyB.contains(keyA)) {
+
+    bool tokensMatch(String x, String y) {
+      if (x == y) return true;
+      final tx = x.split(' ').where((t) => t.isNotEmpty).toList();
+      final ty = y.split(' ').where((t) => t.isNotEmpty).toList();
+      if (tx.isEmpty || ty.isEmpty) return false;
+      final shorter = tx.length <= ty.length ? tx : ty;
+      final longer = tx.length <= ty.length ? ty : tx;
+      // Exact whole-word token match so "Gita" never matches "Sangita"
+      return shorter.every((tok) => longer.contains(tok));
+    }
+
+    if (tokensMatch(keyA, keyB)) {
       if (nurseA.hasRegistration && nurseB.hasRegistration) {
         return nurseA.registrationNumber.toLowerCase() ==
             nurseB.registrationNumber.toLowerCase();

@@ -675,15 +675,6 @@ class SyncRepository implements ISyncRepository {
           patientMap['is_synced'] = 1;
           patientMap['synced_at'] = pullSyncIso;
 
-          // Preserve existing local treatment_level if incoming remote copy has null/empty
-          if (patientMap['treatment_level'] == null ||
-              (patientMap['treatment_level'] as String).trim().isEmpty) {
-            final localTl = existingPat?['treatment_level']?.toString().trim();
-            if (localTl != null && localTl.isNotEmpty) {
-              patientMap['treatment_level'] = localTl;
-            }
-          }
-
           if (incomingTokenTrimmed.isNotEmpty) {
             activeTokenIds.add(incomingTokenTrimmed.toLowerCase());
           }
@@ -717,15 +708,6 @@ class SyncRepository implements ISyncRepository {
 
           final visitMap = visit.toMap();
           visitMap['is_synced'] = 1;
-
-          // Preserve existing local treatment_level if incoming remote copy has null/empty
-          if (visitMap['treatment_level'] == null ||
-              (visitMap['treatment_level'] as String).trim().isEmpty) {
-            final localTl = existingVis?['treatment_level']?.toString().trim();
-            if (localTl != null && localTl.isNotEmpty) {
-              visitMap['treatment_level'] = localTl;
-            }
-          }
 
           batch.insert(
             DatabaseTables.tableClinicalVisits,

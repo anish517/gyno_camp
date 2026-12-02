@@ -62,6 +62,14 @@ class NepaliDateHelper {
     return normalizeNepalCalendarDate(parsed);
   }
 
+  /// Serializes a calendar date anchored at 12:00 Nepal Time (`06:15:00.000Z`)
+  /// so SQLite, PostgreSQL `TIMESTAMPTZ`, and cross-timezone sync pulls preserve
+  /// the exact calendar day without +1/-1 day shifts after 18:15 NPT.
+  static String formatCalendarDateForStorage(DateTime dt) {
+    final wall = normalizeNepalCalendarDate(dt);
+    return DateTime.utc(wall.year, wall.month, wall.day, 6, 15).toIso8601String();
+  }
+
   static NepaliDateTime toNepali(DateTime dt) {
     final wall = normalizeNepalCalendarDate(dt);
     final targetDate = DateTime(wall.year, wall.month, wall.day);

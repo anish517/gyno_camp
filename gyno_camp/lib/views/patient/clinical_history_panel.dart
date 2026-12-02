@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import '../../core/constants/clinical_constants.dart';
 import '../../core/services/file_download_helper.dart';
 import '../../core/services/nepali_localization_service.dart';
 import '../../core/services/pdf_report_service.dart';
@@ -964,10 +965,18 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
         const Text('Complete Station 1-6 or a Follow-Up Form to log visits.', style: TextStyle(fontSize: 13, color: Color(0xFFCBD5E1))),
       ]));
     }
+    int followUpCounter = 0;
+    final followUpNumbers = <int, int>{};
+    for (int idx = 0; idx < visits.length; idx++) {
+      if (visits[idx].isFollowUp) {
+        followUpCounter++;
+        followUpNumbers[idx] = followUpCounter;
+      }
+    }
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(isMobile ? 12 : 0, 14, 14, 24),
       itemCount: visits.length,
-      itemBuilder: (ctx, i) => _card(visits[i], i, fmt),
+      itemBuilder: (ctx, i) => _card(visits[i], followUpNumbers[i] ?? (i + 1), fmt),
     );
   }
 
@@ -1190,6 +1199,105 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                     ),
                   ),
                 ],
+                // 1a. Station 1 Anamnesis Complaints & Consultation Level (canonicalized — no duplicate alias chips)
+                () {
+                  const displayTitles = <String, String>{
+                    'prolapse': 'Something hanging out',
+                    'discharge': 'Discharge / Itching',
+                    'urine': 'Problems passing urine',
+                    'stool': 'Problems passing stool',
+                    'menstrual': 'Menstrual problem',
+                    'infertility': 'Infertility',
+                    'lower_abdomen_pain': 'Lower abdomen pain',
+                    'lower_back_pain': 'Lower back pain',
+                    'checkup': 'Checkup',
+                  };
+                  final byCanonical = <String, ({String title, String extras})>{};
+
+                  String formatExtras(Map m) {
+                    final dur = (m['duration']?.toString() ?? '').trim();
+                    final rem = (m['remarks']?.toString() ?? '').trim();
+                    final subParts = <String>[];
+                    final seenSub = <String>{};
+                    void addSub(dynamic raw) {
+                      if (raw == null) return;
+                      if (raw is List) {
+                        for (final x in raw) {
+                          addSub(x);
+                        }
+                        return;
+                      }
+                      for (final p in raw.toString().split(',')) {
+                        final s = p.trim();
+                        if (s.isNotEmpty && seenSub.add(s.toLowerCase())) {
+                          subParts.add(s);
+                        }
+                      }
+                    }
+
+                    addSub(m['subOption']);
+                    addSub(m['subOptions']);
+                    addSub(m['options']);
+                    return [
+                      if (dur.isNotEmpty) dur,
+                      if (subParts.isNotEmpty) subParts.join(', '),
+                      if (rem.isNotEmpty) rem,
+                    ].join(' • ');
+                  }
+
+                  final cc = v.anamnesisComplaints['clinicalComplaints'] ?? v.anamnesisComplaints['clinical_complaints'];
+                  if (cc is List) {
+                    for (final item in cc) {
+                      final s = item?.toString().trim() ?? '';
+                      if (s.isEmpty) continue;
+                      final canon = ClinicalConstants.canonicalComplaintKey(s).toLowerCase();
+                      final title = displayTitles[canon] ?? s.replaceAll('_', ' ');
+                      byCanonical.putIfAbsent(canon, () => (title: title, extras: ''));
+                    }
+                  }
+                  for (final entry in v.anamnesisComplaints.entries) {
+                    if (entry.value is! Map) continue;
+                    final m = entry.value as Map;
+                    final extras = formatExtras(m);
+                    final isAct = m['active'] == true || m['present'] == true || extras.isNotEmpty;
+                    if (!isAct) continue;
+                    final canon = ClinicalConstants.canonicalComplaintKey(entry.key).toLowerCase();
+                    final title = displayTitles[canon] ?? entry.key.replaceAll('_', ' ');
+                    final existing = byCanonical[canon];
+                    if (existing == null || (existing.extras.isEmpty && extras.isNotEmpty)) {
+                      byCanonical[canon] = (title: existing?.title ?? title, extras: extras);
+                    }
+                  }
+                  final displayChips = byCanonical.values
+                      .map((e) => e.extras.isNotEmpty ? '${e.title} (${e.extras})' : e.title)
+                      .toList();
+                  final tLevel = v.treatmentLevel?.trim() ?? '';
+                  if (displayChips.isEmpty && tLevel.isEmpty) return const SizedBox.shrink();
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (tLevel.isNotEmpty)
+                          _tb(
+                            'Consultation: ${tLevel == 'counseling' ? 'Counseling' : (tLevel == 'gyno_checkup' ? 'Gynocheckup' : tLevel)}',
+                            const Color(0xFF7C3AED),
+                          ),
+                        for (final c in displayChips)
+                          _tb('Complaint: $c', const Color(0xFF0F766E)),
+                      ],
+                    ),
+                  );
+                }(),
                 // 1. Obstetric History & Pelvic Floor Exam (Station 2)
                 if (v.deliveries != null || v.livingChildren != null || v.abortions != null || v.vulvaRemarks != null || v.cervixRemarks != null || v.vaginaRemarks != null || v.uterusRemarks != null || v.pelvicFloorTone != null || v.uterusInside != null) ...[
                   Container(
@@ -1289,7 +1397,7 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                           if (v.glucose != null) _vc('Glucose', '${v.glucose} mg/dL'),
                           if (v.urineTest?.isNotEmpty == true) _vc('Urine', v.urineTest!.toUpperCase()),
                           if (v.pregnancyTest?.isNotEmpty == true) _vc('Pregnancy', v.pregnancyTest!.toUpperCase()),
-                          _vc('ECG', v.ecgNotes?.isNotEmpty == true ? v.ecgNotes! : 'Not Done'),
+                          _vc('ECG', v.ecgNotes?.isNotEmpty == true ? v.ecgNotes! : 'Not Recorded'),
                         ],
                       ),
                     ],
@@ -1307,6 +1415,8 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                     const SizedBox(width: 4),
                     if (v.popAnteriorStage == null && v.popMiddleStage == null && v.popPosteriorStage == null && v.highestPopStage == null) ...[
                       _pb('', 'Not Recorded', isNormal: false),
+                    ] else if (v.popAnteriorStage == null && v.popMiddleStage == null && v.popPosteriorStage == null && v.highestPopStage != null) ...[
+                      _pb('Highest POP', 'St ${v.highestPopStage}', ip: v.highestPopStage == 2, ic: v.highestPopStage! >= 3, isNormal: v.highestPopStage == 0),
                     ] else if (v.popAnteriorStage == 0 && v.popMiddleStage == 0 && v.popPosteriorStage == 0) ...[
                       _pb('', 'Normal (No Prolapse)', isNormal: true),
                       _pb('Ant', 'St 0', isNormal: true),
@@ -1385,14 +1495,19 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                 ],
 
                 // Interventions: Pessary, Surgery, Referral, Counseling
-                if (v.pessarySize?.isNotEmpty == true || v.surgeryDone || v.surgicalReferral?.isNotEmpty == true || v.counseling.isNotEmpty) ...[
+                if (v.pessaryType?.trim().isNotEmpty == true || v.pessarySize?.trim().isNotEmpty == true || v.surgeryDone || v.surgicalReferral?.isNotEmpty == true || v.counseling.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
                     runSpacing: 5,
                     children: [
-                      if (v.pessarySize?.isNotEmpty == true)
-                        _tb('Pessary: ${v.pessaryType ?? "Ring"} Sz ${v.formattedPessarySize}', AppTheme.primaryTeal),
+                      if (v.pessaryType?.trim().isNotEmpty == true || v.pessarySize?.trim().isNotEmpty == true)
+                        _tb(
+                          v.pessarySize?.trim().isNotEmpty == true
+                              ? 'Pessary: ${v.pessaryType ?? "Ring"} Sz ${v.formattedPessarySize}'
+                              : 'Pessary: ${v.pessaryType ?? "Ring"}',
+                          AppTheme.primaryTeal,
+                        ),
                       if (v.surgeryDone)
                         _tb('Surgery: ${v.surgeryType ?? "Done"}', AppTheme.successGreen),
                       if (v.surgicalReferral?.isNotEmpty == true)
@@ -1447,6 +1562,29 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                         ],
                       ],
                     ),
+                  ),
+                ],
+                // 7. Examining Doctors & Attending Nurses
+                if (v.attendingDoctorNames.isNotEmpty ||
+                    (v.primaryDoctorName?.trim().isNotEmpty == true) ||
+                    v.attendingNurseNames.isNotEmpty ||
+                    (v.primaryNurseName?.trim().isNotEmpty == true)) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (v.attendingDoctorNames.isNotEmpty || (v.primaryDoctorName?.trim().isNotEmpty == true))
+                        _tb(
+                          'Doctor: ${v.attendingDoctorNames.isNotEmpty ? v.attendingDoctorNames.join(", ") : v.primaryDoctorName!}',
+                          AppTheme.brandPurple,
+                        ),
+                      if (v.attendingNurseNames.isNotEmpty || (v.primaryNurseName?.trim().isNotEmpty == true))
+                        _tb(
+                          'Nurse: ${v.attendingNurseNames.isNotEmpty ? v.attendingNurseNames.join(", ") : v.primaryNurseName!}',
+                          const Color(0xFF81005D),
+                        ),
+                    ],
                   ),
                 ],
               ],

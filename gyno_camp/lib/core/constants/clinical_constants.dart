@@ -24,6 +24,7 @@ class ClinicalConstants {
 
   // Blood Glucose (mg/dL)
   static const int minGlucoseWarning = 70;
+  static const int hyperglycemiaScreeningThreshold = 140;
   static const int maxGlucoseWarning = 200;
   static const int minGlucoseError = 30;
   static const int maxGlucoseError = 600;
@@ -151,7 +152,7 @@ class ClinicalConstants {
 
   // Menstrual Problem Subtypes (Yellow Form Page 1)
   static const List<String> menstrualProblemTypes = [
-    'dysmenorroea',
+    'dysmenorrhoea',
     'metrorrhagia',
     'menorrhagia',
     'postmenopausal bleeding',
@@ -308,16 +309,107 @@ class ClinicalConstants {
   }
 
   /// Combines formulary [medications] and [customMedication] without duplicates.
+  /// Splits comma/semicolon/newline-separated custom medications so multi-drug
+  /// OCR/manual "other medication" entries are counted and displayed individually.
   static List<String> combineUniqueMedications(
     List<String> medications,
     String? customMedication,
   ) {
     final result = <String>[...deduplicateFormularyMedications(medications, customMedication)];
+    final seen = result.map((m) => m.trim().toLowerCase()).toSet();
     final customClean = normalizeCustomMedication(customMedication);
     if (customClean != null) {
-      result.add(customClean);
+      for (final part in customClean.split(RegExp(r'[,;\n]+'))) {
+        final item = part.trim();
+        if (item.isEmpty) continue;
+        if (seen.add(item.toLowerCase())) {
+          result.add(item);
+        }
+      }
     }
     return result;
+  }
+
+  /// Safely strips outer and nested parenthetical annotations (e.g.
+  /// `'PID (तल्लो पेटको सुजन (PID))'` -> `'PID'`,
+  /// `'candid infection (कन्डिडा (ढुसी) संक्रमण)'` -> `'candid infection'`).
+  static String stripParentheses(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final buffer = StringBuffer();
+    int depth = 0;
+    for (int i = 0; i < trimmed.length; i++) {
+      final ch = trimmed[i];
+      if (ch == '(') {
+        depth++;
+      } else if (ch == ')') {
+        if (depth > 0) depth--;
+      } else if (depth == 0) {
+        buffer.write(ch);
+      }
+    }
+    return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Normalizes marital status synonyms from OCR/manual entry into canonical values
+  /// (`married`, `unmarried`, `widow`, `divorced`) or `''` if unspecified/blank.
+  static String normalizeMaritalStatus(String? raw) {
+    if (raw == null) return '';
+    final s = raw.trim().toLowerCase();
+    if (s.isEmpty || s == 'null' || s == 'n/a' || s == 'na' || s == 'unspecified' || s == 'unknown' || s == '-' || s == '—') {
+      return '';
+    }
+    if (s == 'unmarried' || s == 'single' || s == 'never married' || s.contains('अविवाहित')) {
+      return 'unmarried';
+    }
+    if (s == 'widow' || s == 'widowed' || s.contains('विधवा') || s.contains('एकल')) {
+      return 'widow';
+    }
+    if (s == 'divorced' || s == 'separated' || s.contains('विच्छेद')) {
+      return 'divorced';
+    }
+    if (s == 'married' || s.contains('विवाहित')) {
+      return 'married';
+    }
+    return s;
+  }
+
+  /// Normalizes surgical referral hospital strings from OCR/manual entry into
+  /// canonical values, rejecting placeholders like `'None'`/`'null'`/`'N/A'`.
+  static String? normalizeSurgicalReferral(String? raw) {
+    if (raw == null) return null;
+    final clean = raw.trim();
+    if (clean.isEmpty) return null;
+    final base = stripParentheses(clean).toLowerCase().replaceAll('.', '').trim();
+    if (base.isEmpty || base == 'none' || base == 'null' || base == 'n/a' || base == 'na' || base == 'nil' || base == 'no' || base == '-' || base == '—') {
+      return null;
+    }
+    if (base == 'model hosp' || base == 'model hospital') return 'Model Hospital';
+    if (base == 'scheer memorial' || base == 'scheer memorial hospital' || base.contains('scheer')) {
+      return 'Scheer Memorial Hospital';
+    }
+    if (base == 'loc government' ||
+        base == 'local government' ||
+        base == 'local government hospital' ||
+        base == 'loc government hospital' ||
+        base == 'local govt' ||
+        base == 'local govt hospital' ||
+        base == 'loc gov' ||
+        base == 'local gov') {
+      return 'Local Government Hospital';
+    }
+    return clean;
+  }
+
+  /// Normalizes Station 1 complaint sub-option spelling variants (e.g. `dysmenorroea` -> `dysmenorrhoea`).
+  static String normalizeComplaintSubOption(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return '';
+    final low = clean.toLowerCase();
+    if (low == 'dysmenorroea' || low == 'dysmenorrhoea' || low == 'dysmenorrhea') {
+      return 'dysmenorrhoea';
+    }
+    return clean;
   }
 
   /// Formats a ring pessary size consistently without duplicate `'mm'` suffixes.
@@ -396,11 +488,11 @@ class ClinicalConstants {
     } else if (lowerC.contains('infertility')) {
       aliases.addAll(['infertility']);
     } else if (lowerC.contains('abdomen') || lowerC.contains('abdominal') || lowerC.contains('pelvic heaviness')) {
-      aliases.addAll(['lower_abdomen_pain', 'lower abdomen pain', 'pain']);
+      aliases.addAll(['lower_abdomen_pain', 'lower abdomen pain']);
     } else if (lowerC.contains('back')) {
-      aliases.addAll(['lower_back_pain', 'lower back pain', 'pain']);
+      aliases.addAll(['lower_back_pain', 'lower back pain']);
     } else if (lowerC == 'pain') {
-      aliases.addAll(['pain', 'lower_abdomen_pain', 'lower_back_pain']);
+      aliases.addAll(['pain']);
     } else if (lowerC.contains('checkup')) {
       aliases.addAll(['checkup']);
     }

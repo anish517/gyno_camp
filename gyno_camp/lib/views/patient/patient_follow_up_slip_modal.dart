@@ -195,7 +195,7 @@ class _PatientFollowUpSlipModalState extends State<PatientFollowUpSlipModal> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '$venue, Ward ${patient.ward} • $district (Camp Code: $campCode)',
+                            '${[if (venue.trim().isNotEmpty) venue, if (patient.ward.trim().isNotEmpty) 'Ward ${patient.ward}'].join(', ')} • $district (Camp Code: $campCode)',
                             style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                           ),
                         ],
@@ -416,17 +416,31 @@ class _PatientFollowUpSlipModalState extends State<PatientFollowUpSlipModal> {
                   children: [
                     _buildInfoRow('Full Name (नाम):', patient.fullName, isBold: true, isNarrow: isNarrow),
                     const SizedBox(height: 6),
-                    _buildInfoRow('Age / Status (उमेर):', '${patient.age} years • ${patient.maritalStatus.toUpperCase()}', isNarrow: isNarrow),
+                    _buildInfoRow(
+                      'Age / Status (उमेर):',
+                      '${patient.age > 0 ? '${patient.age} years' : 'Age N/A'} • ${patient.maritalStatus.isNotEmpty ? patient.maritalStatus.toUpperCase() : '—'}',
+                      isNarrow: isNarrow,
+                    ),
                     const SizedBox(height: 6),
                     _buildInfoRow(
-                      '${patient.relationshipType ?? "Guardian"} (अभिभावक):',
+                      '${patient.guardianShortRoleLabel} (अभिभावक):',
                       patient.spouseOrFatherName?.isNotEmpty == true ? patient.spouseOrFatherName! : 'N/A',
                       isNarrow: isNarrow,
                     ),
                     const SizedBox(height: 6),
                     _buildInfoRow('Phone (फोन):', patient.mobile.isNotEmpty ? patient.mobile : 'None provided', isNarrow: isNarrow),
                     const SizedBox(height: 6),
-                    _buildInfoRow('Address (ठेगाना):', 'Ward ${patient.ward}, ${patient.municipality.isNotEmpty ? patient.municipality : district}', isNarrow: isNarrow),
+                    _buildInfoRow(
+                      'Address (ठेगाना):',
+                      [
+                        if (patient.ward.trim().isNotEmpty) 'Ward ${patient.ward}',
+                        if (patient.municipality.trim().isNotEmpty)
+                          patient.municipality
+                        else if (district.trim().isNotEmpty)
+                          district,
+                      ].join(', '),
+                      isNarrow: isNarrow,
+                    ),
                     if (patient.reasonsForVisit.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       const Divider(height: 1, color: Color(0xFFE2E8F0)),
@@ -486,15 +500,15 @@ class _PatientFollowUpSlipModalState extends State<PatientFollowUpSlipModal> {
                   children: [
                     _buildStationStep('Station 1: Registration & Intake', 'दर्ता र सहमति', isCompleted: true),
                     const Divider(height: 12, color: Color(0xFFF1F5F9)),
-                    _buildStationStep('Station 2: Physical & POP Exam', 'शारीरिक जाँच र आङ्ग खस्ने चरण', isCompleted: patient.hasClinicalVisit),
+                    _buildStationStep('Station 2: Physical & POP Exam', 'शारीरिक जाँच र आङ्ग खस्ने चरण', isCompleted: patient.hasStation2 ?? patient.hasClinicalVisit),
                     const Divider(height: 12, color: Color(0xFFF1F5F9)),
-                    _buildStationStep('Station 3: Vitals & Lab Testing', 'रक्तचाप, सुगर र ल्याब परीक्षण', isCompleted: patient.hasClinicalVisit),
+                    _buildStationStep('Station 3: Vitals & Lab Testing', 'रक्तचाप, सुगर र ल्याब परीक्षण', isCompleted: patient.hasStation3To6 ?? patient.hasClinicalVisit),
                     const Divider(height: 12, color: Color(0xFFF1F5F9)),
-                    _buildStationStep('Station 4: Doctor Assessment', 'चिकित्सक रोग निदान', isCompleted: patient.hasClinicalVisit),
+                    _buildStationStep('Station 4: Doctor Assessment', 'चिकित्सक रोग निदान', isCompleted: patient.hasStation3To6 ?? patient.hasClinicalVisit),
                     const Divider(height: 12, color: Color(0xFFF1F5F9)),
-                    _buildStationStep('Station 5: Treatment & Pharmacy', 'औषधि, पेसरी र परामर्श', isCompleted: patient.hasClinicalVisit),
+                    _buildStationStep('Station 5: Treatment & Pharmacy', 'औषधि, पेसरी र परामर्श', isCompleted: patient.hasStation3To6 ?? patient.hasClinicalVisit),
                     const Divider(height: 12, color: Color(0xFFF1F5F9)),
-                    _buildStationStep('Station 6: Discharge & Referral', 'अन्तिम सल्लाह र अस्पताल प्रेषण', isCompleted: patient.hasClinicalVisit),
+                    _buildStationStep('Station 6: Discharge & Referral', 'अन्तिम सल्लाह र अस्पताल प्रेषण', isCompleted: patient.hasStation3To6 ?? patient.hasClinicalVisit),
                   ],
                 ),
               ),

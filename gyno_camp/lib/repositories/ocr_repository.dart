@@ -17,6 +17,8 @@ import '../core/services/mlkit_ocr_service.dart';
 import '../core/services/ocr_form_service.dart';
 import '../core/services/scan_photo_storage_service.dart';
 import '../models/clinical_visit_model.dart';
+import '../models/doctor_profile.dart';
+import '../models/nurse_profile.dart';
 import '../models/ocr_scan_result_model.dart';
 import '../models/patient_model.dart';
 import 'audit_repository.dart';
@@ -572,22 +574,23 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final rawToken = (demo['patientId'] as String? ?? demo['patientTokenId'] as String? ?? '').trim();
 
     DateTime? resolvedQueueScanDate = fallbackScanDate;
-    if (resolvedQueueScanDate == null &&
-        archiveItemId != null &&
-        archiveItemId.trim().isNotEmpty) {
+    String? queueTenantId;
+    if (archiveItemId != null && archiveItemId.trim().isNotEmpty) {
       try {
         final db = await _databaseService.database;
         final qRows = await db.query(
           DatabaseTables.tableOfflineScanQueue,
-          columns: ['created_at'],
+          columns: ['created_at', 'tenant_id'],
           where: 'id = ?',
           whereArgs: [archiveItemId.trim()],
           limit: 1,
         );
         if (qRows.isNotEmpty) {
-          resolvedQueueScanDate = NepaliDateHelper.parseStoredCalendarDate(
+          resolvedQueueScanDate ??= NepaliDateHelper.parseStoredCalendarDate(
             qRows.first['created_at'],
           );
+          final qt = (qRows.first['tenant_id'] as String?)?.trim();
+          if (qt != null && qt.isNotEmpty) queueTenantId = qt;
         }
       } catch (_) {}
     }
@@ -632,107 +635,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       year: parsedIntake.year,
     );
 
-    // Resolve active camp location as fallback when Province / District / Palika / Ward were left blank on the paper form
-    String campProvince = '';
-    String campDistrict = '';
-    String campMunicipality = '';
-    String campWard = '';
-    try {
-      final db = await _databaseService.database;
-      final campRows = await db.query(
-        DatabaseTables.tableCamps,
-        columns: ['province', 'district', 'municipality', 'ward'],
-        where: 'id = ?',
-        whereArgs: [campId],
-        limit: 1,
-      );
-      if (campRows.isNotEmpty) {
-        campProvince = (campRows.first['province'] as String?)?.trim() ?? '';
-        campDistrict = (campRows.first['district'] as String?)?.trim() ?? '';
-        campMunicipality = (campRows.first['municipality'] as String?)?.trim() ?? '';
-        campWard = (campRows.first['ward'] as String?)?.trim() ?? '';
-      }
-    } catch (_) {}
-
-    final resolvedDistrict = () {
-      final d = (demo['district'] as String?)?.trim() ?? '';
-      return d.isNotEmpty ? d : campDistrict;
-    }();
-
-    final resolvedProvince = () {
-      final rawProv = (demo['province'] as String?)?.trim() ?? '';
-      if (rawProv.isNotEmpty &&
-          (resolvedDistrict.isEmpty ||
-              NepalGeodata.districtsFor(rawProv)
-                  .any((d) => d.toLowerCase() == resolvedDistrict.toLowerCase()))) {
-        return rawProv;
-      }
-      if (resolvedDistrict.isNotEmpty) {
-        return NepalGeodata.provinceOf(resolvedDistrict);
-      }
-      return rawProv.isNotEmpty ? rawProv : campProvince;
-    }();
-
-    final resolvedMunicipality = () {
-      final m = (demo['municipality'] as String?)?.trim() ?? '';
-      return m.isNotEmpty ? m : campMunicipality;
-    }();
-
-    final resolvedWard = () {
-      final w = (demo['ward'] as String?)?.trim() ?? '';
-      if (w.isNotEmpty) return w.padLeft(2, '0');
-      if (campWard.isNotEmpty) return campWard.padLeft(2, '0');
-      return '';
-    }();
-
-    final patient = PatientModel(
-      id: 'pat-${_uuid.v4()}',
-      patientId: normalizedPatientId, // Pre-assigned token or auto-generated sequentially by repository if empty
-      campId: campId,
-      campCode: campCode,
-      intakeDate: parsedIntake,
-      firstName: (demo['firstName'] as String? ?? '').trim(),
-      surname: (demo['surname'] as String? ?? '').trim(),
-      age: (demo['age'] as num?)?.toInt() ?? 0,
-      spouseOrFatherName: () {
-        final relName = (demo['relativeName'] as String? ?? '').trim();
-        final relSur = (demo['relativeSurname'] as String? ?? '').trim();
-        if (relName.isEmpty) return relSur.isNotEmpty ? relSur : null;
-        if (relSur.isNotEmpty && !relName.toLowerCase().contains(relSur.toLowerCase())) {
-          return '$relName $relSur';
-        }
-        return relName;
-      }(),
-      relationshipType: () {
-        final rt = (demo['relativeType'] as String?)?.trim();
-        return (rt != null && rt.isNotEmpty) ? rt : null;
-      }(),
-      mobile: (demo['mobile'] as String? ?? '').trim(),
-      // Contact fields — now parsed by OCR service and carried through to DB
-      contactPerson: demo['contactPerson'] as String?,
-      contactMobile: demo['contactMobile'] as String?,
-      // Marriage age — parsed from 'Age at Marriage' field on form
-      maritalAge: (demo['maritalAge'] as num?)?.toInt(),
-      province: resolvedProvince,
-      district: resolvedDistrict,
-      municipality: resolvedMunicipality,
-      ward: resolvedWard,
-      maritalStatus: (demo['maritalStatus'] as String? ?? '').trim(),
-      reasonsForVisit: List<String>.from(demo['reasonsForVisit'] as List? ?? const <String>[]),
-      consentTreatment: demo['consentTreatment'] as bool? ?? false,
-      consentStoreMedicalInfo: demo['consentStoreMedicalInfo'] as bool? ?? false,
-      treatmentLevel: PatientModel.normalizeTreatmentLevel(
-        verifiedScan.treatmentLevel ?? demo['treatmentLevel'] as String? ?? demo['levelOfTreatment'] as String?,
-      ),
-      createdAt: DateTime.now(),
-      createdByUserId: userId,
-      createdByDeviceId: deviceId,
-    );
-
-    // Save or Update Patient in SQLite:
-    // - Explicit Review & Correction Mode (existingPatientUuid supplied) updates that patient in-place,
-    //   while still rejecting edits that collide with a DIFFERENT patient's Token ID.
-    // - Fresh OCR scans reject already-registered Token IDs unless allowUpdateExistingByTokenId is true.
+    // Resolve existing patient FIRST (Review & Correction mode) so we preserve its campId/campCode/tenantId
     PatientModel? existingPatient;
     final cleanExistingUuid = existingPatientUuid?.trim() ?? '';
     if (cleanExistingUuid.isNotEmpty) {
@@ -772,6 +675,157 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       }
     }
 
+    final effectiveCampId = (existingPatient != null && existingPatient.campId.trim().isNotEmpty)
+        ? existingPatient.campId.trim()
+        : campId;
+    final effectiveCampCode = (existingPatient != null && existingPatient.campCode.trim().isNotEmpty)
+        ? existingPatient.campCode.trim()
+        : campCode;
+
+    // Resolve camp location, tenantId, and clinician roster for canonical matching
+    String campProvince = '';
+    String campDistrict = '';
+    String campMunicipality = '';
+    String campWard = '';
+    String? campTenantId;
+    List<DoctorProfile> campDoctorProfiles = const [];
+    List<NurseProfile> campNurseProfiles = const [];
+    try {
+      final db = await _databaseService.database;
+      final campRows = await db.query(
+        DatabaseTables.tableCamps,
+        columns: [
+          'province',
+          'district',
+          'municipality',
+          'ward',
+          'tenant_id',
+          'doctor_names',
+          'doctor_name',
+          'nurse_names',
+        ],
+        where: 'id = ?',
+        whereArgs: [effectiveCampId],
+        limit: 1,
+      );
+      if (campRows.isNotEmpty) {
+        final cr = campRows.first;
+        campProvince = (cr['province'] as String?)?.trim() ?? '';
+        campDistrict = (cr['district'] as String?)?.trim() ?? '';
+        campMunicipality = (cr['municipality'] as String?)?.trim() ?? '';
+        campWard = (cr['ward'] as String?)?.trim() ?? '';
+        final ct = (cr['tenant_id'] as String?)?.trim();
+        if (ct != null && ct.isNotEmpty) campTenantId = ct;
+        final rawDocs = (cr['doctor_names'] as String?)?.trim().isNotEmpty == true
+            ? (cr['doctor_names'] as String)
+            : ((cr['doctor_name'] as String?) ?? '');
+        if (rawDocs.trim().isNotEmpty) {
+          campDoctorProfiles = DoctorProfile.parseList(rawDocs);
+        }
+        final rawNurses = (cr['nurse_names'] as String?) ?? '';
+        if (rawNurses.trim().isNotEmpty) {
+          campNurseProfiles = NurseProfile.parseList(rawNurses);
+        }
+      }
+    } catch (_) {}
+
+    final effectiveTenantId = (existingPatient != null && existingPatient.tenantId.trim().isNotEmpty)
+        ? existingPatient.tenantId.trim()
+        : (queueTenantId ?? campTenantId ?? 'tenant_default');
+
+    final resolvedDistrict = () {
+      final d = (demo['district'] as String?)?.trim() ?? '';
+      return d.isNotEmpty ? d : campDistrict;
+    }();
+
+    final resolvedProvince = () {
+      final rawProv = (demo['province'] as String?)?.trim() ?? '';
+      if (rawProv.isNotEmpty &&
+          (resolvedDistrict.isEmpty ||
+              NepalGeodata.districtsFor(rawProv)
+                  .any((d) => d.toLowerCase() == resolvedDistrict.toLowerCase()))) {
+        return rawProv;
+      }
+      if (resolvedDistrict.isNotEmpty) {
+        final mapped = NepalGeodata.provinceOf(resolvedDistrict);
+        if (mapped.isNotEmpty) return mapped;
+      }
+      return rawProv.isNotEmpty ? rawProv : campProvince;
+    }();
+
+    final resolvedMunicipality = () {
+      final m = (demo['municipality'] as String?)?.trim() ?? '';
+      return m.isNotEmpty ? m : campMunicipality;
+    }();
+
+    final resolvedWard = () {
+      final w = (demo['ward'] as String?)?.trim() ?? '';
+      if (w.isNotEmpty) return w.padLeft(2, '0');
+      if (campWard.isNotEmpty) return campWard.padLeft(2, '0');
+      return '';
+    }();
+
+    bool? parseSafeBool(dynamic raw) {
+      if (raw == null) return null;
+      if (raw is bool) return raw;
+      if (raw is num) return raw != 0;
+      final s = raw.toString().trim().toLowerCase();
+      if (s == 'true' || s == 'yes' || s == '1') return true;
+      if (s == 'false' || s == 'no' || s == '0') return false;
+      return null;
+    }
+
+    final patient = PatientModel(
+      id: 'pat-${_uuid.v4()}',
+      patientId: normalizedPatientId, // Pre-assigned token or auto-generated sequentially by repository if empty
+      campId: effectiveCampId,
+      campCode: effectiveCampCode,
+      intakeDate: parsedIntake,
+      firstName: (demo['firstName'] as String? ?? '').trim(),
+      surname: (demo['surname'] as String? ?? '').trim(),
+      age: (demo['age'] as num?)?.toInt() ?? 0,
+      spouseOrFatherName: () {
+        final relName = (demo['relativeName'] as String? ?? '').trim();
+        final relSur = (demo['relativeSurname'] as String? ?? '').trim();
+        if (relName.isEmpty) return relSur.isNotEmpty ? relSur : null;
+        if (relSur.isNotEmpty && !relName.toLowerCase().contains(relSur.toLowerCase())) {
+          return '$relName $relSur';
+        }
+        return relName;
+      }(),
+      relationshipType: () {
+        final rt = (demo['relativeType'] as String?)?.trim();
+        return (rt != null && rt.isNotEmpty) ? rt : null;
+      }(),
+      mobile: (demo['mobile'] as String? ?? '').trim(),
+      // Contact fields — now parsed by OCR service and carried through to DB
+      contactPerson: demo['contactPerson'] as String?,
+      contactMobile: demo['contactMobile'] as String?,
+      // Marriage age — parsed from 'Age at Marriage' field on form
+      maritalAge: (demo['maritalAge'] as num?)?.toInt(),
+      province: resolvedProvince,
+      district: resolvedDistrict,
+      municipality: resolvedMunicipality,
+      ward: resolvedWard,
+      maritalStatus: ClinicalConstants.normalizeMaritalStatus(demo['maritalStatus'] as String?),
+      reasonsForVisit: List<String>.from(demo['reasonsForVisit'] as List? ?? const <String>[]),
+      // Preserve consent default (true) when unextracted/null on Page-2-only or faint scans;
+      // only record false when NO was explicitly marked.
+      consentTreatment: parseSafeBool(demo['consentTreatment']) ?? (existingPatient?.consentTreatment ?? true),
+      consentStoreMedicalInfo: parseSafeBool(demo['consentStoreMedicalInfo']) ?? (existingPatient?.consentStoreMedicalInfo ?? true),
+      treatmentLevel: PatientModel.normalizeTreatmentLevel(
+        verifiedScan.treatmentLevel ?? demo['treatmentLevel'] as String? ?? demo['levelOfTreatment'] as String?,
+      ),
+      createdAt: existingPatient?.createdAt ?? DateTime.now(),
+      createdByUserId: existingPatient?.createdByUserId.isNotEmpty == true
+          ? existingPatient!.createdByUserId
+          : userId,
+      createdByDeviceId: existingPatient?.createdByDeviceId.isNotEmpty == true
+          ? existingPatient!.createdByDeviceId
+          : deviceId,
+      tenantId: effectiveTenantId,
+    );
+
     final PatientRepository? concreteRepo =
         _patientRepository is PatientRepository ? _patientRepository : null;
 
@@ -780,7 +834,13 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       final updated = patient.copyWith(
         id: existingPatient.id,
         patientId: normalizedPatientId.isNotEmpty ? normalizedPatientId : existingPatient.patientId,
+        campId: existingPatient.campId,
+        campCode: existingPatient.campCode,
         createdAt: existingPatient.createdAt,
+        createdByUserId: existingPatient.createdByUserId,
+        createdByDeviceId: existingPatient.createdByDeviceId,
+        tenantId: existingPatient.tenantId,
+        clearTreatmentLevel: patient.treatmentLevel == null,
       );
       registeredPatient = concreteRepo != null
           ? await concreteRepo.updatePatient(
@@ -865,12 +925,12 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       final List<String> optionsList = [];
       if (rawSub is List) {
         for (final o in rawSub) {
-          final s = o?.toString().trim();
-          if (s != null && s.isNotEmpty && !optionsList.contains(s)) optionsList.add(s);
+          final s = ClinicalConstants.normalizeComplaintSubOption(o?.toString() ?? '');
+          if (s.isNotEmpty && !optionsList.contains(s)) optionsList.add(s);
         }
       } else if (rawSub is String && rawSub.trim().isNotEmpty) {
         for (final o in rawSub.split(',')) {
-          final s = o.trim();
+          final s = ClinicalConstants.normalizeComplaintSubOption(o);
           if (s.isNotEmpty && !optionsList.contains(s)) optionsList.add(s);
         }
       }
@@ -899,8 +959,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       syncedClinicalComplaints.add(c);
     }
 
-    // Only infer from complaintDetails for legacy payloads that omit clinicalComplaints altogether.
-    // Never resurrect unchecked complaints when an explicit clinicalComplaints list was supplied.
+    // Only fall back to complaintDetails when an explicit clinicalComplaints list was NOT provided.
+    // (When staff unchecks a complaint during Review & Correction, clinicalComplaints is authoritative
+    // and leftover complaintDetails entries must NEVER resurrect unchecked complaints.)
     if (!hasExplicitComplaintsList) {
       for (final entry in complaintDetails.entries) {
         if (entry.value is! Map) continue;
@@ -930,7 +991,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       final clean = rawMed.trim();
       if (clean.isEmpty) continue;
       final low = clean.toLowerCase();
-      if (defaultMedsLow.contains(low) || low == 'ring pessary') {
+      // Pessary is a device fitting (pessaryType/pessarySize), NEVER a dispensed medication.
+      if (low == 'ring pessary' || low == 'pessary') continue;
+      if (defaultMedsLow.contains(low)) {
         formularyMeds.add(clean);
       } else {
         nonDefaultMeds.add(clean);
@@ -938,25 +1001,115 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     }
 
     String resolvedVisitId = 'vis-${_uuid.v4()}';
+    ClinicalVisitModel? existingVisit;
     if (existingVisitId != null && existingVisitId.trim().isNotEmpty) {
       resolvedVisitId = existingVisitId.trim();
+      try {
+        final visits = await _patientRepository.getClinicalVisits(
+          registeredPatient.patientId,
+          patientUuid: registeredPatient.id,
+        );
+        existingVisit = visits.where((v) => v.id == resolvedVisitId).firstOrNull;
+      } catch (_) {}
     } else if (existingPatient != null) {
-      final initialVisit = await _patientRepository.getInitialClinicalVisit(
+      existingVisit = await _patientRepository.getInitialClinicalVisit(
         registeredPatient.patientId,
         patientUuid: registeredPatient.id,
       );
-      if (initialVisit != null && initialVisit.id.isNotEmpty) {
-        resolvedVisitId = initialVisit.id;
+      if (existingVisit != null && existingVisit.id.isNotEmpty) {
+        resolvedVisitId = existingVisit.id;
       }
     }
+
+    // Canonicalize doctors & nurses against camp roster when present (preserving clinician attribution
+    // even when blank-form printing toggles show_doctor_on_forms / show_nurse_on_forms are OFF).
+    List<String> canonicalizeDoctors(List<String> rawList, String? primary) {
+      final combined = <String>[
+        if (primary != null && primary.trim().isNotEmpty) primary.trim(),
+        ...rawList.map((e) => e.trim()).where((e) => e.isNotEmpty),
+      ];
+      final out = <String>[];
+      for (final raw in combined) {
+        final matchedRoster = campDoctorProfiles
+            .where((p) => DoctorProfile.namesMatch(p.toStorageString(), raw))
+            .firstOrNull;
+        final resolved = matchedRoster != null ? matchedRoster.toStorageString() : DoctorProfile.parse(raw).toStorageString();
+        if (resolved.isNotEmpty && !out.any((e) => DoctorProfile.namesMatch(e, resolved))) {
+          out.add(resolved);
+        }
+      }
+      return out;
+    }
+
+    List<String> canonicalizeNurses(List<String> rawList, String? primary) {
+      final combined = <String>[
+        if (primary != null && primary.trim().isNotEmpty) primary.trim(),
+        ...rawList.map((e) => e.trim()).where((e) => e.isNotEmpty),
+      ];
+      final out = <String>[];
+      for (final raw in combined) {
+        final matchedRoster = campNurseProfiles
+            .where((p) => NurseProfile.namesMatch(p.toStorageString(), raw))
+            .firstOrNull;
+        final resolved = matchedRoster != null ? matchedRoster.toStorageString() : NurseProfile.parse(raw).toStorageString();
+        if (resolved.isNotEmpty && !out.any((e) => NurseProfile.namesMatch(e, resolved))) {
+          out.add(resolved);
+        }
+      }
+      return out;
+    }
+
+    final resolvedAttendingDoctors = canonicalizeDoctors(
+      attendingDoctorNames.isNotEmpty ? attendingDoctorNames : verifiedScan.attendingDoctors,
+      primaryDoctorName ?? verifiedScan.examiningDoctor,
+    );
+    final resolvedPrimaryDoctor = resolvedAttendingDoctors.isNotEmpty ? resolvedAttendingDoctors.first : null;
+    final resolvedAttendingNurses = canonicalizeNurses(
+      attendingNurseNames.isNotEmpty ? attendingNurseNames : verifiedScan.attendingNurses,
+      primaryNurseName ?? verifiedScan.examiningNurse,
+    );
+    final resolvedPrimaryNurse = resolvedAttendingNurses.isNotEmpty ? resolvedAttendingNurses.first : null;
+
+    final computedHighestPop = () {
+      final explicit = ((pop['highestPopStage'] ?? pop['highestStage'] ?? pop['stage']) as num?)?.toInt();
+      if (explicit != null) return explicit;
+      return ClinicalVisitModel.computeHighestPopStageOrNull(
+        (pop['anteriorStage'] as num?)?.toInt(),
+        (pop['middleStage'] as num?)?.toInt(),
+        (pop['posteriorStage'] as num?)?.toInt(),
+      );
+    }();
+
+    final cleanFollowUpDest = verifiedScan.followUpDestination?.trim();
+    final String? normalizedFollowUpDest = (cleanFollowUpDest != null && cleanFollowUpDest.isNotEmpty)
+        ? cleanFollowUpDest
+        : null;
+    final lowFollowUpDest = normalizedFollowUpDest != null
+        ? ClinicalConstants.stripParentheses(normalizedFollowUpDest).toLowerCase()
+        : '';
+    final bool isExplicitNoFollowUp = lowFollowUpDest == 'no follow up needed' ||
+        lowFollowUpDest == 'none' ||
+        lowFollowUpDest == 'n/a' ||
+        lowFollowUpDest == 'na' ||
+        lowFollowUpDest == 'nil';
+    final bool resolvedFollowUpNeeded = verifiedScan.followUpNeeded ??
+        (isExplicitNoFollowUp
+            ? false
+            : (normalizedFollowUpDest != null));
+
+    final bool resolvedSurgeryDone =
+        verifiedScan.surgeryDone || parseSafeBool(pop['surgeryDone']) == true;
+    final String? resolvedSurgeryType = resolvedSurgeryDone
+        ? (verifiedScan.surgeryType ?? (pop['surgeryType'] as String?))
+        : null;
 
     final clinicalVisit = ClinicalVisitModel(
       id: resolvedVisitId,
       patientId: registeredPatient.patientId,
-      campId: campId,
+      campId: effectiveCampId,
       tenantId: registeredPatient.tenantId,
       visitDate: parsedVisit,
-      anamnesisDate: parseDateOrNull(verifiedScan.effectiveAnamnesisDate ?? verifiedScan.anamnesisDate ?? demo['anamnesisDate'] as String? ?? verifiedScan.intakeDate ?? demo['intakeDate'] as String? ?? demo['date'] as String?),
+      anamnesisDate: parseDateOrNull(verifiedScan.anamnesisDate ?? demo['anamnesisDate'] as String?),
       examDate: parseDateOrNull(verifiedScan.examDate),
       labTestDate: parseDateOrNull(verifiedScan.labTestDate),
       conclusionDate: parseDateOrNull(verifiedScan.conclusionDate),
@@ -966,7 +1119,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       livingChildren: (obs['livingChildren'] as num?)?.toInt(),
       abortions: (obs['abortions'] as num?)?.toInt(),
       anamnesisComplaints: anamnesisMap,
-      uterusInside: pop['uterusInside'] as bool?,
+      uterusInside: parseSafeBool(pop['uterusInside']),
       pelvicFloorTone: () {
         final t = (pop['pelvicFloorTone'] as String?)?.trim().toLowerCase();
         return (t != null && t.isNotEmpty && t != 'null') ? t : null;
@@ -990,15 +1143,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       popAnteriorStage: (pop['anteriorStage'] as num?)?.toInt(),
       popMiddleStage: (pop['middleStage'] as num?)?.toInt(),
       popPosteriorStage: (pop['posteriorStage'] as num?)?.toInt(),
-      highestPopStage: () {
-        final explicit = ((pop['highestPopStage'] ?? pop['highestStage'] ?? pop['stage']) as num?)?.toInt();
-        if (explicit != null) return explicit;
-        return ClinicalVisitModel.computeHighestPopStageOrNull(
-          (pop['anteriorStage'] as num?)?.toInt(),
-          (pop['middleStage'] as num?)?.toInt(),
-          (pop['posteriorStage'] as num?)?.toInt(),
-        );
-      }(),
+      highestPopStage: computedHighestPop,
       systolicBp: () {
         final v = (vitals['systolicBp'] as num?)?.toInt();
         return (v != null && v > 0) ? v : null;
@@ -1030,71 +1175,85 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       ecgNotes: () {
         final rawEcg = (vitals['ecg'] as String?)?.trim();
         final rawNotes = (vitals['ecgNotes'] as String?)?.trim();
-        if (rawNotes != null && rawNotes.isNotEmpty) {
-          if (rawEcg != null && rawEcg.isNotEmpty && !rawNotes.toLowerCase().contains(rawEcg.toLowerCase())) {
-            return '$rawEcg: $rawNotes';
+        if (rawNotes != null && rawNotes.isNotEmpty && rawNotes.toLowerCase() != 'null') {
+          if (rawEcg != null && rawEcg.isNotEmpty && rawEcg.toLowerCase() != 'null') {
+            final lowNotes = rawNotes.toLowerCase();
+            final lowEcg = rawEcg.toLowerCase();
+            if (lowNotes == lowEcg || lowNotes.startsWith('$lowEcg:')) {
+              return rawNotes;
+            }
+            // Strip any stale leading ECG status label before prepending the updated ECG status
+            final strippedNotes = rawNotes.replaceFirst(
+              RegExp(r'^(?:Normal Sinus|Abnormal|Not Done)\s*:?\s*', caseSensitive: false),
+              '',
+            ).trim();
+            return strippedNotes.isNotEmpty ? '$rawEcg: $strippedNotes' : rawEcg;
           }
           return rawNotes;
         }
-        return (rawEcg != null && rawEcg.isNotEmpty) ? rawEcg : null;
+        return (rawEcg != null && rawEcg.isNotEmpty && rawEcg.toLowerCase() != 'null') ? rawEcg : null;
       }(),
       diagnoses: verifiedScan.diagnoses,
       counseling: verifiedScan.counseling,
       medications: formularyMeds,
       customMedication: nonDefaultMeds.isNotEmpty ? nonDefaultMeds.join(', ') : null,
       pessaryType: verifiedScan.pessaryType ??
-          ((verifiedScan.ringPessary || pop['ringPessary'] == true)
+          ((verifiedScan.ringPessary || parseSafeBool(pop['ringPessary']) == true)
               ? (pop['pessaryType'] as String? ?? 'ring')
               : null),
       pessarySize: verifiedScan.ringPessarySize != null
           ? '${verifiedScan.ringPessarySize}mm'
           : (pop['ringPessarySize'] != null ? '${pop['ringPessarySize']}mm' : null),
-      surgeryDone: verifiedScan.surgeryDone || pop['surgeryDone'] == true,
-      surgeryType: verifiedScan.surgeryType ?? pop['surgeryType'] as String?,
-      surgicalReferral: verifiedScan.surgicalReferral,
-      followUpNeeded: (verifiedScan.followUpDestination != null &&
-              verifiedScan.followUpDestination!.trim().toLowerCase() != 'no follow up needed') ||
-          (pop['highestPopStage'] as int? ?? 0) >= 2,
-      followUpDestination: verifiedScan.followUpDestination,
+      surgeryDone: resolvedSurgeryDone,
+      surgeryType: resolvedSurgeryType,
+      surgicalReferral: ClinicalConstants.normalizeSurgicalReferral(verifiedScan.surgicalReferral),
+      followUpNeeded: resolvedFollowUpNeeded,
+      followUpDestination: normalizedFollowUpDest,
       outtakeNotes: verifiedScan.clinicalNotes,
-      primaryDoctorName: primaryDoctorName ?? verifiedScan.examiningDoctor,
-      attendingDoctorNames: attendingDoctorNames.isNotEmpty
-          ? attendingDoctorNames
-          : (verifiedScan.attendingDoctors.isNotEmpty
-              ? verifiedScan.attendingDoctors
-              : ((primaryDoctorName ?? verifiedScan.examiningDoctor) != null
-                  ? [(primaryDoctorName ?? verifiedScan.examiningDoctor)!]
-                  : const [])),
-      primaryNurseName: primaryNurseName ?? verifiedScan.examiningNurse,
-      attendingNurseNames: attendingNurseNames.isNotEmpty
-          ? attendingNurseNames
-          : (verifiedScan.attendingNurses.isNotEmpty
-              ? verifiedScan.attendingNurses
-              : ((primaryNurseName ?? verifiedScan.examiningNurse) != null
-                  ? [(primaryNurseName ?? verifiedScan.examiningNurse)!]
-                  : const [])),
+      isFollowUp: existingVisit?.isFollowUp ?? false,
+      followUpNotes: existingVisit?.followUpNotes,
+      primaryDoctorName: resolvedPrimaryDoctor,
+      attendingDoctorNames: resolvedAttendingDoctors,
+      primaryNurseName: resolvedPrimaryNurse,
+      attendingNurseNames: resolvedAttendingNurses,
       treatmentLevel: PatientModel.normalizeTreatmentLevel(
         verifiedScan.treatmentLevel ?? demo['treatmentLevel'] as String? ?? demo['levelOfTreatment'] as String?,
       ),
-      createdAt: DateTime.now(),
-      createdByUserId: userId,
+      createdAt: existingVisit?.createdAt ?? DateTime.now(),
+      createdByUserId: existingVisit?.createdByUserId.isNotEmpty == true
+          ? existingVisit!.createdByUserId
+          : userId,
     );
 
-    // Save Clinical Visit in SQLite (deferring server push until both rows exist locally)
-    final savedVisit = concreteRepo != null
-        ? await concreteRepo.saveClinicalVisit(
-            clinicalVisit,
-            createdByUserId: userId,
-            deviceId: deviceId,
-            pushToServer: false,
-          )
-        : await _patientRepository.saveClinicalVisit(
-            clinicalVisit,
-            createdByUserId: userId,
-            deviceId: deviceId,
-          );
+    // Only persist a clinical_visits row when the scan actually contains Station 1–6 clinical
+    // data (or updates an existing visit). Pure Page-1 Registration-only scans must NOT insert
+    // empty clinical_visits rows that falsely mark unexamined patients as CLINICAL COMPLETED.
+    final bool shouldSaveVisit = existingVisit != null ||
+        clinicalVisit.hasAnyClinicalData ||
+        clinicalVisit.anamnesisDate != null ||
+        clinicalVisit.examDate != null ||
+        clinicalVisit.labTestDate != null ||
+        clinicalVisit.conclusionDate != null ||
+        clinicalVisit.treatmentDate != null ||
+        clinicalVisit.outtakeDate != null;
 
-    // Push patient + clinical visit together in one central sync payload
+    ClinicalVisitModel? savedVisit;
+    if (shouldSaveVisit) {
+      savedVisit = concreteRepo != null
+          ? await concreteRepo.saveClinicalVisit(
+              clinicalVisit,
+              createdByUserId: userId,
+              deviceId: deviceId,
+              pushToServer: false,
+            )
+          : await _patientRepository.saveClinicalVisit(
+              clinicalVisit,
+              createdByUserId: userId,
+              deviceId: deviceId,
+            );
+    }
+
+    // Push patient (+ clinical visit if saved) together in one central sync payload
     if (concreteRepo != null) {
       unawaited(
         concreteRepo.pushPatientAndVisitToServer(
@@ -1113,8 +1272,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         verifiedScan: verifiedScan,
         registeredPatient: registeredPatient,
         savedVisit: savedVisit,
-        campId: campId,
-        campCode: campCode,
+        campId: effectiveCampId,
+        campCode: effectiveCampCode,
         userId: userId,
         userName: userName,
         userRole: userRole,
@@ -1383,7 +1542,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     String? archiveItemId,
     required OcrScanResultModel verifiedScan,
     required PatientModel registeredPatient,
-    required ClinicalVisitModel savedVisit,
+    ClinicalVisitModel? savedVisit,
     required String campId,
     required String campCode,
     required String userId,
@@ -1439,7 +1598,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         'committed_patient_uuid': registeredPatient.id,
         'committed_patient_id': registeredPatient.patientId,
         'committed_patient_name': registeredPatient.fullName,
-        'committed_visit_id': savedVisit.id,
+        'committed_visit_id': savedVisit?.id,
         'patient_token_hint': registeredPatient.patientId,
         'extracted_json': extractedJsonStr,
         'updated_at': nowIso,
@@ -1501,14 +1660,14 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       page2ImagePath: p2StoredPath,
       patientTokenHint: registeredPatient.patientId,
       intakeDateHint: verifiedScan.intakeDate,
-      examiningNurseHint: savedVisit.primaryNurseName,
-      examiningDoctorHint: savedVisit.primaryDoctorName,
+      examiningNurseHint: savedVisit?.primaryNurseName,
+      examiningDoctorHint: savedVisit?.primaryDoctorName,
       status: 'completed',
       reviewStatus: reviewStatus,
       committedPatientUuid: registeredPatient.id,
       committedPatientId: registeredPatient.patientId,
       committedPatientName: registeredPatient.fullName,
-      committedVisitId: savedVisit.id,
+      committedVisitId: savedVisit?.id,
       extractedJson: extractedJsonStr,
       createdByUserId: userId,
       createdByUserName: userName,

@@ -68,6 +68,23 @@ class NepaliLocalizationService {
     return englishTerm;
   }
 
+  /// Formats a clinical term with Nepali translation without duplicating English
+  /// when [translate] already embeds `(English)` or returns the original term unchanged.
+  static String formatBilingualLabel(String englishTerm) {
+    final clean = englishTerm.trim();
+    if (clean.isEmpty) return '';
+    final translated = translate(clean);
+    if (translated.toLowerCase() == clean.toLowerCase()) return clean;
+    final parenMatch = RegExp(
+      '\\(${RegExp.escape(clean)}\\)',
+      caseSensitive: false,
+    );
+    if (parenMatch.hasMatch(translated)) {
+      return translated.replaceFirst(parenMatch, '($clean)');
+    }
+    return '$translated ($clean)';
+  }
+
   /// Formats date showing both Bikram Sambat (BS) and Gregorian (AD) accurately using nepali_utils
   static String formatDualCalendarDate(DateTime date, {bool bsFirst = true}) {
     try {
@@ -77,8 +94,10 @@ class NepaliLocalizationService {
         np = NepaliDateTime(date.year, date.month, date.day);
         ad = NepaliDateHelper.toEnglish(np);
       } else {
-        ad = date;
-        np = NepaliDateHelper.toNepali(date);
+        // Normalize UTC timestamps to Nepal Standard Time (+05:45) before extracting
+        // BOTH AD and BS calendar days so evening UTC timestamps never diverge by 1 day.
+        ad = NepaliDateHelper.normalizeNepalCalendarDate(date);
+        np = NepaliDateHelper.toNepali(ad);
       }
       final bsStr = '${np.year}-${np.month.toString().padLeft(2, '0')}-${np.day.toString().padLeft(2, '0')} BS';
       final adStr = '${ad.year}-${ad.month.toString().padLeft(2, '0')}-${ad.day.toString().padLeft(2, '0')} AD';
@@ -112,8 +131,8 @@ class NepaliLocalizationService {
         np = NepaliDateTime(date.year, date.month, date.day);
         ad = NepaliDateHelper.toEnglish(np);
       } else {
-        ad = date;
-        np = NepaliDateHelper.toNepali(date);
+        ad = NepaliDateHelper.normalizeNepalCalendarDate(date);
+        np = NepaliDateHelper.toNepali(ad);
       }
       final monthName = (np.month >= 1 && np.month <= 12)
           ? NepaliDateHelper.nepaliMonthPureEn[np.month - 1]

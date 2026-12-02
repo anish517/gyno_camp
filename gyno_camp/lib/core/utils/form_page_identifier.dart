@@ -439,12 +439,9 @@ class FormPageIdentity {
       return true;
     }
 
-    // Pre-printed / handwritten 5-digit token (only if page was recognized as P1 or P2)
-    if ((scan.detectedPage == 1 || scan.detectedPage == 2) &&
-        extractFormNumber(scan) != null) {
-      return true;
-    }
-
+    // Do NOT treat a pre-printed form token alone (with zero handwritten/ticked data)
+    // as meaningful extracted clinical content — prevents blank pre-numbered forms
+    // from auto-committing empty ghost patients during bulk sync.
     return false;
   }
 
@@ -548,7 +545,7 @@ class FormPageIdentity {
       if (norm.isNotEmpty) formNumber = norm;
     } else {
       final tokMatch = RegExp(
-        r'TOKEN\s*[:#\-]?\s*([0-9][0-9\s]{3,8}[0-9])',
+        r'(?:PATIENT\s*ID|TOKEN(?:\s*NO\.?|\s*ID)?)\s*[:#\-]?\s*([0-9][0-9\s]{3,8}[0-9])',
       ).firstMatch(upper);
       if (tokMatch != null) {
         final digitsOnly = tokMatch.group(1)!.replaceAll(RegExp(r'\D'), '');

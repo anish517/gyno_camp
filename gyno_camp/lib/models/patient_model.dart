@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../core/constants/clinical_constants.dart';
 import '../core/utils/nepali_date_helper.dart';
+import 'doctor_profile.dart';
 import 'nurse_profile.dart';
 
 class PatientModel {
@@ -317,6 +318,7 @@ class PatientModel {
     String? treatmentLevel,
     List<String>? clinicalComplaints,
     bool clearTreatmentLevel = false,
+    bool clearMaritalAge = false,
   }) {
     return PatientModel(
       id: id ?? this.id,
@@ -337,7 +339,7 @@ class PatientModel {
       contactPerson: contactPerson ?? this.contactPerson,
       contactMobile: contactMobile ?? this.contactMobile,
       maritalStatus: maritalStatus ?? this.maritalStatus,
-      maritalAge: maritalAge ?? this.maritalAge,
+      maritalAge: clearMaritalAge ? null : (maritalAge ?? this.maritalAge),
       reasonsForVisit: reasonsForVisit ?? this.reasonsForVisit,
       consentTreatment: consentTreatment ?? this.consentTreatment,
       consentStoreMedicalInfo: consentStoreMedicalInfo ?? this.consentStoreMedicalInfo,
@@ -510,8 +512,13 @@ class PatientModel {
     // 2. Pure numeric input (e.g., '42', '00042', '100000') -> 5-digit zero-padded string
     final digitsOnly = upper.replaceAll(RegExp(r'[^0-9]'), '');
     if (upper == digitsOnly && digitsOnly.isNotEmpty) {
-      // Guard against 10-digit mobile phone numbers (97xxxxxxxx / 98xxxxxxxx)
-      if (digitsOnly.length == 10 && (digitsOnly.startsWith('97') || digitsOnly.startsWith('98'))) {
+      // Guard against 10-digit Nepali mobile phone numbers (96xxxxxxxx / 97xxxxxxxx / 98xxxxxxxx)
+      if (digitsOnly.length == 10 &&
+          (digitsOnly.startsWith('96') || digitsOnly.startsWith('97') || digitsOnly.startsWith('98'))) {
+        return '';
+      }
+      // Reject garbled 9+ digit numbers that aren't valid 5-8 digit patient token sequences
+      if (digitsOnly.length > 8) {
         return '';
       }
       if (digitsOnly.length <= 8) {
@@ -543,13 +550,41 @@ class PatientModel {
     return upper;
   }
 
+  static String _encodeListColumn(List<String> items) {
+    final cleaned = items.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (cleaned.isEmpty) return '';
+    if (cleaned.any((e) => e.contains(',') || e.startsWith('['))) {
+      return jsonEncode(cleaned);
+    }
+    return cleaned.join(',');
+  }
+
+  static List<String> _decodeListColumn(dynamic raw, {List<String> Function(String)? splitter}) {
+    if (raw == null) return [];
+    if (raw is List) {
+      return raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+    }
+    final str = raw.toString().trim();
+    if (str.isEmpty) return [];
+    if (str.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(str);
+        if (decoded is List) {
+          return decoded.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+        }
+      } catch (_) {}
+    }
+    final parts = splitter != null ? splitter(str) : str.split(',');
+    return parts.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'id': id,
       'patient_id': patientId,
       'camp_id': campId,
       'camp_code': campCode,
-      'intake_date': intakeDate.toIso8601String(),
+      'intake_date': NepaliDateHelper.formatCalendarDateForStorage(intakeDate),
       'first_name': firstName,
       'surname': surname,
       'age': age,
@@ -564,7 +599,7 @@ class PatientModel {
       'contact_mobile': contactMobile,
       'marital_status': maritalStatus,
       'marital_age': maritalAge,
-      'reasons_for_visit': reasonsForVisit.join(','),
+      'reasons_for_visit': _encodeListColumn(reasonsForVisit),
       'consent_treatment': consentTreatment ? 1 : 0,
       'consent_store_medical_info': consentStoreMedicalInfo ? 1 : 0,
       'treatment_level': normalizeTreatmentLevel(treatmentLevel),
@@ -599,9 +634,7 @@ class PatientModel {
       contactMobile: map['contact_mobile'] as String?,
       maritalStatus: map['marital_status'] as String? ?? '',
       maritalAge: map['marital_age'] as int?,
-      reasonsForVisit: map['reasons_for_visit'] != null && (map['reasons_for_visit'] as String).isNotEmpty
-          ? (map['reasons_for_visit'] as String).split(',')
-          : [],
+      reasonsForVisit: _decodeListColumn(map['reasons_for_visit']),
       consentTreatment: (map['consent_treatment'] is int)
           ? (map['consent_treatment'] as int) == 1
           : (map['consent_treatment'] as bool? ?? true),
@@ -643,14 +676,24 @@ class PatientModel {
           : const [],
       surgeryDone: map['surgery_done'] != null ? (map['surgery_done'] == 1 || map['surgery_done'] == true) : null,
       surgeryType: map['surgery_type'] as String?,
-      primaryDoctorName: map['primary_doctor_name'] as String?,
-      attendingDoctorNames: map['attending_doctor_names'] != null && (map['attending_doctor_names'] as String).isNotEmpty
-          ? (map['attending_doctor_names'] as String).split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
-          : (map['primary_doctor_name'] != null && (map['primary_doctor_name'] as String).isNotEmpty ? [(map['primary_doctor_name'] as String).trim()] : const []),
-      primaryNurseName: map['primary_nurse_name'] as String?,
-      attendingNurseNames: map['attending_nurse_names'] != null && (map['attending_nurse_names'] as String).isNotEmpty
-          ? NurseProfile.splitList(map['attending_nurse_names'] as String).map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
-          : (map['primary_nurse_name'] != null && (map['primary_nurse_name'] as String).isNotEmpty ? [(map['primary_nurse_name'] as String).trim()] : const []),
+      primaryDoctorName: (map['primary_doctor_name'] as String?)?.trim().isNotEmpty == true
+          ? (map['primary_doctor_name'] as String).trim()
+          : null,
+      attendingDoctorNames: () {
+        final list = _decodeListColumn(map['attending_doctor_names'], splitter: DoctorProfile.splitList);
+        if (list.isNotEmpty) return list;
+        final prim = (map['primary_doctor_name'] as String?)?.trim() ?? '';
+        return prim.isNotEmpty ? [prim] : const <String>[];
+      }(),
+      primaryNurseName: (map['primary_nurse_name'] as String?)?.trim().isNotEmpty == true
+          ? (map['primary_nurse_name'] as String).trim()
+          : null,
+      attendingNurseNames: () {
+        final list = _decodeListColumn(map['attending_nurse_names'], splitter: NurseProfile.splitList);
+        if (list.isNotEmpty) return list;
+        final prim = (map['primary_nurse_name'] as String?)?.trim() ?? '';
+        return prim.isNotEmpty ? [prim] : const <String>[];
+      }(),
       medications: map['medications'] != null
           ? (map['medications'] is String
               ? (() {

@@ -1,10 +1,125 @@
 import 'package:excel/excel.dart';
 import 'package:intl/intl.dart';
+import '../constants/clinical_constants.dart';
 import '../../models/camp_report_summary_model.dart';
 import '../../models/clinical_visit_model.dart';
 import '../../models/nurse_profile.dart';
+import '../utils/nepali_date_helper.dart';
+import 'report_aggregation_service.dart';
 
 class ExcelReportService {
+  /// Neutralizes Excel formula injection (cells starting with =, +, -, @, tab, CR)
+  /// while leaving legitimate international phone numbers like `+977-9841000000` intact.
+  static TextCellValue _safeText(String? raw) {
+    final s = (raw ?? '').trim();
+    if (s.isEmpty) return TextCellValue('');
+    final first = s[0];
+    if (first == '+' && RegExp(r'^\+\d[\d\s\-()]{6,}$').hasMatch(s)) {
+      return TextCellValue(s);
+    }
+    if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+      return TextCellValue("'$s");
+    }
+    return TextCellValue(s);
+  }
+
+  static String _formatDualDate(DateTime dt, DateFormat adFmt) {
+    final bs = NepaliDateHelper.formatBsDate(dt);
+    return '$bs BS (${adFmt.format(dt)} AD)';
+  }
+
+  static String _extractStation1Complaints(ClinicalVisitModel? visit) {
+    if (visit == null || visit.anamnesisComplaints.isEmpty) return 'None';
+    const metaKeys = {
+      'clinicalcomplaints',
+      'clinical_complaints',
+      'complaintsduration',
+      'complaints_duration',
+      'reasons',
+      'new_issues',
+      'newissues',
+      'visitreasons',
+    };
+    const displayTitles = <String, String>{
+      'prolapse': 'Something hanging out',
+      'discharge': 'Discharge / Itching',
+      'urine': 'Problems passing urine',
+      'stool': 'Problems passing stool',
+      'menstrual': 'Menstrual problem',
+      'infertility': 'Infertility',
+      'lower_abdomen_pain': 'Lower abdomen pain',
+      'lower_back_pain': 'Lower back pain',
+      'checkup': 'Checkup',
+    };
+    final byCanon = <String, ({String title, String extras})>{};
+
+    String formatExtras(Map m) {
+      final dur = (m['duration']?.toString() ?? '').trim();
+      final rem = (m['remarks']?.toString() ?? '').trim();
+      final subs = <String>[];
+      final seenSub = <String>{};
+      void addSub(dynamic raw) {
+        if (raw == null) return;
+        if (raw is List) {
+          for (final item in raw) {
+            addSub(item);
+          }
+          return;
+        }
+        for (final part in raw.toString().split(',')) {
+          final clean = part.trim();
+          if (clean.isNotEmpty && seenSub.add(clean.toLowerCase())) {
+            subs.add(clean);
+          }
+        }
+      }
+
+      addSub(m['subOption']);
+      addSub(m['subOptions']);
+      addSub(m['options']);
+      addSub(m['subtype']);
+      return [
+        if (dur.isNotEmpty) dur,
+        if (subs.isNotEmpty) subs.join(', '),
+        if (rem.isNotEmpty) rem,
+      ].join('; ');
+    }
+
+    final cc = visit.anamnesisComplaints['clinicalComplaints'] ??
+        visit.anamnesisComplaints['clinical_complaints'];
+    if (cc is List) {
+      for (final item in cc) {
+        final s = item?.toString().trim() ?? '';
+        if (s.isEmpty) continue;
+        final canon = ClinicalConstants.canonicalComplaintKey(s).toLowerCase();
+        final title = displayTitles[canon] ?? s.replaceAll('_', ' ');
+        byCanon.putIfAbsent(canon, () => (title: title, extras: ''));
+      }
+    }
+
+    for (final entry in visit.anamnesisComplaints.entries) {
+      if (metaKeys.contains(entry.key.trim().toLowerCase())) continue;
+      if (entry.value is Map) {
+        final m = entry.value as Map;
+        if (m['active'] == false || m['present'] == false) continue;
+        final extras = formatExtras(m);
+        final active = m['active'] == true || m['present'] == true || extras.isNotEmpty;
+        if (!active) continue;
+        final canon = ClinicalConstants.canonicalComplaintKey(entry.key).toLowerCase();
+        final title = displayTitles[canon] ?? entry.key.replaceAll('_', ' ').trim();
+        final existing = byCanon[canon];
+        if (existing == null || (existing.extras.isEmpty && extras.isNotEmpty)) {
+          byCanon[canon] = (title: existing?.title ?? title, extras: extras);
+        }
+      }
+    }
+
+    final parts = byCanon.values
+        .map((e) => e.extras.isNotEmpty ? '${e.title} (${e.extras})' : e.title)
+        .toList();
+    return parts.isNotEmpty ? parts.join(', ') : 'None';
+  }
+
   List<int> generateCampSummaryExcel(CampReportSummaryModel summary) {
     final excel = Excel.createExcel();
     final dateFormatter = DateFormat('yyyy-MM-dd');
@@ -17,26 +132,35 @@ class ExcelReportService {
     ]);
     summarySheet.appendRow([
       TextCellValue('Camp Name:'),
-      TextCellValue(summary.campName),
+      _safeText(summary.campName),
       TextCellValue('Camp Code:'),
-      TextCellValue(summary.campCode),
+      _safeText(summary.campCode),
     ]);
     summarySheet.appendRow([
       TextCellValue('Venue:'),
-      TextCellValue(summary.venue),
+      _safeText(summary.venue),
       TextCellValue('District:'),
-      TextCellValue(summary.district),
+      _safeText(summary.district),
       TextCellValue('Municipality:'),
-      TextCellValue(summary.municipality),
+      _safeText(summary.municipality),
     ]);
     summarySheet.appendRow([
       TextCellValue('Start Date:'),
-      TextCellValue(dateFormatter.format(summary.startDate)),
+      TextCellValue(_formatDualDate(summary.startDate, dateFormatter)),
       TextCellValue('End Date:'),
-      TextCellValue(dateFormatter.format(summary.endDate)),
+      TextCellValue(_formatDualDate(summary.endDate, dateFormatter)),
       TextCellValue('Generated At:'),
-      TextCellValue(timeFormatter.format(summary.generatedAt)),
+      TextCellValue('${NepaliDateHelper.formatBsDate(summary.generatedAt)} BS (${timeFormatter.format(summary.generatedAt)} AD)'),
     ]);
+    if (summary.appliedFilters.isNotEmpty) {
+      final filterSummary = summary.appliedFilters.entries
+          .map((e) => '${e.key}: ${e.value}')
+          .join(' | ');
+      summarySheet.appendRow([
+        TextCellValue('Filters Applied:'),
+        _safeText(filterSummary),
+      ]);
+    }
     summarySheet.appendRow([TextCellValue('')]);
 
     // KPI Summary
@@ -59,7 +183,7 @@ class ExcelReportService {
     summarySheet.appendRow([
       TextCellValue('Clinically Significant Prolapse (POP Stage >= 2)'),
       IntCellValue(summary.significantPopCount),
-      TextCellValue('${summary.significantPopPercentage}% of examined'),
+      TextCellValue('${summary.significantPopPercentage}% of POP-staged'),
     ]);
     summarySheet.appendRow([
       TextCellValue('Total Surgical Referrals'),
@@ -75,6 +199,26 @@ class ExcelReportService {
       TextCellValue('Specific Counseling'),
       IntCellValue(summary.pelvicFloorCounselingCount),
       TextCellValue('Patients instructed'),
+    ]);
+    summarySheet.appendRow([
+      TextCellValue('Hypertension Alert (BP >= 140/90)'),
+      IntCellValue(summary.hypertensionCount),
+      TextCellValue('Patients flagged'),
+    ]);
+    summarySheet.appendRow([
+      TextCellValue('Hyperglycemia Alert (Glucose >= 140 mg/dL)'),
+      IntCellValue(summary.hyperglycemiaCount),
+      TextCellValue('Patients flagged'),
+    ]);
+    summarySheet.appendRow([
+      TextCellValue('Urine Test Positive / Abnormal'),
+      IntCellValue(summary.urinePositiveCount),
+      TextCellValue('Patients flagged'),
+    ]);
+    summarySheet.appendRow([
+      TextCellValue('Pregnancy Test (UPT) Positive'),
+      IntCellValue(summary.pregnancyPositiveCount),
+      TextCellValue('Patients flagged'),
     ]);
     summarySheet.appendRow([
       TextCellValue('Consultation Level: Gynocheckup (गाइनो जाँच)'),
@@ -149,7 +293,7 @@ class ExcelReportService {
           ? double.parse(((e.value / summary.totalPatientsRegistered) * 100).toStringAsFixed(1))
           : 0.0;
       summarySheet.appendRow([
-        TextCellValue(e.key),
+        _safeText(e.key),
         IntCellValue(e.value),
         DoubleCellValue(pct),
       ]);
@@ -170,7 +314,7 @@ class ExcelReportService {
           ? double.parse(((e.value / summary.totalPatientsRegistered) * 100).toStringAsFixed(1))
           : 0.0;
       summarySheet.appendRow([
-        TextCellValue(e.key),
+        _safeText(e.key),
         IntCellValue(e.value),
         DoubleCellValue(pct),
       ]);
@@ -218,29 +362,68 @@ class ExcelReportService {
       TextCellValue('Surname'),
       TextCellValue('Camp Code'),
       TextCellValue('Age'),
-      TextCellValue('Mobile Phone'),
-      TextCellValue('Ward / Municipality'),
       TextCellValue('Marital Status'),
+      TextCellValue('Marital Age'),
+      TextCellValue('Mobile Phone'),
+      TextCellValue('Province'),
+      TextCellValue('District'),
+      TextCellValue('Municipality'),
+      TextCellValue('Ward'),
+      TextCellValue('Relation Type'),
       TextCellValue('Relative / Guardian'),
-      TextCellValue('Complaints / Reasons for Visit'),
+      TextCellValue('Contact Person'),
+      TextCellValue('Contact Mobile'),
+      TextCellValue('Consent: Treatment'),
+      TextCellValue('Consent: Store Info'),
+      TextCellValue('Reasons for Visit (Page 1)'),
+      TextCellValue('Clinical Complaints (Station 1)'),
       TextCellValue('Consultation (परामर्श)'),
+      TextCellValue('Deliveries (P)'),
+      TextCellValue('Living Children (L)'),
+      TextCellValue('Abortions (A)'),
+      TextCellValue('Uterus Inside'),
+      TextCellValue('Pelvic Floor Tone'),
+      TextCellValue('Vulva Remarks'),
+      TextCellValue('Vagina Remarks'),
+      TextCellValue('Cervix Remarks'),
+      TextCellValue('Uterus Remarks'),
+      TextCellValue('POP Anterior'),
+      TextCellValue('POP Middle'),
+      TextCellValue('POP Posterior'),
       TextCellValue('Highest POP Stage'),
+      TextCellValue('Blood Pressure (mmHg)'),
+      TextCellValue('Pulse (bpm)'),
+      TextCellValue('SpO2 (%)'),
+      TextCellValue('Blood Glucose (mg/dL)'),
+      TextCellValue('Urine Test'),
+      TextCellValue('Pregnancy Test (UPT)'),
+      TextCellValue('ECG'),
       TextCellValue('Diagnoses List'),
+      TextCellValue('Specialized Counseling'),
       TextCellValue('Prescribed Medications'),
       TextCellValue('Pessary Fitted'),
       TextCellValue('Surgical Referral'),
+      TextCellValue('Surgery Done'),
+      TextCellValue('Surgery Type'),
+      TextCellValue('Follow-Up Needed'),
       TextCellValue('Follow-up Destination'),
+      TextCellValue('Clinical / Outtake Notes'),
       TextCellValue('Examining Doctor'),
       TextCellValue('Attending Nurse'),
-      TextCellValue('Intake Date'),
+      TextCellValue('Intake Date (AD)'),
+      TextCellValue('Intake Date (BS)'),
     ]);
 
-    // Build initial-visit lookup by patientId / UUID (excluding follow-up visits)
+    // Build latest initial-visit lookup by patientId / UUID (excluding follow-up visits)
     final visitByPatientId = <String, ClinicalVisitModel>{};
     for (final v in summary.visits) {
       if (v.isFollowUp) continue;
-      visitByPatientId[v.patientId] = v;
-      visitByPatientId[v.patientId.trim().toLowerCase()] = v;
+      final key = v.patientId.trim().toLowerCase();
+      final prev = visitByPatientId[key];
+      if (prev == null || !v.visitDate.isBefore(prev.visitDate)) {
+        visitByPatientId[key] = v;
+        visitByPatientId[v.patientId] = v;
+      }
     }
 
     for (final p in summary.patients) {
@@ -282,7 +465,14 @@ class ExcelReportService {
           ? p.campCode
           : (p.patientId.split('-').length >= 2 ? p.patientId.split('-')[1] : summary.campCode);
 
-      final allMeds = v != null ? v.uniqueAllMedications : const <String>[];
+      final allMeds = v != null
+          ? v.uniqueAllMedications.where((m) {
+              final low = m.trim().toLowerCase();
+              return !ReportAggregationService.isDosageInstruction(m) &&
+                  low != 'ring pessary' &&
+                  low != 'pessary';
+            }).toList()
+          : const <String>[];
       final medsStr = allMeds.isNotEmpty ? allMeds.join(', ') : 'None';
 
       final hasPessaryType = v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty;
@@ -294,7 +484,10 @@ class ExcelReportService {
             }()
           : 'None';
 
-      final complaintsStr = p.reasonsForVisit.isNotEmpty ? p.reasonsForVisit.join(', ') : 'None';
+      final reasonsStr = p.reasonsForVisit.where((r) => r.trim().isNotEmpty).isNotEmpty
+          ? p.reasonsForVisit.where((r) => r.trim().isNotEmpty).join(', ')
+          : 'None';
+      final station1ComplaintsStr = _extractStation1Complaints(v);
 
       final rawTLevel = (v?.treatmentLevel?.trim().isNotEmpty == true)
           ? v!.treatmentLevel!.trim()
@@ -305,27 +498,74 @@ class ExcelReportService {
               ? 'Counseling (काउन्सिलिङ)'
               : (rawTLevel.isNotEmpty ? rawTLevel : 'Unassigned'));
 
+      final bpStr = (v?.systolicBp != null || v?.diastolicBp != null)
+          ? '${v?.systolicBp ?? "—"}/${v?.diastolicBp ?? "—"}'
+          : 'N/A';
+
+      final diagList = v?.diagnoses.where((d) => d.trim().isNotEmpty).toList() ?? const <String>[];
+      final counselingList = v?.counseling.where((c) => c.trim().isNotEmpty).toList() ?? const <String>[];
+      final surgRefStr = (v?.surgicalReferral?.trim().isNotEmpty == true) ? v!.surgicalReferral!.trim() : 'None';
+      final followUpDestStr = (v?.followUpDestination?.trim().isNotEmpty == true) ? v!.followUpDestination!.trim() : 'None';
+      final notesStr = (v?.outtakeNotes?.trim().isNotEmpty == true)
+          ? v!.outtakeNotes!.trim()
+          : ((v?.followUpNotes?.trim().isNotEmpty == true) ? v!.followUpNotes!.trim() : '');
+
       registerSheet.appendRow([
-        TextCellValue(p.patientId),
-        TextCellValue(p.firstName),
-        TextCellValue(p.surname),
-        TextCellValue(campCode),
+        _safeText(p.patientId),
+        _safeText(p.firstName),
+        _safeText(p.surname),
+        _safeText(campCode),
         p.age > 0 ? IntCellValue(p.age) : TextCellValue('N/A'),
-        TextCellValue(p.mobile),
-        TextCellValue(p.ward.isNotEmpty ? 'Ward ${p.ward}' : (p.municipality.isNotEmpty ? p.municipality : '')),
-        TextCellValue(p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : 'Unspecified'),
-        TextCellValue(p.spouseOrFatherName ?? ''),
-        TextCellValue(complaintsStr),
-        TextCellValue(treatmentLevelLabel),
+        _safeText(p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : 'Unspecified'),
+        p.maritalAge != null && p.maritalAge! > 0 ? IntCellValue(p.maritalAge!) : TextCellValue('N/A'),
+        _safeText(p.mobile),
+        _safeText(p.province),
+        _safeText(p.district),
+        _safeText(p.municipality),
+        _safeText(p.ward.trim().isNotEmpty ? p.ward.trim() : ''),
+        _safeText(p.relationshipType ?? ''),
+        _safeText(p.spouseOrFatherName ?? ''),
+        _safeText(p.contactPerson ?? ''),
+        _safeText(p.contactMobile ?? ''),
+        TextCellValue(p.consentTreatment ? 'Yes' : 'No'),
+        TextCellValue(p.consentStoreMedicalInfo ? 'Yes' : 'No'),
+        _safeText(reasonsStr),
+        _safeText(station1ComplaintsStr),
+        _safeText(treatmentLevelLabel),
+        v?.deliveries != null ? IntCellValue(v!.deliveries!) : TextCellValue('N/A'),
+        v?.livingChildren != null ? IntCellValue(v!.livingChildren!) : TextCellValue('N/A'),
+        v?.abortions != null ? IntCellValue(v!.abortions!) : TextCellValue('N/A'),
+        TextCellValue(v?.uterusInside == null ? 'N/A' : (v!.uterusInside! ? 'Yes' : 'No')),
+        _safeText(v?.pelvicFloorTone ?? 'N/A'),
+        _safeText(v?.vulvaRemarks ?? ''),
+        _safeText(v?.vaginaRemarks ?? ''),
+        _safeText(v?.cervixRemarks ?? ''),
+        _safeText(v?.uterusRemarks ?? ''),
+        v?.popAnteriorStage != null ? IntCellValue(v!.popAnteriorStage!) : TextCellValue('N/A'),
+        v?.popMiddleStage != null ? IntCellValue(v!.popMiddleStage!) : TextCellValue('N/A'),
+        v?.popPosteriorStage != null ? IntCellValue(v!.popPosteriorStage!) : TextCellValue('N/A'),
         v?.highestPopStage != null ? IntCellValue(v!.highestPopStage!) : TextCellValue('N/A'),
-        TextCellValue(v?.diagnoses.join(', ') ?? 'None'),
-        TextCellValue(medsStr),
-        TextCellValue(pessaryStr),
-        TextCellValue(v?.surgicalReferral ?? 'None'),
-        TextCellValue(v?.followUpDestination ?? 'None'),
-        TextCellValue(docName),
-        TextCellValue(finalNurseName),
+        _safeText(bpStr),
+        v?.pulse != null ? IntCellValue(v!.pulse!) : TextCellValue('N/A'),
+        v?.spo2 != null ? IntCellValue(v!.spo2!) : TextCellValue('N/A'),
+        v?.glucose != null ? IntCellValue(v!.glucose!) : TextCellValue('N/A'),
+        _safeText(v?.urineTest?.trim().isNotEmpty == true ? v!.urineTest! : 'N/A'),
+        _safeText(v?.pregnancyTest?.trim().isNotEmpty == true ? v!.pregnancyTest! : 'N/A'),
+        _safeText(v?.ecgNotes?.trim().isNotEmpty == true ? v!.ecgNotes! : 'Not Recorded'),
+        _safeText(diagList.isNotEmpty ? diagList.join(', ') : 'None'),
+        _safeText(counselingList.isNotEmpty ? counselingList.join(', ') : 'None'),
+        _safeText(medsStr),
+        _safeText(pessaryStr),
+        _safeText(surgRefStr),
+        TextCellValue(v == null ? 'N/A' : (v.surgeryDone ? 'Yes' : 'No')),
+        _safeText(v?.surgeryDone == true ? (v?.surgeryType ?? 'Yes') : 'None'),
+        TextCellValue(v == null ? 'N/A' : (v.followUpNeeded ? 'Yes' : 'No')),
+        _safeText(followUpDestStr),
+        _safeText(notesStr),
+        _safeText(docName),
+        _safeText(finalNurseName),
         TextCellValue(dateFormatter.format(p.intakeDate)),
+        TextCellValue(NepaliDateHelper.formatBsDate(p.intakeDate)),
       ]);
     }
 
@@ -344,7 +584,7 @@ class ExcelReportService {
           ? double.parse(((e.value / summary.totalVisitsRecorded) * 100).toStringAsFixed(1))
           : 0.0;
       pathologySheet.appendRow([
-        TextCellValue(e.key),
+        _safeText(e.key),
         IntCellValue(e.value),
         DoubleCellValue(pct),
       ]);
@@ -360,7 +600,7 @@ class ExcelReportService {
     ]);
     for (final e in summary.medicationDispensedCounts.entries) {
       pathologySheet.appendRow([
-        TextCellValue(e.key),
+        _safeText(e.key),
         IntCellValue(e.value),
       ]);
     }
@@ -375,7 +615,7 @@ class ExcelReportService {
     ]);
     for (final e in summary.surgicalReferralCounts.entries) {
       pathologySheet.appendRow([
-        TextCellValue(e.key),
+        _safeText(e.key),
         IntCellValue(e.value),
       ]);
     }
