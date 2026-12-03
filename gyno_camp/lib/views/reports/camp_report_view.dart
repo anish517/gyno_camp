@@ -683,10 +683,14 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       final targetCamp = campState.camps
               .where((c) => c.id == patient.campId)
               .firstOrNull ??
+          (patient.campCode.trim().isNotEmpty
+              ? campState.camps
+                  .where((c) => c.campCode.trim().toLowerCase() == patient.campCode.trim().toLowerCase())
+                  .firstOrNull
+              : null) ??
           ref.read(userActiveCampProvider) ??
           campState.selectedCamp ??
-          campState.activeCamp ??
-          (campState.camps.isNotEmpty ? campState.camps.first : null);
+          campState.activeCamp;
 
       final saved = await ref.read(reportingViewModelProvider.notifier).exportIndividualPatientPdf(
             patient: patient,

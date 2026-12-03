@@ -313,5 +313,14 @@ void main() {
         expect(prompt, contains('NEVER emit empty placeholder objects'));
       }
     });
+
+    test('Yellow Form JSON schema omits surgeryDone and surgeryType', () {
+      final proxy = _proxy(MockClient((_) async => _geminiOk('{}')));
+      for (final page in [0, 1, 2]) {
+        final prompt = proxy.buildPrompt(page);
+        expect(prompt, isNot(contains('"surgeryDone"')));
+        expect(prompt, isNot(contains('"surgeryType"')));
+      }
+    });
   });
 }

@@ -1633,6 +1633,34 @@ class PdfReportService {
     );
   }
 
+  /// Resolves attending doctor profile(s) explicitly attributed to a patient
+  /// encounter without falling back to camp-level rosters.
+  /// Returns an empty list when [camp?.showDoctorOnForms] is explicitly `false`.
+  List<DoctorProfile> _resolveAssignedDoctorProfiles({
+    required PatientModel patient,
+    ClinicalVisitModel? visit,
+    CampModel? camp,
+  }) {
+    if (camp != null && !camp.showDoctorOnForms) {
+      return const <DoctorProfile>[];
+    }
+    final candidates =
+        visit != null ? visit.attendingDoctorNames : patient.attendingDoctorNames;
+    final primary =
+        visit != null ? visit.primaryDoctorName : patient.primaryDoctorName;
+    final nonEmpty =
+        candidates.map((d) => d.trim()).where((d) => d.isNotEmpty).toList();
+    final rawDocList = nonEmpty.isNotEmpty
+        ? nonEmpty
+        : (primary?.trim().isNotEmpty == true
+            ? [primary!.trim()]
+            : const <String>[]);
+    return rawDocList
+        .map(DoctorProfile.parse)
+        .where((d) => d.isValid)
+        .toList();
+  }
+
   Future<Uint8List> generateIndividualPatientPdf({
     required PatientModel patient,
     ClinicalVisitModel? visit,
@@ -2605,19 +2633,11 @@ class PdfReportService {
                 pw.Column(
                   children: [
                     () {
-                      final rawDocList = (visit?.attendingDoctorNames.isNotEmpty == true
-                          ? visit!.attendingDoctorNames
-                          : (visit?.primaryDoctorName?.trim().isNotEmpty == true
-                              ? [visit!.primaryDoctorName!.trim()]
-                              : (camp?.doctorNames.isNotEmpty == true
-                                  ? camp!.doctorNames
-                                  : (camp?.doctorName.trim().isNotEmpty == true
-                                      ? [camp!.doctorName]
-                                      : <String>[]))));
-                      final parsedDocs = rawDocList
-                          .map(DoctorProfile.parse)
-                          .where((d) => d.isValid)
-                          .toList();
+                      final parsedDocs = _resolveAssignedDoctorProfiles(
+                        patient: patient,
+                        visit: visit,
+                        camp: camp,
+                      );
 
                       final docTitle = parsedDocs.isNotEmpty
                           ? parsedDocs.map((d) => d.displayName).join(' & ')
@@ -4226,19 +4246,11 @@ class PdfReportService {
                   crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
                     () {
-                      final rawDocList = (visit.attendingDoctorNames.isNotEmpty
-                          ? visit.attendingDoctorNames
-                          : (visit.primaryDoctorName?.trim().isNotEmpty == true
-                              ? [visit.primaryDoctorName!.trim()]
-                              : (camp != null && camp.doctorNames.isNotEmpty
-                                  ? camp.doctorNames
-                                  : (camp != null && camp.doctorName.trim().isNotEmpty
-                                      ? [camp.doctorName]
-                                      : <String>[]))));
-                      final parsedDocs = rawDocList
-                          .map(DoctorProfile.parse)
-                          .where((d) => d.isValid)
-                          .toList();
+                      final parsedDocs = _resolveAssignedDoctorProfiles(
+                        patient: patient,
+                        visit: visit,
+                        camp: camp,
+                      );
 
                       final docTitle = parsedDocs.isNotEmpty
                           ? parsedDocs.map((d) => d.displayName).join(' & ')

@@ -665,8 +665,6 @@ Extract the information accurately into this EXACT JSON structure:
   "ringPessary": true or false or null,
   "pessaryType": "ring or ring with support or ring with knob or null",
   "ringPessarySize": number or null,
-  "surgeryDone": true or false or null,
-  "surgeryType": "Open surgery or Laparoscopy or Vaginal route or null",
   "followUpNeeded": true or false or null,
   "followUpDestination": "Health Post or GynaeSupport Nurse or Hospital or No follow up needed or null",
   "followUpHospital": "Handwritten hospital/center name written on the line next to Hospital: if Hospital is checked (e.g. 'GANDAKI PROVINCIAL HOSPITAL'), or null",

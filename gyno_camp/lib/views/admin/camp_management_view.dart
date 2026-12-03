@@ -2907,20 +2907,24 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
     final codeCtrl = TextEditingController(text: autoCampCode);
     bool isCodeCustomized = false;
     final defaultRoster = campState.effectiveDefaultRoster;
-    final defaultDoctors = defaultRoster?.doctorProfiles ?? const <DoctorProfile>[];
-    final defaultNurses = defaultRoster?.nurseProfiles ?? const <NurseProfile>[];
+    bool showDoctorOnForms = defaultRoster?.showDoctorOnForms ?? false;
+    final defaultDoctors = showDoctorOnForms
+        ? (defaultRoster?.doctorProfiles ?? const <DoctorProfile>[])
+        : const <DoctorProfile>[];
+    bool showNurseOnForms = defaultRoster?.showNurseOnForms ?? false;
+    final defaultNurses = showNurseOnForms
+        ? (defaultRoster?.nurseProfiles ?? const <NurseProfile>[])
+        : const <NurseProfile>[];
     final defaultStaffIdList = defaultRoster?.assignedStaffIds ?? const <String>[];
 
-    // Doctor & NMC roster state — pre-populated from sticky default roster
+    // Doctor & NMC roster state — pre-populated from sticky default roster only when enabled
     final docNameCtrl = TextEditingController();
     final docNmcCtrl = TextEditingController();
     final assignedDoctors = List<DoctorProfile>.from(defaultDoctors);
-    bool showDoctorOnForms = defaultRoster?.showDoctorOnForms ?? false;
-    // Nurse roster state (camp-level, not login based) — pre-populated from sticky default roster
+    // Nurse roster state (camp-level, not login based) — pre-populated from sticky default roster only when enabled
     final nurseNameCtrl = TextEditingController();
     final nurseRegCtrl = TextEditingController();
     final assignedNurses = List<NurseProfile>.from(defaultNurses);
-    bool showNurseOnForms = defaultRoster?.showNurseOnForms ?? false;
     String selectedProvince = 'Bagmati';
     String selectedDistrict = 'Kathmandu';
     final initialPalikas = NepalGeodata.palikasFor(selectedDistrict);
@@ -3911,9 +3915,13 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                                           },
                                           code: codeCtrl.text.trim(),
                                           name: nameCtrl.text.trim(),
-                                          doctorNames: assignedDoctors.map((d) => d.toStorageString()).toList(),
+                                          doctorNames: showDoctorOnForms
+                                              ? assignedDoctors.map((d) => d.toStorageString()).toList()
+                                              : const <String>[],
                                           showDoctorOnForms: showDoctorOnForms,
-                                          nurseNames: assignedNurses.map((n) => n.toStorageString()).toList(),
+                                          nurseNames: showNurseOnForms
+                                              ? assignedNurses.map((n) => n.toStorageString()).toList()
+                                              : const <String>[],
                                           showNurseOnForms: showNurseOnForms,
                                           province: selectedProvince,
                                           district: selectedDistrict,
@@ -3970,9 +3978,13 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                                           },
                                           code: codeCtrl.text.trim(),
                                           name: nameCtrl.text.trim(),
-                                          doctorNames: assignedDoctors.map((d) => d.toStorageString()).toList(),
+                                          doctorNames: showDoctorOnForms
+                                              ? assignedDoctors.map((d) => d.toStorageString()).toList()
+                                              : const <String>[],
                                           showDoctorOnForms: showDoctorOnForms,
-                                          nurseNames: assignedNurses.map((n) => n.toStorageString()).toList(),
+                                          nurseNames: showNurseOnForms
+                                              ? assignedNurses.map((n) => n.toStorageString()).toList()
+                                              : const <String>[],
                                           showNurseOnForms: showNurseOnForms,
                                           province: selectedProvince,
                                           district: selectedDistrict,
@@ -4780,17 +4792,22 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                                 return;
                               }
 
-                              final storedDoctors = assignedDoctors.map((d) => d.toStorageString()).toList();
+                              final storedDoctors = showDoctorOnForms
+                                  ? assignedDoctors.map((d) => d.toStorageString()).toList()
+                                  : const <String>[];
                               final primaryDoc = storedDoctors.isNotEmpty
                                   ? DoctorProfile.parse(storedDoctors.first).displayName
                                   : '';
+                              final storedNurses = showNurseOnForms
+                                  ? assignedNurses.map((n) => n.toStorageString()).toList()
+                                  : const <String>[];
 
                               final updated = camp.copyWith(
                                 name: nameCtrl.text.trim(),
                                 doctorName: primaryDoc,
                                 doctorNames: storedDoctors,
                                 showDoctorOnForms: showDoctorOnForms,
-                                nurseNames: assignedNurses.map((n) => n.toStorageString()).toList(),
+                                nurseNames: storedNurses,
                                 showNurseOnForms: showNurseOnForms,
                                 province: selectedProvince,
                                 district: selectedDistrict,

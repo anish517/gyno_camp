@@ -768,5 +768,26 @@ void main() {
       expect(merged.obstetrics['clinicalComplaints'], equals(['urine']));
       expect((merged.obstetrics['complaintDetails'] as Map).containsKey('prolapse'), isFalse);
     });
+
+    test('Yellow Form OCR ignores stray surgeryDone/surgeryType values from response JSON', () async {
+      final sampleBytes = File('test_samples/sample_yellow_form_filled_page1.jpg').readAsBytesSync();
+      final service = buildService(MockClient((_) async => proxyOk({
+        'pageNumber': 2,
+        'detectedPage': 2,
+        'demographics': <String, dynamic>{},
+        'popStaging': {
+          'surgeryDone': true,
+          'surgeryType': 'Open surgery',
+        },
+        'surgeryDone': true,
+        'surgeryType': 'Open surgery',
+      })));
+
+      final res = await service.extractFromBytes(sampleBytes, pageNumber: 2);
+      expect(res.surgeryDone, isFalse);
+      expect(res.surgeryType, isNull);
+      expect(res.popStaging['surgeryDone'], isFalse);
+      expect(res.popStaging['surgeryType'], isNull);
+    });
   });
 }
