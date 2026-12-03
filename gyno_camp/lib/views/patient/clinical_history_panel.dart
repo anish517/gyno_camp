@@ -1228,7 +1228,7 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                         return;
                       }
                       for (final p in raw.toString().split(',')) {
-                        final s = p.trim();
+                        final s = ClinicalConstants.normalizeComplaintSubOption(p);
                         if (s.isNotEmpty && seenSub.add(s.toLowerCase())) {
                           subParts.add(s);
                         }
@@ -1258,6 +1258,7 @@ class _ClinicalHistoryPanelState extends ConsumerState<ClinicalHistoryPanel> {
                   for (final entry in v.anamnesisComplaints.entries) {
                     if (entry.value is! Map) continue;
                     final m = entry.value as Map;
+                    if (m['active'] == false || m['present'] == false) continue;
                     final extras = formatExtras(m);
                     final isAct = m['active'] == true || m['present'] == true || extras.isNotEmpty;
                     if (!isAct) continue;

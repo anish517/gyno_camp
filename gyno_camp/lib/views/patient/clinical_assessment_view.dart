@@ -1107,7 +1107,7 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
               'title': 'Checkup (सामान्य जाँच)',
               'subCategory': 'General / Other',
               'hasDuration': false,
-              'options': ['routine wellness screening', 'follow-up checkup', 'general counseling'],
+              'options': ClinicalConstants.checkupSubOptions,
               'matches': (List<String> r) => r.any((x) => x.contains('checkup') || x.contains('जाँच')),
             },
           ];
@@ -1358,46 +1358,68 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                     ),
                     const SizedBox(height: 8),
                   ],
-                  if (options.isNotEmpty) ...[
-                    const Text(
-                      'Clinical Presentation / Subtypes:',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: options.map((opt) {
-                        final normOpt = ClinicalConstants.normalizeComplaintSubOption(opt).toLowerCase().trim();
-                        final isChecked = selectedOptions.any((s) {
-                          final normSel = ClinicalConstants.normalizeComplaintSubOption(s).toLowerCase().trim();
-                          return normSel == normOpt ||
-                              normOpt.contains(normSel) ||
-                              normSel.contains(normOpt);
-                        });
-                        return FilterChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            NepaliLocalizationService.formatBilingualLabel(opt),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: isChecked ? FontWeight.bold : FontWeight.normal,
-                            ),
-                          ),
-                          selected: isChecked,
-                          selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
-                          checkmarkColor: AppTheme.primaryTeal,
-                          labelStyle: TextStyle(
-                            color: isChecked ? AppTheme.primaryTeal : const Color(0xFF334155),
-                          ),
-                          onSelected: (val) {
-                            vm.toggleComplaintOption(complaintKey, opt);
-                          },
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
+                  () {
+                    final normalizedSelected = <String>[];
+                    for (final s in selectedOptions) {
+                      final norm = ClinicalConstants.normalizeComplaintSubOption(s).toLowerCase().trim();
+                      if (norm.isNotEmpty && !normalizedSelected.contains(norm)) {
+                        normalizedSelected.add(norm);
+                      }
+                    }
+                    final effectiveOptions = <String>[
+                      ...options,
+                      // Preserve any legacy saved subtype only on historical records that already contain it
+                      for (final s in normalizedSelected)
+                        if (!options.any((o) {
+                          final normO = ClinicalConstants.normalizeComplaintSubOption(o).toLowerCase().trim();
+                          return normO == s || normO.contains(s) || s.contains(normO);
+                        }))
+                          s,
+                    ];
+                    if (effectiveOptions.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Clinical Presentation / Subtypes:',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: effectiveOptions.map((opt) {
+                            final normOpt = ClinicalConstants.normalizeComplaintSubOption(opt).toLowerCase().trim();
+                            final isChecked = normalizedSelected.any((normSel) {
+                              return normSel == normOpt ||
+                                  normOpt.contains(normSel) ||
+                                  normSel.contains(normOpt);
+                            });
+                            return FilterChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(
+                                NepaliLocalizationService.formatBilingualLabel(opt),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: isChecked ? FontWeight.bold : FontWeight.normal,
+                                ),
+                              ),
+                              selected: isChecked,
+                              selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.2),
+                              checkmarkColor: AppTheme.primaryTeal,
+                              labelStyle: TextStyle(
+                                color: isChecked ? AppTheme.primaryTeal : const Color(0xFF334155),
+                              ),
+                              onSelected: (val) {
+                                vm.toggleComplaintOption(complaintKey, opt);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    );
+                  }(),
                   const SizedBox(height: 4),
                   TextField(
                     controller: remarksController,
