@@ -2662,140 +2662,58 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                     ),
                     const SizedBox(height: 8),
 
-                    // Row 3: Surgery Performed & Chief Clinical Complaint
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isNarrow = constraints.maxWidth < 450;
+                    // Row 3: Chief Clinical Complaint
+                    () {
+                      final selectedComplaint = filters.chiefComplaint == 'unrecorded'
+                          ? 'unrecorded'
+                          : ((filters.chiefComplaint?.isNotEmpty == true &&
+                                  dynamicComplaintsMap.containsKey(filters.chiefComplaint))
+                              ? filters.chiefComplaint!
+                              : 'all');
 
-                        final surgeryDoneVal = (filters.surgeryDone == 'yes' || filters.surgeryDone == 'no')
-                            ? filters.surgeryDone!
-                            : 'all';
-                        final surgeryDoneDropdown = KeyedSubtree(
-                          key: ValueKey('surgery_done_wrap_$surgeryDoneVal'),
-                          child: DropdownButtonFormField<String>(
-                            key: const ValueKey('surgery_done_dropdown'),
-                            initialValue: surgeryDoneVal,
-                            decoration: const InputDecoration(
-                              labelText: 'Surgery Performed (शल्यक्रिया भएको)',
-                              prefixIcon: Icon(Icons.medical_services_outlined, size: 18),
-                              border: OutlineInputBorder(),
-                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              isDense: true,
-                            ),
-                            isExpanded: true,
-                            items: const [
-                              DropdownMenuItem(value: 'all', child: Text('All / Any (सबै)', style: TextStyle(fontSize: 13))),
-                              DropdownMenuItem(value: 'yes', child: Text('Surgery Done (शल्यक्रिया भएको)', style: TextStyle(fontSize: 13))),
-                              DropdownMenuItem(value: 'no', child: Text('No Surgery (शल्यक्रिया नभएको)', style: TextStyle(fontSize: 13))),
-                            ],
-                            onChanged: (val) => vm.updateFilters(
-                              filters.copyWith(
-                                surgeryDone: val,
-                                clearSurgeryType: true,
-                              ),
-                            ),
-                          ),
-                        );
-
-                        final selectedComplaint = filters.chiefComplaint == 'unrecorded'
-                            ? 'unrecorded'
-                            : ((filters.chiefComplaint?.isNotEmpty == true &&
-                                    dynamicComplaintsMap.containsKey(filters.chiefComplaint))
-                                ? filters.chiefComplaint!
-                                : 'all');
-
-                        final chiefComplaintDropdown = DropdownButtonFormField<String>(
-                          key: ValueKey('chief_complaint_$selectedComplaint'),
-                          initialValue: selectedComplaint,
-                          decoration: const InputDecoration(
-                            labelText: 'Chief Clinical Complaint (मुख्य समस्या)',
-                            prefixIcon: Icon(Icons.report_problem_outlined, size: 18),
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            isDense: true,
-                          ),
-                          isExpanded: true,
-                          items: [
-                            const DropdownMenuItem(
-                              value: 'all',
-                              child: Text(
-                                'All Complaints (सबै मुख्य समस्या)',
-                                style: TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            const DropdownMenuItem(
-                              value: 'unrecorded',
-                              child: Text(
-                                'Not Recorded / Blank (उल्लेख नभएको)',
-                                style: TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            ...dynamicComplaintsMap.entries.map((e) => DropdownMenuItem(
-                                  value: e.key,
-                                  child: Text(
-                                    e.value,
-                                    style: const TextStyle(fontSize: 13),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                )),
-                          ],
-                          onChanged: (val) => vm.updateFilters(
-                            filters.copyWith(
-                              chiefComplaint: val == 'all' ? '' : val,
-                              clearChiefComplaint: val == 'all' || val == null || val.isEmpty,
-                            ),
-                          ),
-                        );
-
-                        if (isNarrow) {
-                          return Column(
-                            children: [
-                              surgeryDoneDropdown,
-                              const SizedBox(height: 8),
-                              chiefComplaintDropdown,
-                            ],
-                          );
-                        }
-                        return Row(
-                          children: [
-                            Expanded(child: surgeryDoneDropdown),
-                            const SizedBox(width: 8),
-                            Expanded(child: chiefComplaintDropdown),
-                          ],
-                        );
-                      },
-                    ),
-
-                    // If Surgery Done is Yes, show Surgical Route Dropdown
-                    if (filters.surgeryDone == 'yes') ...[
-                      const SizedBox(height: 8),
-                      DropdownButtonFormField<String?>(
-                        key: ValueKey('surgery_type_dropdown_${filters.surgeryType}'),
-                        initialValue: (filters.surgeryType != null &&
-                                ClinicalConstants.surgeryTypes.contains(filters.surgeryType))
-                            ? filters.surgeryType
-                            : null,
+                      return DropdownButtonFormField<String>(
+                        key: ValueKey('chief_complaint_$selectedComplaint'),
+                        initialValue: selectedComplaint,
                         decoration: const InputDecoration(
-                          labelText: 'Surgical Route (शल्यक्रियाको प्रकार/मार्ग)',
-                          prefixIcon: Icon(Icons.route_outlined, size: 18),
+                          labelText: 'Chief Clinical Complaint (मुख्य समस्या)',
+                          prefixIcon: Icon(Icons.report_problem_outlined, size: 18),
                           border: OutlineInputBorder(),
                           contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                           isDense: true,
                         ),
                         isExpanded: true,
                         items: [
-                          const DropdownMenuItem(value: null, child: Text('All Surgical Routes (सबै प्रकार)', style: TextStyle(fontSize: 13, color: Colors.grey))),
-                          ...ClinicalConstants.surgeryTypes.map((type) =>
-                            DropdownMenuItem(value: type, child: Text(type, style: const TextStyle(fontSize: 13)))),
+                          const DropdownMenuItem(
+                            value: 'all',
+                            child: Text(
+                              'All Complaints (सबै मुख्य समस्या)',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          const DropdownMenuItem(
+                            value: 'unrecorded',
+                            child: Text(
+                              'Not Recorded / Blank (उल्लेख नभएको)',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          ...dynamicComplaintsMap.entries.map((e) => DropdownMenuItem(
+                                value: e.key,
+                                child: Text(
+                                  e.value,
+                                  style: const TextStyle(fontSize: 13),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              )),
                         ],
                         onChanged: (val) => vm.updateFilters(
                           filters.copyWith(
-                            surgeryType: val,
-                            clearSurgeryType: val == null,
+                            chiefComplaint: val == 'all' ? '' : val,
+                            clearChiefComplaint: val == 'all' || val == null || val.isEmpty,
                           ),
                         ),
-                      ),
-                    ],
+                      );
+                    }(),
 
                     // Row 4: Surgical Referral & Consultation Filter
                     const SizedBox(height: 8),

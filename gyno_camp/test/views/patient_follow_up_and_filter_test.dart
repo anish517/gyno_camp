@@ -361,7 +361,8 @@ void main() {
       // Check Section 2: Clinical Intake & POP Staging Filters
       expect(find.textContaining('Clinical Intake & POP Staging Filters'), findsOneWidget);
 
-      // Verify 5 Dropdowns: Marital Status, Clinical Intake, POP Stage, Surgery Performed, Chief Complaint
+      // Verify Filter Dropdowns: Marital Status, Clinical Intake, POP Stage, Chief Complaint
+      // (Surgery Performed / Surgical Route are omitted from initial Yellow Form / Patient Roll filters)
       expect(find.textContaining('Marital Status (वैवाहिक स्थिति)'), findsOneWidget);
       expect(find.text('All Marital Statuses (सबै)'), findsOneWidget);
 
@@ -371,26 +372,12 @@ void main() {
       expect(find.textContaining('POP Staging (आङ खस्ने अवस्था)'), findsOneWidget);
       expect(find.text('All Stages (सबै स्टेज)'), findsOneWidget);
 
-      expect(find.textContaining('Surgery Performed (शल्यक्रिया भएको)'), findsOneWidget);
-      expect(find.text('All / Any (सबै)'), findsOneWidget);
+      expect(find.textContaining('Surgery Performed (शल्यक्रिया भएको)'), findsNothing);
+      expect(find.byKey(const ValueKey('surgery_done_dropdown')), findsNothing);
+      expect(find.textContaining('Surgical Route (शल्यक्रियाको प्रकार/मार्ग)'), findsNothing);
 
       expect(find.textContaining('Chief Clinical Complaint (मुख्य समस्या)'), findsOneWidget);
       expect(find.text('All Complaints (सबै मुख्य समस्या)'), findsOneWidget);
-
-      // Open and select 'Surgery Done (शल्यक्रिया भएको)' from surgery dropdown
-      final surgeryDropdown = find.byKey(const ValueKey('surgery_done_dropdown'));
-      expect(surgeryDropdown, findsOneWidget);
-      await tester.ensureVisible(surgeryDropdown);
-      await tester.tap(surgeryDropdown);
-      await tester.pumpAndSettle();
-
-      // Tap 'Surgery Done (शल्यक्रिया भएको)' in the popup menu
-      final surgeryDoneItem = find.text('Surgery Done (शल्यक्रिया भएको)').last;
-      await tester.tap(surgeryDoneItem);
-      await tester.pumpAndSettle();
-
-      // Now Surgical Route dropdown is visible
-      expect(find.textContaining('Surgical Route (शल्यक्रियाको प्रकार/मार्ग)'), findsOneWidget);
 
       // Dedicated Surgical Referral dropdown is also visible and independent
       expect(find.textContaining('Surgical Referral (शल्यक्रिया सिफारिस)'), findsOneWidget);
