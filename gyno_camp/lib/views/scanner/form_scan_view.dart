@@ -5788,11 +5788,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                         'label': 'General checkup (सामान्य स्वास्थ्य जाँच)',
                         'subCategory': 'General / Other',
                         'hasDuration': false,
-                        'options': [
-                          'routine wellness screening',
-                          'follow-up checkup',
-                          'general counseling',
-                        ],
+                        'options': ClinicalConstants.checkupSubOptions,
                         'optionPrefix': 'Checkup type',
                         'matches': (List<String> r) => r.any(
                           (x) => x.contains('checkup') || x.contains('जाँच'),

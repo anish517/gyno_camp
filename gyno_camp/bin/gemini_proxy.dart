@@ -630,7 +630,7 @@ Extract the information accurately into this EXACT JSON structure:
     "complaintDetails": [
       {
         "complaint": "EXACT key from clinicalComplaints (e.g. prolapse, discharge, etc.)",
-        "subOptions": ["checked sub-option values for this complaint"],
+        "subOptions": ["EXACT checked sub-option labels printed on the form for this complaint (for checkup, ONLY 'routine screening' when ticked — never invent other subtypes)"],
         "duration": "duration if applicable (e.g. > 1 year) or null",
         "remarks": "handwritten remarks for this complaint or null"
       }

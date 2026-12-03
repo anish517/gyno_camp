@@ -1051,7 +1051,7 @@ class OcrFormService {
         (key: 'infertility', label: 'infertility', options: <String>[]),
         (key: 'lower_abdomen_pain', label: 'lower abdomen pain', options: <String>[]),
         (key: 'lower_back_pain', label: 'lower back pain', options: <String>[]),
-        (key: 'checkup', label: 'checkup', options: ['routine screening']),
+        (key: 'checkup', label: 'checkup', options: ClinicalConstants.checkupSubOptions),
       ];
 
       bool hasStructuredStation1Grid = false;
@@ -1164,8 +1164,22 @@ class OcrFormService {
         if (isOptionSelectedIn(s1Fallback, ['lower back pain', 'back pain', 'backache', 'severe backache', 'ढाड दुख्ने', 'कम्मर दुख्ने', 'ढाड', 'कम्मर', 'coital bleeding'])) {
           clinicalComplaints.add('lower_back_pain');
         }
-        if (isOptionSelectedIn(s1Fallback, ['checkup', 'general checkup', 'routine checkup', 'सामान्य जाँच', 'जाँच'])) {
-          clinicalComplaints.add('checkup');
+        final isRoutineScreeningFallback = isOptionSelectedIn(s1Fallback, ['routine screening']);
+        if (isRoutineScreeningFallback ||
+            isOptionSelectedIn(s1Fallback, ['checkup', 'general checkup', 'routine checkup', 'सामान्य जाँच', 'जाँच'])) {
+          if (!clinicalComplaints.contains('checkup')) {
+            clinicalComplaints.add('checkup');
+          }
+          if (isRoutineScreeningFallback) {
+            complaintDetails['checkup'] = {
+              'present': true,
+              'active': true,
+              'options': const ['routine screening'],
+              'subOptions': const ['routine screening'],
+              'subOption': 'routine screening',
+              'remarks': '',
+            };
+          }
         }
       }
 

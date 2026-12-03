@@ -1593,11 +1593,13 @@ class PdfReportService {
         }
         return;
       }
-      final s = raw.toString().trim();
-      if (s.isEmpty) return;
-      final lower = s.toLowerCase();
-      if (seenOpts.add(lower)) {
-        optParts.add(s);
+      for (final part in raw.toString().split(',')) {
+        final s = ClinicalConstants.normalizeComplaintSubOption(part);
+        if (s.isEmpty) continue;
+        final lower = s.toLowerCase();
+        if (seenOpts.add(lower)) {
+          optParts.add(s);
+        }
       }
     }
 
@@ -7146,11 +7148,27 @@ class PdfReportService {
                         .toLowerCase()
                         .trim()
                     : '');
-            final List<String> selOpts = (cData?['options'] is List)
-                ? (cData!['options'] as List)
-                      .map((e) => e.toString().toLowerCase().trim())
-                      .toList()
-                : <String>[];
+            final List<String> selOpts = <String>[];
+            void addSelOpt(dynamic raw) {
+              if (raw == null) return;
+              if (raw is List) {
+                for (final item in raw) {
+                  addSelOpt(item);
+                }
+                return;
+              }
+              for (final part in raw.toString().split(',')) {
+                final norm = ClinicalConstants.normalizeComplaintSubOption(part)
+                    .toLowerCase()
+                    .trim();
+                if (norm.isNotEmpty && !selOpts.contains(norm)) {
+                  selOpts.add(norm);
+                }
+              }
+            }
+            addSelOpt(cData?['options']);
+            addSelOpt(cData?['subOptions']);
+            addSelOpt(cData?['subOption']);
             final String remVal = cData?['remarks']?.toString() ?? '';
 
             final durationList = isInfertilityDuration
@@ -7516,7 +7534,7 @@ class PdfReportService {
                 nameEn: 'checkup',
                 nameNe: 'सामान्य जाँच',
                 hasDuration: false,
-                options: ['routine screening'],
+                options: ClinicalConstants.checkupSubOptions,
               ),
             ],
           );

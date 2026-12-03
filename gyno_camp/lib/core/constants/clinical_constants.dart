@@ -164,6 +164,11 @@ class ClinicalConstants {
     'surgery',
   ];
 
+  // Checkup Sub-Options (Yellow Form Page 1 Station 1)
+  static const List<String> checkupSubOptions = [
+    'routine screening',
+  ];
+
   // Follow-up Destinations (Yellow Form Page 2)
   static const List<String> followUpDestinations = [
     'Health Post',
@@ -401,13 +406,19 @@ class ClinicalConstants {
     return clean;
   }
 
-  /// Normalizes Station 1 complaint sub-option spelling variants (e.g. `dysmenorroea` -> `dysmenorrhoea`).
+  /// Normalizes Station 1 complaint sub-option spelling/legacy variants
+  /// (e.g. `dysmenorroea` -> `dysmenorrhoea`, `routine wellness screening` -> `routine screening`).
   static String normalizeComplaintSubOption(String raw) {
     final clean = raw.trim();
     if (clean.isEmpty) return '';
-    final low = clean.toLowerCase();
+    final low = clean.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
     if (low == 'dysmenorroea' || low == 'dysmenorrhoea' || low == 'dysmenorrhea') {
       return 'dysmenorrhoea';
+    }
+    if (low == 'routine screening' ||
+        low == 'routine wellness screening' ||
+        low == 'wellness screening') {
+      return 'routine screening';
     }
     return clean;
   }

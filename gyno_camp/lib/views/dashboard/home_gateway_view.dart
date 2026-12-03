@@ -9087,13 +9087,27 @@ class _PatientDossierInspectionSheetState extends ConsumerState<_PatientDossierI
                             if (detailMap != null) {
                               final dur = detailMap['duration']?.toString().trim() ?? '';
                               if (dur.isNotEmpty) detailParts.add('Duration: $dur');
-                              final subOpt = detailMap['subOption']?.toString().trim() ?? '';
-                              if (subOpt.isNotEmpty) detailParts.add(subOpt);
-                              final opts = detailMap['options'];
-                              if (opts is List && opts.isNotEmpty) {
-                                final cleanOpts = opts.map((o) => o.toString().trim()).where((o) => o.isNotEmpty).join(', ');
-                                if (cleanOpts.isNotEmpty) detailParts.add(cleanOpts);
+                              final seenSubs = <String>{};
+                              final subParts = <String>[];
+                              void addSubVal(dynamic raw) {
+                                if (raw == null) return;
+                                if (raw is List) {
+                                  for (final item in raw) {
+                                    addSubVal(item);
+                                  }
+                                  return;
+                                }
+                                for (final part in raw.toString().split(',')) {
+                                  final norm = ClinicalConstants.normalizeComplaintSubOption(part);
+                                  if (norm.isNotEmpty && seenSubs.add(norm.toLowerCase())) {
+                                    subParts.add(norm);
+                                  }
+                                }
                               }
+                              addSubVal(detailMap['subOption']);
+                              addSubVal(detailMap['subOptions']);
+                              addSubVal(detailMap['options']);
+                              if (subParts.isNotEmpty) detailParts.add(subParts.join(', '));
                               final rem = detailMap['remarks']?.toString().trim() ?? '';
                               if (rem.isNotEmpty) detailParts.add('Note: $rem');
                             }
