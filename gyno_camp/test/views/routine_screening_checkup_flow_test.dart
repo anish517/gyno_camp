@@ -72,11 +72,8 @@ class _StubCampViewModel extends StateNotifier<CampState> implements CampViewMod
 }
 
 class _StubLookupRepository implements ILookupRepository {
-  final List<LookupItemModel> items;
-  _StubLookupRepository([this.items = const []]);
-
   @override
-  Future<List<LookupItemModel>> getAllItems({String? campId, String? tenantId}) async => items;
+  Future<List<LookupItemModel>> getAllItems({String? campId, String? tenantId}) async => const [];
 
   @override
   Future<List<LookupItemModel>> getItemsByCategory(
@@ -85,9 +82,8 @@ class _StubLookupRepository implements ILookupRepository {
     String? campId,
     List<String>? allowedCampIds,
     bool activeOnly = false,
-  }) async {
-    return items.where((i) => i.category == category && (!activeOnly || i.isActive)).toList();
-  }
+  }) async =>
+      const [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
