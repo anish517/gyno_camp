@@ -1099,10 +1099,16 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // Yellow Form OCR covers initial registration & Station 1-6 intake, which have
     // no "Surgery Performed" field (surgical outcomes belong on Follow-Up Visits).
-    final bool resolvedSurgeryDone =
-        existingVisit?.isFollowUp == true ? existingVisit!.surgeryDone : false;
-    final String? resolvedSurgeryType =
-        resolvedSurgeryDone ? existingVisit?.surgeryType : null;
+    final bool resolvedSurgeryDone;
+    final String? resolvedSurgeryType;
+    if (existingVisit != null && existingVisit.isFollowUp) {
+      resolvedSurgeryDone = existingVisit.surgeryDone;
+      resolvedSurgeryType =
+          resolvedSurgeryDone ? existingVisit.surgeryType : null;
+    } else {
+      resolvedSurgeryDone = false;
+      resolvedSurgeryType = null;
+    }
 
     final clinicalVisit = ClinicalVisitModel(
       id: resolvedVisitId,
