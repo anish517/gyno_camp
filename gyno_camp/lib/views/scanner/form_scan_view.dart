@@ -8690,8 +8690,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       final curRefLower = (normCurRef ?? '').trim().toLowerCase();
                       if (normCurRef != null &&
                           normCurRef.isNotEmpty &&
-                          !items.any((it) =>
-                              (it['val'] ?? '').toLowerCase() == curRefLower)) {
+                          !items.any((it) {
+                            final rawVal = (it['val'] ?? '').trim();
+                            if (rawVal.isEmpty) return false;
+                            final normItemVal =
+                                (ClinicalConstants.normalizeSurgicalReferral(rawVal) ?? rawVal)
+                                    .trim()
+                                    .toLowerCase();
+                            return normItemVal == curRefLower ||
+                                rawVal.toLowerCase() == curRefLower;
+                          })) {
                         items.add({'val': normCurRef, 'label': normCurRef});
                       }
 

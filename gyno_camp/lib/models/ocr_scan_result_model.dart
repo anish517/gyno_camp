@@ -310,11 +310,36 @@ ${page2.rawText}
       final s = v?.toString().trim();
       return (s != null && s.isNotEmpty) ? s : null;
     }
+    bool hasStation1AnamnesisData(Map<String, dynamic> obs) {
+      if (obs['deliveries'] != null ||
+          obs['livingChildren'] != null ||
+          obs['abortions'] != null) {
+        return true;
+      }
+      final cc = obs['clinicalComplaints'];
+      if (cc is List && cc.any((e) => e.toString().trim().isNotEmpty)) {
+        return true;
+      }
+      final details = obs['complaintDetails'];
+      if (details is Map) {
+        for (final v in details.values) {
+          if (v is Map && ClinicalConstants.hasMeaningfulComplaintDetail(v)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    final bool hasAnyAnamnesis =
+        hasStation1AnamnesisData(page1.obstetrics) ||
+        hasStation1AnamnesisData(page2.obstetrics);
+
     var resolvedAnamnesis = nonEmptyStr(page1.anamnesisDate) ??
         nonEmptyStr(page1.demographics['anamnesisDate']) ??
         nonEmptyStr(page2.anamnesisDate) ??
         nonEmptyStr(page2.demographics['anamnesisDate']) ??
-        harmonizedIntake;
+        (hasAnyAnamnesis ? harmonizedIntake : null);
     if (resolvedAnamnesis != null && p2Dates.isNotEmpty) {
       final dateCounts = <String, int>{};
       for (final d in p2Dates) {

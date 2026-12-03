@@ -165,18 +165,19 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
     String userRole = AppConstants.roleDataAnalyst,
     String deviceId = 'dev-field',
     String? targetDirectoryPath,
+    CampReportSummaryModel? summaryOverride,
   }) async {
-    if (state.summary == null) {
+    if (summaryOverride == null && state.summary == null) {
       await loadSummary(
         campId: state.selectedCampId,
         allowedCampIds: _lastAllowedCampIds,
       );
     }
-    if (state.summary == null) return null;
+    final summary = summaryOverride ?? state.summary;
+    if (summary == null) return null;
 
     state = state.copyWith(isExportingPdf: true, clearFeedback: true);
     try {
-      final summary = state.summary!;
       final bytes = await reportingRepository.generatePdfReport(summary);
 
       final filename = ReportFilenameHelper.campSummary(summary.campCode);
@@ -222,18 +223,19 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
     String userRole = AppConstants.roleDataAnalyst,
     String deviceId = 'dev-field',
     String? targetDirectoryPath,
+    CampReportSummaryModel? summaryOverride,
   }) async {
-    if (state.summary == null) {
+    if (summaryOverride == null && state.summary == null) {
       await loadSummary(
         campId: state.selectedCampId,
         allowedCampIds: _lastAllowedCampIds,
       );
     }
-    if (state.summary == null) return null;
+    final summary = summaryOverride ?? state.summary;
+    if (summary == null) return null;
 
     state = state.copyWith(isExportingExcel: true, clearFeedback: true);
     try {
-      final summary = state.summary!;
       final bytes = await reportingRepository.generateExcelReport(summary);
 
       final filename = ReportFilenameHelper.campExcelRegister(summary.campCode);
