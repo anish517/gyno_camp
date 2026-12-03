@@ -626,7 +626,7 @@ class PatientModel {
       spouseOrFatherName: map['spouse_or_father_name'] as String?,
       relationshipType: map['relationship_type'] as String?,
       mobile: map['mobile'] as String? ?? '',
-      province: map['province'] as String? ?? 'Bagmati',
+      province: (map['province'] as String?)?.trim() ?? '',
       district: map['district'] as String? ?? '',
       municipality: map['municipality'] as String? ?? '',
       ward: map['ward'] as String? ?? '',
@@ -724,18 +724,14 @@ class PatientModel {
       clinicalComplaints: (map['anamnesis_json'] ?? map['anamnesis_complaints']) != null
           ? (() {
               final raw = map['anamnesis_json'] ?? map['anamnesis_complaints'];
+              if (raw is Map) {
+                return ClinicalConstants.extractActiveAnamnesisComplaints(raw);
+              }
               if (raw is String && raw.trim().isNotEmpty) {
                 try {
                   final decoded = jsonDecode(raw);
                   if (decoded is Map) {
-                    final out = <String>{};
-                    if (decoded['clinicalComplaints'] is List) {
-                      out.addAll((decoded['clinicalComplaints'] as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty));
-                    }
-                    if (decoded['reasons'] is List) {
-                      out.addAll((decoded['reasons'] as List).map((e) => e.toString().trim()).where((s) => s.isNotEmpty));
-                    }
-                    return out.toList();
+                    return ClinicalConstants.extractActiveAnamnesisComplaints(decoded);
                   }
                   if (decoded is List) {
                     return decoded.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();

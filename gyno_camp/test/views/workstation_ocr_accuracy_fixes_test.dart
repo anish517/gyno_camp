@@ -88,6 +88,7 @@ class _TrackingPatientRepository implements IPatientRepository {
     String patientId, {
     String? patientUuid,
   }) async {
+    initialVisitFetchCount++;
     return visits
         .where((v) => v.patientId == patientId || (patientUuid != null && v.patientId == patientUuid))
         .toList();
@@ -100,18 +101,6 @@ class _TrackingPatientRepository implements IPatientRepository {
   }) async {
     final list = await getClinicalVisits(patientId, patientUuid: patientUuid);
     return list.isNotEmpty ? list.last : null;
-  }
-
-  @override
-  Future<ClinicalVisitModel?> getInitialClinicalVisit(
-    String patientId, {
-    String? patientUuid,
-  }) async {
-    initialVisitFetchCount++;
-    final list = (await getClinicalVisits(patientId, patientUuid: patientUuid))
-        .where((v) => !v.isFollowUp)
-        .toList();
-    return list.isNotEmpty ? list.first : null;
   }
 
   @override

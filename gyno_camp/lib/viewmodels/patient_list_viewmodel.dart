@@ -20,8 +20,11 @@ class PatientFilterCriteria {
   final String? surgeryDone; // 'all', 'yes', 'no'
   final String? surgicalReferral; // 'all', 'any', 'none', or specific referral hospital
   final String? surgeryType; // 'Open surgery', 'Laparoscopy', 'Vaginal route'
-  final String? popStage; // 'all', '0', '1', '2', '3', '4', '2+', 'unrecorded'
-  final String? chiefComplaint; // reason for visit / clinical complaint key
+  final String? popStage; // 'all', '0', '1', '2', '3', '4', '2+', '3+', 'unrecorded'
+  final String? visitReason; // Page 1 Reason for Visit key or 'unrecorded'
+  final List<String> visitReasonAliases; // Master Lookup aliases for visitReason
+  final String? chiefComplaint; // Station 1 Chief Clinical Complaint key or 'unrecorded'
+  final List<String> chiefComplaintAliases; // Master Lookup aliases for chiefComplaint
   final String? clinicalIntake; // 'all', 'completed', 'pending', 'followup'
   final String? treatmentLevel; // 'all', 'counseling', 'gyno_checkup', 'unassigned'
   final String? doctor; // 'all', 'unassigned', or specific doctor name
@@ -42,7 +45,10 @@ class PatientFilterCriteria {
     this.surgicalReferral,
     this.surgeryType,
     this.popStage,
+    this.visitReason,
+    this.visitReasonAliases = const [],
     this.chiefComplaint,
+    this.chiefComplaintAliases = const [],
     this.clinicalIntake,
     this.treatmentLevel,
     this.doctor,
@@ -63,6 +69,7 @@ class PatientFilterCriteria {
       (surgicalReferral != null && surgicalReferral!.trim().isNotEmpty && surgicalReferral != 'all') ||
       (surgeryType != null && surgeryType!.trim().isNotEmpty && surgeryType != 'all') ||
       (popStage != null && popStage != 'all') ||
+      (visitReason != null && visitReason!.trim().isNotEmpty && visitReason != 'all') ||
       (chiefComplaint != null && chiefComplaint!.trim().isNotEmpty && chiefComplaint != 'all') ||
       (clinicalIntake != null && clinicalIntake != 'all') ||
       (treatmentLevel != null && treatmentLevel != 'all' && treatmentLevel!.trim().isNotEmpty) ||
@@ -81,6 +88,7 @@ class PatientFilterCriteria {
     if (surgicalReferral != null && surgicalReferral!.trim().isNotEmpty && surgicalReferral != 'all') count++;
     if (surgeryType != null && surgeryType!.trim().isNotEmpty && surgeryType != 'all') count++;
     if (popStage != null && popStage != 'all') count++;
+    if (visitReason != null && visitReason!.trim().isNotEmpty && visitReason != 'all') count++;
     if (chiefComplaint != null && chiefComplaint!.trim().isNotEmpty && chiefComplaint != 'all') count++;
     if (clinicalIntake != null && clinicalIntake != 'all') count++;
     if (treatmentLevel != null && treatmentLevel != 'all' && treatmentLevel!.trim().isNotEmpty) count++;
@@ -103,7 +111,10 @@ class PatientFilterCriteria {
     String? surgicalReferral,
     String? surgeryType,
     String? popStage,
+    String? visitReason,
+    List<String>? visitReasonAliases,
     String? chiefComplaint,
+    List<String>? chiefComplaintAliases,
     String? clinicalIntake,
     String? treatmentLevel,
     String? doctor,
@@ -121,6 +132,7 @@ class PatientFilterCriteria {
     bool clearSurgicalReferral = false,
     bool clearSurgeryType = false,
     bool clearPopStage = false,
+    bool clearVisitReason = false,
     bool clearChiefComplaint = false,
     bool clearClinicalIntake = false,
     bool clearTreatmentLevel = false,
@@ -141,7 +153,10 @@ class PatientFilterCriteria {
       surgicalReferral: clearSurgicalReferral ? null : (surgicalReferral ?? this.surgicalReferral),
       surgeryType: clearSurgeryType ? null : (surgeryType ?? this.surgeryType),
       popStage: clearPopStage ? null : (popStage ?? this.popStage),
+      visitReason: clearVisitReason ? null : (visitReason ?? this.visitReason),
+      visitReasonAliases: clearVisitReason ? const [] : (visitReasonAliases ?? this.visitReasonAliases),
       chiefComplaint: clearChiefComplaint ? null : (chiefComplaint ?? this.chiefComplaint),
+      chiefComplaintAliases: clearChiefComplaint ? const [] : (chiefComplaintAliases ?? this.chiefComplaintAliases),
       clinicalIntake: clearClinicalIntake ? null : (clinicalIntake ?? this.clinicalIntake),
       treatmentLevel: clearTreatmentLevel ? null : (treatmentLevel ?? this.treatmentLevel),
       doctor: clearDoctor ? null : (doctor ?? this.doctor),
@@ -471,23 +486,28 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         if (filters.maxAge != null && p.age > filters.maxAge!) return false;
       }
 
+      String normalizePlace(String raw) => ClinicalConstants.stripParentheses(raw)
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), ' ');
+
       // Province
       if (filters.province != null && filters.province!.isNotEmpty && filters.province != 'all') {
-        if (p.province.toLowerCase() != filters.province!.toLowerCase()) return false;
+        if (normalizePlace(p.province) != normalizePlace(filters.province!)) return false;
       }
 
-      // District (ignore 'all' sentinel)
+      // District (exact canonical match; prevents substring collisions like 'Rupa' matching 'Rupakot')
       if (filters.district != null &&
           filters.district!.trim().isNotEmpty &&
           filters.district!.trim().toLowerCase() != 'all') {
-        if (!p.district.toLowerCase().contains(filters.district!.trim().toLowerCase())) return false;
+        if (normalizePlace(p.district) != normalizePlace(filters.district!)) return false;
       }
 
-      // Municipality (ignore 'all' sentinel)
+      // Municipality / Palika (exact canonical match)
       if (filters.municipality != null &&
           filters.municipality!.trim().isNotEmpty &&
           filters.municipality!.trim().toLowerCase() != 'all') {
-        if (!p.municipality.toLowerCase().contains(filters.municipality!.trim().toLowerCase())) return false;
+        if (normalizePlace(p.municipality) != normalizePlace(filters.municipality!)) return false;
       }
 
       // Marital status (supports 'unspecified' for blank OCR records and canonical aliases)
@@ -523,35 +543,30 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         }
       }
 
-      // Surgical Referral (strictly p.surgicalReferral, supporting dynamic hospitals)
+      // Surgical Referral (normalized to reject 'None'/'N/A' placeholders and match canonical hospitals)
       if (filters.surgicalReferral != null &&
           filters.surgicalReferral!.trim().isNotEmpty &&
           filters.surgicalReferral != 'all') {
         final refFilter = filters.surgicalReferral!.trim();
         final refFilterLower = refFilter.toLowerCase();
-        final refHosp = (p.surgicalReferral?.trim() ?? '');
-        final refHospLower = refHosp.toLowerCase();
+        final normalizedRef = ClinicalConstants.normalizeSurgicalReferral(p.surgicalReferral);
         if (refFilterLower == 'any' || refFilterLower == 'yes' || refFilterLower == 'referral') {
-          if (refHosp.isEmpty) return false;
+          if (normalizedRef == null || normalizedRef.isEmpty) return false;
         } else if (refFilterLower == 'none' || refFilterLower == 'no') {
-          if (refHosp.isNotEmpty) return false;
+          if (normalizedRef != null && normalizedRef.isNotEmpty) return false;
         } else if (refFilterLower == 'scheer') {
-          if (!refHospLower.contains('scheer')) return false;
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'Scheer Memorial')) return false;
         } else if (refFilterLower == 'model') {
-          if (!refHospLower.contains('model')) return false;
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'Model Hospital')) return false;
         } else if (refFilterLower == 'government') {
-          if (!refHospLower.contains('gov') && !refHospLower.contains('loc')) return false;
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'loc government')) return false;
         } else {
-          final fNorm = (ClinicalConstants.normalizeSurgicalReferral(refFilter) ?? refFilter).toLowerCase();
-          final hNorm = (ClinicalConstants.normalizeSurgicalReferral(refHosp) ?? refHosp).toLowerCase();
-          final fBase = ClinicalConstants.stripParentheses(refFilter).toLowerCase();
-          final hBase = ClinicalConstants.stripParentheses(refHosp).toLowerCase();
-          if (refHospLower.isEmpty) return false;
-          final matched = refHospLower == refFilterLower ||
-              (fNorm.isNotEmpty && hNorm == fNorm) ||
-              (fBase.isNotEmpty && hBase == fBase) ||
-              (fBase.length >= 4 && refHospLower.contains(fBase)) ||
-              (hBase.length >= 4 && refFilterLower.contains(hBase));
+          final targetBase = ClinicalConstants.stripParentheses(refFilter);
+          final matched = ReportingRepository.surgicalReferralMatchesFilter(
+                normalizedRef,
+                targetBase.isNotEmpty ? targetBase : refFilter,
+              ) ||
+              ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, refFilter);
           if (!matched) return false;
         }
       }
@@ -567,10 +582,12 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
       }
 
       // 3. Clinical & Staging Filters
-      // POP Stage (supports 0..4, '2+' significant prolapse, and 'unrecorded')
+      // POP Stage (supports 0..4, '2+' significant, '3+' severe, and 'unrecorded')
       if (filters.popStage != null && filters.popStage != 'all') {
-        if (filters.popStage == '2+') {
+        if (filters.popStage == '2+' || filters.popStage == 'significant') {
           if ((p.highestPopStage ?? -1) < 2) return false;
+        } else if (filters.popStage == '3+') {
+          if ((p.highestPopStage ?? -1) < 3) return false;
         } else if (filters.popStage == 'unrecorded') {
           if (p.highestPopStage != null) return false;
         } else if (p.highestPopStage?.toString() != filters.popStage) {
@@ -578,60 +595,35 @@ class PatientListViewModel extends StateNotifier<PatientListState> {
         }
       }
 
-      // Chief complaint / Visit Reason (checks both Page 1 reasonsForVisit and Station 1 clinicalComplaints)
-      if (filters.chiefComplaint != null && filters.chiefComplaint!.trim().isNotEmpty && filters.chiefComplaint != 'all') {
-        if (filters.chiefComplaint == 'unrecorded') {
-          final hasAny = p.reasonsForVisit.any((r) => r.trim().isNotEmpty) ||
-              p.clinicalComplaints.any((c) => c.trim().isNotEmpty);
-          if (hasAny) return false;
+      // Reason for Visit (Page 1 intake reasons — shared ReportingRepository matcher + lookup aliases)
+      if (filters.visitReason != null &&
+          filters.visitReason!.trim().isNotEmpty &&
+          filters.visitReason != 'all') {
+        if (filters.visitReason == 'unrecorded') {
+          if (p.reasonsForVisit.any((r) => r.trim().isNotEmpty)) return false;
         } else {
-          final cLower = filters.chiefComplaint!.trim().toLowerCase().replaceAll('_', ' ');
-          final cBase = ClinicalConstants.stripParentheses(cLower).toLowerCase();
-          final allReasonsAndComplaints = <String>[
-            ...p.reasonsForVisit,
-            ...p.clinicalComplaints,
-          ];
-          final matchesComplaint = allReasonsAndComplaints.any((r) {
-            final rLower = r.trim().toLowerCase().replaceAll('_', ' ');
-            final rBase = ClinicalConstants.stripParentheses(rLower).toLowerCase();
-            if (rLower.isEmpty) return false;
-            if (rLower == cLower || (cBase.isNotEmpty && rBase == cBase)) return true;
-            if (cBase.length >= 5 && cBase != 'pain' && rBase != 'pain') {
-              if (rBase.contains(cBase) || (rBase.length >= 5 && cBase.contains(rBase))) return true;
-            }
-            if (cLower.contains('hanging') || cLower.contains('prolapse') || cLower.contains('खस्ने')) {
-              return rLower.contains('hanging') || rLower.contains('prolapse') || rLower.contains('खस्ने');
-            }
-            if (cLower.contains('discharge') || cLower.contains('itching') || cLower.contains('स्राव') || cLower.contains('चिलाउने')) {
-              return rLower.contains('discharge') || rLower.contains('itching') || rLower.contains('सेतो') || rLower.contains('चिलाउने') || rLower.contains('स्राव');
-            }
-            if (cLower.contains('urine') || cLower.contains('पिसाब')) {
-              return rLower.contains('urine') || rLower.contains('dysuria') || rLower.contains('पिसाब');
-            }
-            if (cLower.contains('stool') || cLower.contains('bowel') || cLower.contains('दिसा')) {
-              return rLower.contains('stool') || rLower.contains('bowel') || rLower.contains('constipation') || rLower.contains('दिसा');
-            }
-            if (cLower.contains('abdomen') || cLower.contains('abdominal') || (cLower.contains('तल्लो पेट') && !cLower.contains('कम्मर'))) {
-              return rLower.contains('abdomen') || rLower.contains('abdominal') || rLower.contains('तल्लो पेट');
-            }
-            if (cLower.contains('back') || cLower.contains('backache') || (cLower.contains('कम्मर') && !cLower.contains('तल्लो पेट'))) {
-              return rLower.contains('back') || rLower.contains('backache') || rLower.contains('कम्मर') || rLower.contains('ढाड');
-            }
-            if (cBase == 'pain' || (cLower.contains('pain') && !cLower.contains('abdomen') && !cLower.contains('back')) || cLower.contains('दुखाई') || cLower.contains('दुख्ने')) {
-              return rLower.contains('pain') || rLower.contains('दुख्ने') || rLower.contains('दुखाई') || rLower.contains('तल्लो पेट') || rLower.contains('कम्मर');
-            }
-            if (cLower.contains('menstrual') || cLower.contains('महिनावारी') || cLower.contains('bleeding')) {
-              return rLower.contains('menstrual') || rLower.contains('महिनावारी') || rLower.contains('bleeding');
-            }
-            if (cLower.contains('infertility') || cLower.contains('बाँझोपन') || cLower.contains('निःसन्तान')) {
-              return rLower.contains('infertility') || rLower.contains('निःसन्तान') || rLower.contains('बाँझोपन');
-            }
-            if (cLower.contains('checkup') || cLower.contains('routine') || cLower.contains('जाँच')) {
-              return rLower.contains('checkup') || rLower.contains('routine') || rLower.contains('जाँच');
-            }
-            return false;
-          });
-          if (!matchesComplaint) return false;
+          final matchedReason = ReportingRepository.visitReasonMatchesFilter(
+            reasonsForVisit: p.reasonsForVisit,
+            targetReason: filters.visitReason!,
+            lookupAliases: filters.visitReasonAliases,
+          );
+          if (!matchedReason) return false;
+        }
+      }
+
+      // Chief Clinical Complaint (Station 1 anamnesis symptoms — shared ReportingRepository matcher + lookup aliases)
+      if (filters.chiefComplaint != null &&
+          filters.chiefComplaint!.trim().isNotEmpty &&
+          filters.chiefComplaint != 'all') {
+        if (filters.chiefComplaint == 'unrecorded') {
+          if (p.clinicalComplaints.any((c) => c.trim().isNotEmpty)) return false;
+        } else {
+          final matchedComplaint = ReportingRepository.chiefComplaintListMatchesFilter(
+            activeComplaints: p.clinicalComplaints,
+            targetComplaint: filters.chiefComplaint!,
+            lookupAliases: filters.chiefComplaintAliases,
+          );
+          if (!matchedComplaint) return false;
         }
       }
 
