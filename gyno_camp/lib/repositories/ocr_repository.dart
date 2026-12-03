@@ -1234,10 +1234,10 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // Only persist a clinical_visits row when the scan actually contains Station 1–6 clinical
     // data (or updates an existing visit). Pure Page-1 Registration-only scans must NOT insert
-    // empty clinical_visits rows that falsely mark unexamined patients as CLINICAL COMPLETED.
+    // empty clinical_visits rows that falsely mark unexamined patients as CLINICAL COMPLETED,
+    // even if anamnesisDate defaulted to intakeDate.
     final bool shouldSaveVisit = existingVisit != null ||
         clinicalVisit.hasAnyClinicalData ||
-        clinicalVisit.anamnesisDate != null ||
         clinicalVisit.examDate != null ||
         clinicalVisit.labTestDate != null ||
         clinicalVisit.conclusionDate != null ||

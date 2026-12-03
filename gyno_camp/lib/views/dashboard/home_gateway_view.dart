@@ -33,6 +33,7 @@ import '../../core/constants/clinical_constants.dart';
 import '../reports/camp_report_view.dart';
 import '../scanner/form_scan_view.dart';
 import '../sync/sync_status_view.dart';
+import '../../repositories/reporting_repository.dart';
 import '../../viewmodels/reporting_viewmodel.dart';
 import '../../viewmodels/patient_registration_viewmodel.dart';
 import '../../models/lookup_item_model.dart';
@@ -4407,6 +4408,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   bool _isExportingExcel = false;
   int _registryPage = 0; // pagination: current page for patient registry
   final Map<String, ClinicalVisitModel> _patientVisits = {};
+  final Set<String> _attemptedVisitPatientIds = {};
+  int _visitLoadGeneration = 0;
   bool _isLoadingVisits = false;
   List<PatientModel> _workstationPatients = [];
   bool _isLoadingPatients = false;
@@ -4460,10 +4463,12 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
 
     // If non-superadmin and no assigned camps exist, clear immediately
     if (!isSuperAdmin && visibleCamps.isEmpty) {
+      _visitLoadGeneration++;
       if (mounted) {
         setState(() {
           _workstationPatients = [];
           _patientVisits.clear();
+          _attemptedVisitPatientIds.clear();
           _campVisitReasons = [];
           _campChiefComplaints = [];
           _campDiagnoses = [];
@@ -4480,10 +4485,12 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         ? (!isSuperAdmin ? visibleCampIds : null)
         : [campId];
 
+    _visitLoadGeneration++;
     if (mounted) {
       setState(() {
         _isLoadingPatients = true;
         _patientVisits.clear();
+        _attemptedVisitPatientIds.clear();
       });
     }
     try {
@@ -4514,6 +4521,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       if (summary != null && summary.visits.isNotEmpty) {
         for (final v in summary.visits) {
           _patientVisits[v.patientId] = v;
+          _attemptedVisitPatientIds.add(v.patientId);
         }
       }
 
@@ -4560,11 +4568,23 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   }
 
   void _loadVisitsForPatients(List<PatientModel> patients) async {
-    if (_isLoadingVisits) return;
+    final missingPatients = patients
+        .where((p) =>
+            !_patientVisits.containsKey(p.patientId) &&
+            !_attemptedVisitPatientIds.contains(p.patientId))
+        .toList();
+    if (missingPatients.isEmpty) return;
+
+    final generation = _visitLoadGeneration;
     _isLoadingVisits = true;
+    for (final p in missingPatients) {
+      _attemptedVisitPatientIds.add(p.patientId);
+    }
+
     final repo = ref.read(patientRepositoryProvider);
     final Map<String, ClinicalVisitModel> loaded = {};
-    for (final p in patients) {
+    for (final p in missingPatients) {
+      if (generation != _visitLoadGeneration) return;
       try {
         final visit = await repo.getInitialClinicalVisit(p.patientId, patientUuid: p.id);
         if (visit != null) {
@@ -4572,6 +4592,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         }
       } catch (_) {}
     }
+
+    if (generation != _visitLoadGeneration) return;
     if (mounted && loaded.isNotEmpty) {
       setState(() {
         _patientVisits.addAll(loaded);
@@ -4621,19 +4643,71 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     _fetchDataForCamp(_selectedCampId);
   }
 
-  Future<void> _exportExcel(UserModel? user, String deviceId) async {
+  bool get _hasClientOnlyFilter =>
+      _searchController.text.trim().isNotEmpty ||
+      _selectedSurgery != 'all' ||
+      _selectedAgeBracket != 'all' ||
+      _highBpOnly ||
+      _selectedIntakeStatus != 'all';
+
+  Future<void> _exportExcel(
+    UserModel? user,
+    String deviceId, {
+    List<PatientModel>? filteredPatients,
+  }) async {
     setState(() => _isExportingExcel = true);
     try {
+      CampReportSummaryModel? summaryOverride;
+      if (_hasClientOnlyFilter && filteredPatients != null) {
+        final campState = ref.read(campStateProvider);
+        CampModel? targetCamp;
+        if (_selectedCampId != 'all') {
+          try {
+            targetCamp = campState.camps.firstWhere((c) => c.id == _selectedCampId);
+          } catch (_) {}
+        }
+        final filteredVisits = <ClinicalVisitModel>[];
+        for (final p in filteredPatients) {
+          final v = _patientVisits[p.patientId];
+          if (v != null && !v.isFollowUp) {
+            filteredVisits.add(v);
+          }
+        }
+        final applied = <String, String>{
+          if (_selectedPopStage != 'all') 'POP Stage': _selectedPopStage,
+          if (_selectedVisitReason != 'all') 'Visit Reason': _selectedVisitReason,
+          if (_selectedComplaint != 'all') 'Chief Complaint': _selectedComplaint,
+          if (_selectedSurgery != 'all') 'Surgical Referral': _selectedSurgery,
+          if (_selectedAgeBracket != 'all') 'Age Cohort': _selectedAgeBracket,
+          if (_selectedDiagnosis != 'all') 'Diagnosis': _selectedDiagnosis,
+          if (_selectedTreatment != 'all') 'Treatment': _selectedTreatment,
+          if (_selectedTreatmentLevel != 'all') 'Consultation': _selectedTreatmentLevel,
+          if (_selectedIntakeStatus != 'all') 'Intake Status': _selectedIntakeStatus,
+          if (_highBpOnly) 'Vitals Alert': 'HTN >= 140/90',
+          if (_selectedDoctor != 'all') 'Doctor': _selectedDoctor,
+          if (_selectedNurse != 'all') 'Nurse': _selectedNurse,
+          if (_searchController.text.trim().isNotEmpty) 'Search': _searchController.text.trim(),
+        };
+        summaryOverride = ReportAggregationService().aggregate(
+          camp: targetCamp,
+          patients: filteredPatients,
+          visits: filteredVisits,
+          generatedBy: user?.name ?? 'Data Analyst',
+          appliedFilters: applied,
+        );
+      }
       final savedPath = await ref.read(reportingViewModelProvider.notifier).exportExcel(
             userId: user?.id ?? 'usr-analyst',
             userName: user?.name ?? 'Data Analyst',
             userRole: user?.role.toDbString() ?? 'DATA_ANALYST',
             deviceId: deviceId,
+            summaryOverride: summaryOverride,
           );
       if (mounted) {
         if (savedPath != null) {
           final campState = ref.read(campStateProvider);
-          final campCode = campState.selectedCamp?.campCode ??
+          final campCode = summaryOverride?.campCode ??
+              campState.selectedCamp?.campCode ??
               campState.activeCamp?.campCode ??
               (_selectedCampId != 'all' ? _selectedCampId : 'CAMP');
           final result = DownloadResult.fromSavedPath(
@@ -4686,15 +4760,21 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     });
 
     try {
+      final patientRepo = ref.read(patientRepositoryProvider);
+      final allVisits = await patientRepo.getClinicalVisits(
+        patient.patientId,
+        patientUuid: patient.id,
+      );
       final visit = _patientVisits[patient.patientId] ??
-          await ref.read(patientRepositoryProvider).getInitialClinicalVisit(
-                patient.patientId,
-                patientUuid: patient.id,
-              );
+          await patientRepo.getInitialClinicalVisit(
+            patient.patientId,
+            patientUuid: patient.id,
+          );
 
       final savedPath = await ref.read(reportingViewModelProvider.notifier).exportIndividualPatientPdf(
             patient: patient,
             visit: visit,
+            allVisits: allVisits,
             camp: targetCamp,
             organizationName: targetCamp?.organizationName,
             userId: user?.id ?? 'usr-analyst',
@@ -4754,125 +4834,46 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     );
   }
 
-  bool _matchesVisitReason(PatientModel p, String reasonKey) {
-    if (reasonKey == 'all') return true;
-    final keyNorm = reasonKey.trim().toLowerCase();
-    final reasons = p.reasonsForVisit.map((r) => r.trim().toLowerCase()).toList();
-
-    // 1. Direct match on reasons
-    if (reasons.any((r) => r == keyNorm || r.contains(keyNorm) || keyNorm.contains(r))) {
-      return true;
-    }
-
-    // 2. Check against dynamic Master Data Visit Reasons
-    for (final item in _campVisitReasons) {
-      final c = item.code.toLowerCase();
-      final en = item.labelEn.toLowerCase();
-      final ne = item.labelNe.toLowerCase();
-      final id = item.id.toLowerCase();
-
-      if (keyNorm == c || keyNorm == en || (ne.isNotEmpty && keyNorm == ne) || keyNorm == id) {
-        if (reasons.any((r) => r == c || r == en || (ne.isNotEmpty && r == ne) || r == id)) return true;
+  List<String> _lookupAliasesForKey(List<LookupItemModel> items, String key) {
+    final keyNorm = key.trim().toLowerCase();
+    final keySpaced = keyNorm.replaceAll('_', ' ');
+    final aliases = <String>{};
+    for (final item in items) {
+      final c = item.code.toLowerCase().trim();
+      final cSpaced = c.replaceAll('_', ' ');
+      final en = item.labelEn.toLowerCase().trim();
+      final ne = item.labelNe.toLowerCase().trim();
+      final id = item.id.toLowerCase().trim();
+      if (keyNorm == c ||
+          keySpaced == cSpaced ||
+          keyNorm == en ||
+          keySpaced == en ||
+          (ne.isNotEmpty && (keyNorm == ne || keySpaced == ne)) ||
+          keyNorm == id) {
+        if (c.isNotEmpty) aliases.add(c);
+        if (en.isNotEmpty) aliases.add(en);
+        if (ne.isNotEmpty) aliases.add(ne);
       }
     }
+    return aliases.toList();
+  }
 
-    // 3. Clinical semantic alias matching
-    if (keyNorm.contains('prolapse') || keyNorm.contains('hanging') || keyNorm.contains('खस्ने') || keyNorm.contains('खसेको')) {
-      return reasons.any((r) => r.contains('prolapse') || r.contains('hanging') || r.contains('खस्ने') || r.contains('खसेको'));
-    }
-    if (keyNorm.contains('discharge') || keyNorm.contains('itching') || keyNorm.contains('स्राव') || keyNorm.contains('चिलाउने') || keyNorm.contains('सेतो')) {
-      return reasons.any((r) => r.contains('discharge') || r.contains('itching') || r.contains('स्राव') || r.contains('चिलाउने') || r.contains('सेतो'));
-    }
-    if (keyNorm.contains('urine') || keyNorm.contains('micturition') || keyNorm.contains('dysuria') || keyNorm.contains('पिसाब')) {
-      return reasons.any((r) => r.contains('urine') || r.contains('micturition') || r.contains('dysuria') || r.contains('पिसाब') || r.contains('incontinence'));
-    }
-    if (keyNorm.contains('stool') || keyNorm.contains('bowel') || keyNorm.contains('constipation') || keyNorm.contains('दिसा')) {
-      return reasons.any((r) => r.contains('stool') || r.contains('bowel') || r.contains('constipation') || r.contains('दिसा'));
-    }
-    if (keyNorm.contains('pain') || keyNorm.contains('backache') || keyNorm.contains('दुखाई') || keyNorm.contains('दुख्ने') || keyNorm.contains('तल्लो पेट')) {
-      return reasons.any((r) => r.contains('pain') || r.contains('backache') || r.contains('दुखाई') || r.contains('दुख्ने') || r.contains('तल्लो पेट'));
-    }
-    if (keyNorm.contains('menstrual') || keyNorm.contains('महिनावारी') || keyNorm.contains('bleeding')) {
-      return reasons.any((r) => r.contains('menstrual') || r.contains('महिनावारी') || r.contains('bleeding'));
-    }
-    if (keyNorm.contains('infertility') || keyNorm.contains('बाँझोपन') || keyNorm.contains('निःसन्तान')) {
-      return reasons.any((r) => r.contains('infertility') || r.contains('बाँझोपन') || r.contains('निःसन्तान'));
-    }
-    if (keyNorm.contains('oncology') || keyNorm.contains('cancer') || keyNorm.contains('क्यान्सर')) {
-      return reasons.any((r) => r.contains('oncology') || r.contains('cancer') || r.contains('क्यान्सर'));
-    }
-    if (keyNorm.contains('checkup') || keyNorm.contains('routine') || keyNorm.contains('जाँच')) {
-      return reasons.any((r) => r.contains('checkup') || r.contains('routine') || r.contains('जाँच'));
-    }
-
-    return false;
+  bool _matchesVisitReason(PatientModel p, String reasonKey) {
+    if (reasonKey == 'all') return true;
+    return ReportingRepository.visitReasonMatchesFilter(
+      reasonsForVisit: p.reasonsForVisit,
+      targetReason: reasonKey,
+      lookupAliases: _lookupAliasesForKey(_campVisitReasons, reasonKey),
+    );
   }
 
   bool _matchesComplaint(PatientModel p, ClinicalVisitModel? visit, String complaintKey) {
     if (complaintKey == 'all') return true;
-    if (visit == null) return false;
-    final keyNorm = complaintKey.trim().toLowerCase();
-    final anamnesis = visit.anamnesisComplaints.toString().toLowerCase();
-    final clinicalComplaints = (visit.anamnesisComplaints['clinicalComplaints'] as List?)
-            ?.map((e) => e.toString().toLowerCase().trim())
-            .toList() ??
-        [];
-
-    // 1. Direct match on clinical complaints or anamnesis text
-    if (clinicalComplaints.any((c) => c == keyNorm || c.contains(keyNorm) || keyNorm.contains(c)) ||
-        anamnesis.contains(keyNorm)) {
-      return true;
-    }
-
-    // 2. Check against dynamic Master Data Chief Complaints
-    for (final item in _campChiefComplaints) {
-      final c = item.code.toLowerCase().trim();
-      final en = item.labelEn.toLowerCase().trim();
-      final ne = item.labelNe.toLowerCase().trim();
-      final id = item.id.toLowerCase().trim();
-
-      if (keyNorm == c || keyNorm == en || (ne.isNotEmpty && keyNorm == ne) || keyNorm == id) {
-        if (clinicalComplaints.any((cc) => cc == c || cc == en || (ne.isNotEmpty && cc == ne))) return true;
-        if (anamnesis.contains(c) || anamnesis.contains(en) || (ne.isNotEmpty && anamnesis.contains(ne))) return true;
-      }
-    }
-
-    // 3. Clinical semantic alias matching (bilingual English + Nepali)
-    if (keyNorm.contains('prolapse') || keyNorm.contains('hanging') || keyNorm.contains('खस्ने') || keyNorm.contains('खसेको')) {
-      return anamnesis.contains('hanging') || anamnesis.contains('prolapse') || anamnesis.contains('खस्ने') || anamnesis.contains('खसेको') || anamnesis.contains('mass');
-    }
-    if (keyNorm.contains('discharge') || keyNorm.contains('itching') || keyNorm.contains('स्राव') || keyNorm.contains('चिलाउने') || keyNorm.contains('सेतो')) {
-      return anamnesis.contains('discharge') || anamnesis.contains('itching') || anamnesis.contains('स्राव') || anamnesis.contains('चिलाउने') || anamnesis.contains('सेतो');
-    }
-    if (keyNorm.contains('urine') || keyNorm.contains('micturition') || keyNorm.contains('dysuria') || keyNorm.contains('पिसाब')) {
-      return anamnesis.contains('urine') || anamnesis.contains('micturition') || anamnesis.contains('dysuria') || anamnesis.contains('पिसाब') || anamnesis.contains('incontinence');
-    }
-    if (keyNorm.contains('stool') || keyNorm.contains('bowel') || keyNorm.contains('constipation') || keyNorm.contains('दिसा')) {
-      return anamnesis.contains('stool') || anamnesis.contains('bowel') || anamnesis.contains('constipation') || anamnesis.contains('दिसा');
-    }
-    if (keyNorm.contains('abdomen') || keyNorm.contains('abdominal') || (keyNorm.contains('तल्लो पेट') && !keyNorm.contains('कम्मर'))) {
-      return anamnesis.contains('abdomen') || anamnesis.contains('abdominal') || anamnesis.contains('तल्लो पेट');
-    }
-    if (keyNorm.contains('back') || keyNorm.contains('backache') || (keyNorm.contains('कम्मर') && !keyNorm.contains('तल्लो पेट'))) {
-      return anamnesis.contains('back') || anamnesis.contains('backache') || anamnesis.contains('कम्मर') || anamnesis.contains('ढाड');
-    }
-    if (keyNorm.contains('pain') || keyNorm.contains('दुखाई') || keyNorm.contains('दुख्ने')) {
-      return anamnesis.contains('pain') || anamnesis.contains('backache') || anamnesis.contains('दुखाई') || anamnesis.contains('दुख्ने') || anamnesis.contains('तल्लो पेट') || anamnesis.contains('कम्मर');
-    }
-    if (keyNorm.contains('menstrual') || keyNorm.contains('महिनावारी') || keyNorm.contains('bleeding')) {
-      return anamnesis.contains('menstrual') || anamnesis.contains('महिनावारी') || anamnesis.contains('bleeding');
-    }
-    if (keyNorm.contains('infertility') || keyNorm.contains('बाँझोपन') || keyNorm.contains('निःसन्तान')) {
-      return anamnesis.contains('infertility') || anamnesis.contains('बाँझोपन') || anamnesis.contains('निःसन्तान');
-    }
-    if (keyNorm.contains('oncology') || keyNorm.contains('cancer') || keyNorm.contains('क्यान्सर')) {
-      return anamnesis.contains('oncology') || anamnesis.contains('cancer') || anamnesis.contains('क्यान्सर');
-    }
-    if (keyNorm.contains('checkup') || keyNorm.contains('routine') || keyNorm.contains('जाँच')) {
-      return anamnesis.contains('checkup') || anamnesis.contains('routine') || anamnesis.contains('जाँच');
-    }
-
-    return false;
+    return ReportingRepository.chiefComplaintMatchesFilter(
+      visit: visit,
+      targetComplaint: complaintKey,
+      lookupAliases: _lookupAliasesForKey(_campChiefComplaints, complaintKey),
+    );
   }
 
   bool _matchesTreatment(PatientModel p, ClinicalVisitModel? visit, String treatmentKey) {
@@ -4882,8 +4883,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     final surgicalReferral = visit != null ? visit.surgicalReferral : p.surgicalReferral;
     final surgeryDone = p.surgeryDone == true || (visit?.surgeryDone == true);
     final counselingList = visit != null ? visit.counseling : p.counseling;
-    final meds = visit != null ? visit.medications : p.medications;
-    final customMed = visit != null ? visit.customMedication : p.customMedication;
+    final allMeds = visit != null
+        ? visit.uniqueAllMedications
+        : ClinicalConstants.combineUniqueMedications(p.medications, p.customMedication);
 
     switch (treatmentKey) {
       case 'pessary':
@@ -4891,21 +4893,22 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
             (pessarySize != null && pessarySize.trim().isNotEmpty);
       case 'surgery':
         return surgeryDone ||
-            (surgicalReferral != null && surgicalReferral.trim().isNotEmpty);
+            ClinicalConstants.normalizeSurgicalReferral(surgicalReferral) != null;
       case 'counseling':
         return counselingList.isNotEmpty;
       case 'medications':
-        return meds.isNotEmpty || (customMed != null && customMed.trim().isNotEmpty);
+        return allMeds.any(ReportingRepository.isRealMedication);
       default:
         if (treatmentKey.startsWith('med:')) {
-          final targetMed = treatmentKey.substring(4).toLowerCase().trim();
-          final hasStandard = meds.any((m) => m.toLowerCase().contains(targetMed));
-          final hasCustom = customMed?.toLowerCase().contains(targetMed) ?? false;
-          return hasStandard || hasCustom;
+          final targetMed = ReportingRepository.foldAccents(treatmentKey.substring(4).trim());
+          return allMeds.any((m) => ReportingRepository.foldAccents(m).contains(targetMed));
         }
         if (treatmentKey.startsWith('hosp:')) {
-          final targetHosp = treatmentKey.substring(5).toLowerCase().trim();
-          return surgicalReferral?.toLowerCase().contains(targetHosp) ?? false;
+          final targetHosp = treatmentKey.substring(5).trim();
+          return ReportingRepository.surgicalReferralMatchesFilter(
+            surgicalReferral,
+            targetHosp,
+          );
         }
         return true;
     }
@@ -5200,12 +5203,12 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     for (final p in campScopedPatients) {
       final v = _patientVisits[p.patientId];
       if (v != null) {
-        final complaints = (v.anamnesisComplaints['clinicalComplaints'] as List?)
-            ?.map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty) ?? const [];
+        final complaints = ReportingRepository.extractActiveVisitComplaints(v);
         for (final c in complaints) {
           final cCode = c.toLowerCase();
-          final label = ClinicalConstants.visitReasonOptions[cCode] ??
+          final label = ReportingRepository.canonicalStation1ComplaintLabels[cCode] ??
+              ReportingRepository.canonicalStation1ComplaintLabels[cCode.replaceAll('_', ' ')] ??
+              ClinicalConstants.visitReasonOptions[cCode] ??
               ClinicalConstants.visitReasonOptions[cCode.replaceAll('_', ' ')] ??
               c;
           final semKey = canonicalReasonOrComplaintKey('$cCode $label');
@@ -5239,24 +5242,34 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       'counseling': 'Specific Counseling (विशेष परामर्श)',
       'medications': 'All Medications Prescribed (औषधी)',
     };
-    void addRecordedTreatment(String keyPrefix, String displayPrefix, String rawName) {
+    final seenMedFoldedKeys = <String>{};
+    final seenNormalizedHospKeys = <String>{};
+    void addRecordedMedication(String rawName, {String? customDisplay}) {
       final clean = rawName.trim();
-      if (clean.isEmpty) return;
-      final key = '$keyPrefix${clean.toLowerCase()}';
-      treatmentDefinitions.putIfAbsent(key, () => '$displayPrefix$clean');
+      if (clean.isEmpty || !ReportingRepository.isRealMedication(clean)) return;
+      final folded = ReportingRepository.foldAccents(clean);
+      if (seenMedFoldedKeys.add(folded)) {
+        treatmentDefinitions.putIfAbsent('med:${clean.toLowerCase()}', () => customDisplay ?? 'Rx: $clean');
+      }
+    }
+    void addRecordedHospital(String rawName, {String? customDisplay}) {
+      final normalized = ClinicalConstants.normalizeSurgicalReferral(rawName);
+      if (normalized == null || normalized.isEmpty) return;
+      final normKey = normalized.toLowerCase();
+      if (seenNormalizedHospKeys.add(normKey)) {
+        treatmentDefinitions.putIfAbsent('hosp:$normKey', () => customDisplay ?? 'Ref: $normalized');
+      }
     }
 
     for (final med in _campMedicines) {
       final name = med.labelEn.trim();
       if (name.isNotEmpty) {
-        treatmentDefinitions.putIfAbsent('med:${name.toLowerCase()}', () => 'Rx: ${med.bilingualLabel}');
+        addRecordedMedication(name, customDisplay: 'Rx: ${med.bilingualLabel}');
       }
     }
     if (summary != null) {
       for (final medName in summary.medicationDispensedCounts.keys) {
-        if (!ReportAggregationService.isDosageInstruction(medName)) {
-          addRecordedTreatment('med:', 'Rx: ', medName);
-        }
+        addRecordedMedication(medName);
       }
     }
     for (final p in campScopedPatients) {
@@ -5265,28 +5278,26 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           ? v.uniqueAllMedications
           : ClinicalConstants.combineUniqueMedications(p.medications, p.customMedication);
       for (final m in meds) {
-        if (!ReportAggregationService.isDosageInstruction(m)) {
-          addRecordedTreatment('med:', 'Rx: ', m);
-        }
+        addRecordedMedication(m);
       }
     }
 
     for (final hosp in _campReferralHospitals) {
       final name = hosp.labelEn.trim();
       if (name.isNotEmpty) {
-        treatmentDefinitions.putIfAbsent('hosp:${name.toLowerCase()}', () => 'Ref: ${hosp.bilingualLabel}');
+        addRecordedHospital(name, customDisplay: 'Ref: ${hosp.bilingualLabel}');
       }
     }
     if (summary != null) {
       for (final hospName in summary.surgicalReferralCounts.keys) {
-        addRecordedTreatment('hosp:', 'Ref: ', hospName);
+        addRecordedHospital(hospName);
       }
     }
     for (final p in campScopedPatients) {
       final v = _patientVisits[p.patientId];
       final refHosp = v != null ? v.surgicalReferral : p.surgicalReferral;
       if (refHosp != null) {
-        addRecordedTreatment('hosp:', 'Ref: ', refHosp);
+        addRecordedHospital(refHosp);
       }
     }
     if (_selectedTreatment != 'all' && !treatmentDefinitions.containsKey(_selectedTreatment)) {
@@ -5313,6 +5324,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       '3': 0,
       '4': 0,
       'significant': 0,
+      '3+': 0,
+      'unrecorded': 0,
     };
     for (final p in campScopedPatients) {
       final v = _patientVisits[p.patientId];
@@ -5325,6 +5338,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         if (stage >= 2) {
           popStageCounts['significant'] = (popStageCounts['significant'] ?? 0) + 1;
         }
+        if (stage >= 3) {
+          popStageCounts['3+'] = (popStageCounts['3+'] ?? 0) + 1;
+        }
+      } else {
+        popStageCounts['unrecorded'] = (popStageCounts['unrecorded'] ?? 0) + 1;
       }
     }
 
@@ -5341,11 +5359,14 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     int age36to50 = 0;
     int age51to65 = 0;
     int ageOver65 = 0;
+    int ageUnspecified = 0;
 
     for (final p in campScopedPatients) {
       final v = _patientVisits[p.patientId];
-      final refHosp = (v?.surgicalReferral?.trim() ?? p.surgicalReferral?.trim() ?? '');
-      if (refHosp.isNotEmpty) {
+      final refHosp = ClinicalConstants.normalizeSurgicalReferral(
+        v?.surgicalReferral ?? p.surgicalReferral,
+      );
+      if (refHosp != null && refHosp.isNotEmpty) {
         surgeryReferralCount++;
         final lowerHosp = refHosp.toLowerCase();
         if (lowerHosp.contains('scheer')) surgeryScheerCount++;
@@ -5364,7 +5385,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         fullCheckUpCount++;
       }
 
-      if (p.age < 20) {
+      if (p.age <= 0) {
+        ageUnspecified++;
+      } else if (p.age < 20) {
         ageUnder20++;
       } else if (p.age <= 35) {
         age20to35++;
@@ -5377,7 +5400,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       }
     }
 
-    // Collect dynamic diagnoses from Master Data, visits, and summary (case-insensitively deduplicated)
+    // Collect dynamic diagnoses from Master Data, visits, and patient fallback (case-insensitively deduplicated)
     final dynamicDiagnosesMap = <String, String>{};
     for (final item in _campDiagnoses) {
       if (item.isActive && item.labelEn.trim().isNotEmpty) {
@@ -5387,12 +5410,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     }
     for (final p in campScopedPatients) {
       final v = _patientVisits[p.patientId];
-      if (v != null) {
-        for (final d in v.diagnoses) {
-          final clean = d.trim();
-          if (clean.isNotEmpty) {
-            dynamicDiagnosesMap.putIfAbsent(clean.toLowerCase(), () => clean);
-          }
+      final diags = v != null ? v.diagnoses : p.diagnoses;
+      for (final d in diags) {
+        final clean = d.trim();
+        if (clean.isNotEmpty) {
+          dynamicDiagnosesMap.putIfAbsent(clean.toLowerCase(), () => clean);
         }
       }
     }
@@ -5412,11 +5434,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
 
     final diagnosisCounts = <String, int>{};
     for (final diag in sortedDiagnoses) {
-      final diagLower = diag.toLowerCase().trim();
       int count = 0;
       for (final p in campScopedPatients) {
         final v = _patientVisits[p.patientId];
-        if (v != null && v.diagnoses.any((d) => d.toLowerCase().trim().contains(diagLower))) {
+        final diags = v != null ? v.diagnoses : p.diagnoses;
+        if (diags.any((d) => ReportingRepository.diagnosisMatchesFilter(d, diag))) {
           count++;
         }
       }
@@ -5429,10 +5451,16 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         if (!_patientVisits.containsKey(v.patientId)) {
           _patientVisits[v.patientId] = v;
         }
+        _attemptedVisitPatientIds.add(v.patientId);
       }
     }
 
-    if (allPatients.isNotEmpty && _patientVisits.length < allPatients.length && !_isLoadingVisits) {
+    final hasUnfetchedVisits = allPatients.any(
+      (p) =>
+          !_patientVisits.containsKey(p.patientId) &&
+          !_attemptedVisitPatientIds.contains(p.patientId),
+    );
+    if (hasUnfetchedVisits && !_isLoadingVisits) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _loadVisitsForPatients(allPatients);
       });
@@ -5462,12 +5490,18 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       // 3. POP Stage filter
       if (_selectedPopStage != 'all') {
         final popStage = visit?.highestPopStage ?? p.highestPopStage;
-        if (popStage == null) return false;
-        if (_selectedPopStage == 'significant') {
-          if (popStage < 2) return false;
+        if (_selectedPopStage == 'unrecorded') {
+          if (popStage != null) return false;
         } else {
-          final targetStage = int.tryParse(_selectedPopStage);
-          if (targetStage != null && popStage != targetStage) return false;
+          if (popStage == null) return false;
+          if (_selectedPopStage == 'significant' || _selectedPopStage == '2+') {
+            if (popStage < 2) return false;
+          } else if (_selectedPopStage == '3+') {
+            if (popStage < 3) return false;
+          } else {
+            final targetStage = int.tryParse(_selectedPopStage);
+            if (targetStage != null && popStage != targetStage) return false;
+          }
         }
       }
 
@@ -5481,26 +5515,27 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         if (!_matchesComplaint(p, visit, _selectedComplaint)) return false;
       }
 
-      // 5. Surgical Referral filter (Yellow Form Station 5)
-      if (_selectedSurgery == 'any' || _selectedSurgery == 'referral' || _selectedSurgery == 'yes') {
-        final refHosp = visit?.surgicalReferral?.trim() ?? p.surgicalReferral?.trim() ?? '';
-        if (refHosp.isEmpty) return false;
-      } else if (_selectedSurgery == 'scheer') {
-        final refHosp = (visit?.surgicalReferral?.trim() ?? p.surgicalReferral?.trim() ?? '').toLowerCase();
-        if (!refHosp.contains('scheer')) return false;
-      } else if (_selectedSurgery == 'model') {
-        final refHosp = (visit?.surgicalReferral?.trim() ?? p.surgicalReferral?.trim() ?? '').toLowerCase();
-        if (!refHosp.contains('model')) return false;
-      } else if (_selectedSurgery == 'government') {
-        final refHosp = (visit?.surgicalReferral?.trim() ?? p.surgicalReferral?.trim() ?? '').toLowerCase();
-        if (!refHosp.contains('gov') && !refHosp.contains('loc')) return false;
-      } else if (_selectedSurgery == 'none' || _selectedSurgery == 'no') {
-        final refHosp = visit?.surgicalReferral?.trim() ?? p.surgicalReferral?.trim() ?? '';
-        if (refHosp.isNotEmpty) return false;
+      // 5. Surgical Referral filter (Yellow Form Station 5 — normalized to reject 'None'/'N/A')
+      if (_selectedSurgery != 'all') {
+        final normalizedRef = ClinicalConstants.normalizeSurgicalReferral(
+          visit?.surgicalReferral ?? p.surgicalReferral,
+        );
+        if (_selectedSurgery == 'any' || _selectedSurgery == 'referral' || _selectedSurgery == 'yes') {
+          if (normalizedRef == null || normalizedRef.isEmpty) return false;
+        } else if (_selectedSurgery == 'scheer') {
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'Scheer Memorial')) return false;
+        } else if (_selectedSurgery == 'model') {
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'Model Hospital')) return false;
+        } else if (_selectedSurgery == 'government') {
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'loc government')) return false;
+        } else if (_selectedSurgery == 'none' || _selectedSurgery == 'no') {
+          if (normalizedRef != null && normalizedRef.isNotEmpty) return false;
+        }
       }
 
-      // 6. Age bracket filter
-      if (_selectedAgeBracket == '<20' && p.age >= 20) return false;
+      // 6. Age bracket filter (guard blank/unrecorded OCR age <= 0 out of '<20')
+      if (_selectedAgeBracket == 'unspecified' && p.age > 0) return false;
+      if (_selectedAgeBracket == '<20' && (p.age <= 0 || p.age >= 20)) return false;
       if (_selectedAgeBracket == '20-35' && (p.age < 20 || p.age > 35)) return false;
       if (_selectedAgeBracket == '36-50' && (p.age < 36 || p.age > 50)) return false;
       if (_selectedAgeBracket == '51-65' && (p.age < 51 || p.age > 65)) return false;
@@ -5533,11 +5568,12 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         if (!_matchesNurse(p, visit, _selectedNurse)) return false;
       }
 
-      // 10. Dynamic Diagnosis filter
+      // 10. Dynamic Diagnosis filter (canonical word-boundary + acronym synonyms + PatientModel fallback)
       if (_selectedDiagnosis != 'all') {
-        final targetDiag = _selectedDiagnosis.toLowerCase().trim();
-        final visitDiags = (visit?.diagnoses ?? []).map((d) => d.toLowerCase().trim()).toList();
-        final matchesDiag = visitDiags.any((d) => d == targetDiag || d.contains(targetDiag));
+        final visitDiags = visit != null ? visit.diagnoses : p.diagnoses;
+        final matchesDiag = visitDiags.any(
+          (d) => ReportingRepository.diagnosisMatchesFilter(d, _selectedDiagnosis),
+        );
         if (!matchesDiag) return false;
       }
 
@@ -5609,6 +5645,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                   visibleCamps: visibleCamps,
                   currentCampName: campDisplayName,
                   deviceState: deviceState,
+                  filteredPatients: filteredPatients,
                 ),
 
               const SizedBox(height: 18),
@@ -5690,6 +5727,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             campState: campState,
                             totalPatients: allPatients.length,
                             filteredCount: filteredPatients.length,
+                            filteredPatients: filteredPatients,
                             campScopedPatientsCount: campScopedPatients.length,
                             allDoctors: sortedDoctors,
                             doctorCounts: doctorCounts,
@@ -5714,6 +5752,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             age36To50Count: age36to50,
                             age51To65Count: age51to65,
                             ageOver65Count: ageOver65,
+                            ageUnspecifiedCount: ageUnspecified,
                             councilLevelCount: councilLevelCount,
                             fullCheckUpCount: fullCheckUpCount,
                             user: user,
@@ -5734,6 +5773,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                           campState: campState,
                           totalPatients: allPatients.length,
                           filteredCount: filteredPatients.length,
+                          filteredPatients: filteredPatients,
                           campScopedPatientsCount: campScopedPatients.length,
                           allDoctors: sortedDoctors,
                           doctorCounts: doctorCounts,
@@ -5758,6 +5798,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                           age36To50Count: age36to50,
                           age51To65Count: age51to65,
                           ageOver65Count: ageOver65,
+                          ageUnspecifiedCount: ageUnspecified,
                           councilLevelCount: councilLevelCount,
                           fullCheckUpCount: fullCheckUpCount,
                           user: user,
@@ -5787,6 +5828,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     required List<CampModel> visibleCamps,
     required String currentCampName,
     required DeviceSecurityState deviceState,
+    required List<PatientModel> filteredPatients,
   }) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
@@ -6027,7 +6069,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                         ),
                         onPressed: _isExportingExcel
                             ? null
-                            : () => _exportExcel(user, deviceState.device?.deviceId ?? 'dev-field'),
+                            : () => _exportExcel(
+                                  user,
+                                  deviceState.device?.deviceId ?? 'dev-field',
+                                  filteredPatients: filteredPatients,
+                                ),
                       ),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
@@ -6073,30 +6119,41 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
 
         final totalReg = isFiltered ? filteredPatients.length : allPatients.length;
         final cohortExams = cohortPatients.where((p) => p.hasClinicalVisit || _patientVisits.containsKey(p.patientId)).length;
-        final totalExam = _patientVisits.length;
+        final totalExam = allPatients.where((p) => p.hasClinicalVisit || _patientVisits.containsKey(p.patientId)).length;
 
+        final stagedPopCount = cohortPatients.where((p) {
+          final v = _patientVisits[p.patientId];
+          return (v?.highestPopStage ?? p.highestPopStage) != null;
+        }).length;
         final popSignificant = cohortPatients.where((p) {
           final v = _patientVisits[p.patientId];
-          return (v?.highestPopStage ?? p.highestPopStage ?? 0) >= 2;
+          final stage = v?.highestPopStage ?? p.highestPopStage;
+          return stage != null && stage >= 2;
         }).length;
-        final popPct = cohortExams > 0 ? (popSignificant / cohortExams * 100).toStringAsFixed(1) : '0.0';
+        final popPct = stagedPopCount > 0 ? (popSignificant / stagedPopCount * 100).toStringAsFixed(1) : '0.0';
 
         final referrals = cohortPatients.where((p) {
           final v = _patientVisits[p.patientId];
-          return (v?.surgicalReferral != null && v!.surgicalReferral!.trim().isNotEmpty) ||
-                 (p.surgicalReferral != null && p.surgicalReferral!.trim().isNotEmpty);
+          return ClinicalConstants.normalizeSurgicalReferral(
+                v?.surgicalReferral ?? p.surgicalReferral,
+              ) !=
+              null;
         }).length;
 
         final pessaries = cohortPatients.where((p) {
           final v = _patientVisits[p.patientId];
-          return (v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty) ||
-                 (p.pessaryType != null && p.pessaryType!.trim().isNotEmpty);
+          final pType = v != null ? v.pessaryType : p.pessaryType;
+          final pSize = v != null ? v.pessarySize : p.pessarySize;
+          return (pType != null && pType.trim().isNotEmpty) ||
+              (pSize != null && pSize.trim().isNotEmpty);
         }).length;
 
         final prescriptions = cohortPatients.where((p) {
           final v = _patientVisits[p.patientId];
-          return (v != null && (v.medications.isNotEmpty || (v.customMedication?.trim().isNotEmpty ?? false))) ||
-                 (p.medications.isNotEmpty || (p.customMedication?.trim().isNotEmpty ?? false));
+          final meds = v != null
+              ? v.uniqueAllMedications
+              : ClinicalConstants.combineUniqueMedications(p.medications, p.customMedication);
+          return meds.any(ReportingRepository.isRealMedication);
         }).length;
 
         final cards = [
@@ -6166,6 +6223,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     required CampState campState,
     required int totalPatients,
     required int filteredCount,
+    required List<PatientModel> filteredPatients,
     required int campScopedPatientsCount,
     required List<String> allDoctors,
     required Map<String, int> doctorCounts,
@@ -6190,6 +6248,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     required int age36To50Count,
     required int age51To65Count,
     required int ageOver65Count,
+    required int ageUnspecifiedCount,
     required int councilLevelCount,
     required int fullCheckUpCount,
     required UserModel? user,
@@ -6270,6 +6329,14 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         DropdownMenuItem(
           value: 'significant',
           child: buildOptionRow('Stages II-IV (Significant)', popStageCounts['significant'] ?? 0, isBold: true),
+        ),
+        DropdownMenuItem(
+          value: '3+',
+          child: buildOptionRow('Stages III-IV (Severe)', popStageCounts['3+'] ?? 0),
+        ),
+        DropdownMenuItem(
+          value: 'unrecorded',
+          child: buildOptionRow('Not Recorded / Blank POP', popStageCounts['unrecorded'] ?? 0),
         ),
       ],
       onChanged: (v) {
@@ -6423,6 +6490,10 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         DropdownMenuItem(
           value: '>65',
           child: buildOptionRow('> 65 Years', ageOver65Count),
+        ),
+        DropdownMenuItem(
+          value: 'unspecified',
+          child: buildOptionRow('Unspecified / Blank Age', ageUnspecifiedCount),
         ),
       ],
       onChanged: (v) => setState(() {
@@ -6837,7 +6908,13 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                     _isExportingExcel ? 'Exporting...' : 'Export Excel Dataset',
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
-                  onPressed: _isExportingExcel ? null : () => _exportExcel(user, deviceState.device?.deviceId ?? 'dev-field'),
+                  onPressed: _isExportingExcel
+                      ? null
+                      : () => _exportExcel(
+                            user,
+                            deviceState.device?.deviceId ?? 'dev-field',
+                            filteredPatients: filteredPatients,
+                          ),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
@@ -7070,17 +7147,21 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   // CHART 1: POP-Q SEVERITY SPECTRUM
   // ==========================================
   Widget _buildPopStagingBarChart(CampReportSummaryModel? summary, List<PatientModel> patients) {
-    // Calculate stage counts from visits or summary
+    // Calculate stage counts from filtered patients whenever client-only filters are active,
+    // or from summary otherwise (strictly using staged POP count as denominator, never total visits).
     int st0 = 0, st1 = 0, st2 = 0, st3 = 0, st4 = 0;
     int totalExams = 0;
 
-    if (summary != null && summary.totalVisitsRecorded > 0 && summary.highestPopStages.isNotEmpty) {
+    final bool useServerSummary =
+        !_hasClientOnlyFilter && summary != null && summary.totalVisitsRecorded > 0;
+
+    if (useServerSummary && summary.highestPopStages.isNotEmpty) {
       st0 = summary.highestPopStages[0] ?? 0;
       st1 = summary.highestPopStages[1] ?? 0;
       st2 = summary.highestPopStages[2] ?? 0;
       st3 = summary.highestPopStages[3] ?? 0;
       st4 = summary.highestPopStages[4] ?? 0;
-      totalExams = summary.totalVisitsRecorded;
+      totalExams = st0 + st1 + st2 + st3 + st4;
     } else {
       for (final p in patients) {
         final v = _patientVisits[p.patientId];
@@ -7106,8 +7187,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     final midStages = <int, int>{0: 0, 1: 0, 2: 0, 3: 0, 4: 0};
     final postStages = <int, int>{0: 0, 1: 0, 2: 0, 3: 0};
 
-    if (summary != null &&
-        summary.totalVisitsRecorded > 0 &&
+    if (useServerSummary &&
         (summary.anteriorStages.isNotEmpty ||
             summary.middleStages.isNotEmpty ||
             summary.posteriorStages.isNotEmpty)) {
@@ -7715,11 +7795,13 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   // CHART 3: DEMOGRAPHIC AGE COHORT
   // ==========================================
   Widget _buildAgeDistributionChart(CampReportSummaryModel? summary, List<PatientModel> patients) {
-    int under20 = 0, a20to35 = 0, a36to50 = 0, a51to65 = 0, over65 = 0;
+    int under20 = 0, a20to35 = 0, a36to50 = 0, a51to65 = 0, over65 = 0, unspecified = 0;
     final totalPatients = patients.length;
 
     for (final p in patients) {
-      if (p.age < 20) {
+      if (p.age <= 0) {
+        unspecified++;
+      } else if (p.age < 20) {
         under20++;
       } else if (p.age <= 35) {
         a20to35++;
@@ -7809,6 +7891,16 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
               total: totalPatients,
               color: const Color(0xFF9333EA),
             ),
+            if (unspecified > 0) ...[
+              const SizedBox(height: 10),
+              _buildChartHorizontalBar(
+                label: 'Unspecified Age (उमेर उल्लेख नभएको)',
+                subtitle: 'Blank or unrecorded OCR age',
+                count: unspecified,
+                total: totalPatients,
+                color: const Color(0xFF94A3B8),
+              ),
+            ],
           ],
         ),
       ),
@@ -7824,7 +7916,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     int prescriptionCount = 0;
     int counselingCount = 0;
 
-    if (summary != null) {
+    if (!_hasClientOnlyFilter && summary != null) {
       surgicalCount = summary.totalSurgicalReferrals;
       pessaryCount = summary.totalPessariesInserted;
       prescriptionCount = summary.totalPrescriptionsCount;
@@ -7840,16 +7932,14 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
             ? v.uniqueAllMedications
             : ClinicalConstants.combineUniqueMedications(p.medications, p.customMedication);
 
-        if ((p.surgeryDone == true) ||
-            (v?.surgeryDone == true) ||
-            (refHosp != null && refHosp.trim().isNotEmpty)) {
+        if (ClinicalConstants.normalizeSurgicalReferral(refHosp) != null) {
           surgicalCount++;
         }
         if ((pesType != null && pesType.trim().isNotEmpty) ||
             (pesSize != null && pesSize.trim().isNotEmpty)) {
           pessaryCount++;
         }
-        prescriptionCount += meds.where((m) => !ReportAggregationService.isDosageInstruction(m)).length;
+        prescriptionCount += meds.where(ReportingRepository.isRealMedication).length;
         if (counselingList.isNotEmpty) counselingCount++;
       }
     }
@@ -8016,11 +8106,16 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
             ...camps.map((camp) {
               final campPatients = allPatients.where((p) => p.campId == camp.id).toList();
               final exams = campPatients.where((p) => p.hasClinicalVisit || _patientVisits.containsKey(p.patientId)).length;
+              final stagedPop = campPatients.where((p) {
+                final v = _patientVisits[p.patientId];
+                return (v?.highestPopStage ?? p.highestPopStage) != null;
+              }).length;
               final sigPop = campPatients.where((p) {
                 final v = _patientVisits[p.patientId];
-                return (v?.highestPopStage ?? p.highestPopStage ?? 0) >= 2;
+                final stage = v?.highestPopStage ?? p.highestPopStage;
+                return stage != null && stage >= 2;
               }).length;
-              final sigPopPct = exams > 0 ? (sigPop / exams * 100).toStringAsFixed(1) : '0.0';
+              final sigPopPct = stagedPop > 0 ? (sigPop / stagedPop * 100).toStringAsFixed(1) : '0.0';
               final pctOfTotal = allPatients.isNotEmpty ? (campPatients.length / allPatients.length * 100).toStringAsFixed(1) : '0.0';
 
               return Container(
@@ -8236,7 +8331,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Age: ${patient.age}y • Ward: ${patient.ward} • ${patient.municipality} • Mobile: ${patient.mobile.isNotEmpty ? patient.mobile : "N/A"}',
+                              'Age: ${patient.age > 0 ? "${patient.age}y" : "Not recorded"} • Ward: ${patient.ward.isNotEmpty ? patient.ward : "N/A"}${patient.municipality.trim().isNotEmpty ? " • ${patient.municipality}" : ""} • Mobile: ${patient.mobile.isNotEmpty ? patient.mobile : "N/A"}',
                               style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                             ),
                             const SizedBox(height: 4),
@@ -8282,9 +8377,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                                         ? const Color(0xFFEF4444)
                                         : const Color(0xFF3B82F6),
                                   ),
-                                if (visit?.surgicalReferral != null && visit!.surgicalReferral!.isNotEmpty)
+                                if (ClinicalConstants.normalizeSurgicalReferral(visit?.surgicalReferral ?? patient.surgicalReferral) != null)
                                   _buildMiniBadge(
-                                    text: 'Ref: ${visit.surgicalReferral}',
+                                    text: 'Ref: ${ClinicalConstants.normalizeSurgicalReferral(visit?.surgicalReferral ?? patient.surgicalReferral)}',
                                     color: const Color(0xFFDC2626),
                                   ),
                                 if (patient.isFollowUp || (visit?.isFollowUp ?? false))
@@ -8797,8 +8892,52 @@ class _PatientDossierInspectionSheetState extends ConsumerState<_PatientDossierI
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Age: ${p.age}y • Ward: ${p.ward} • Mobile: ${p.mobile.isNotEmpty ? p.mobile : "N/A"}',
+                        'Age: ${p.age > 0 ? "${p.age}y" : "Not recorded"} • Ward: ${p.ward.isNotEmpty ? p.ward : "N/A"} • Mobile: ${p.mobile.isNotEmpty ? p.mobile : "N/A"}',
                         style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                      Builder(
+                        builder: (context) {
+                          final locParts = [
+                            if (p.municipality.trim().isNotEmpty) p.municipality.trim(),
+                            if (p.district.trim().isNotEmpty) p.district.trim(),
+                            if (p.province.trim().isNotEmpty) p.province.trim(),
+                          ];
+                          final rawLevel = v?.treatmentLevel ?? p.treatmentLevel;
+                          final levelLabel = () {
+                            final norm = PatientModel.normalizeTreatmentLevel(rawLevel);
+                            if (norm == 'counseling' || norm == 'council_level') return 'Counseling';
+                            if (norm == 'gyno_checkup' || norm == 'full_check_up') return 'Gynocheckup';
+                            return null;
+                          }();
+                          if (locParts.isEmpty && levelLabel == null) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (locParts.isNotEmpty)
+                                  Text(
+                                    locParts.join(', '),
+                                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                  ),
+                                if (levelLabel != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEDE9FE),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      levelLabel,
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.brandPurple),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -8822,30 +8961,128 @@ class _PatientDossierInspectionSheetState extends ConsumerState<_PatientDossierI
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Section 1: Obstetric History
+                        // Section 1: Obstetric History & Anamnesis (Station 1)
                         _buildSectionHeader('1. Obstetric History (प्रसूति इतिहास)'),
                         _buildInfoGrid([
                           {'label': 'Parity / Deliveries', 'val': '${v?.deliveries ?? "Not recorded"}'},
                           {'label': 'Living Children', 'val': '${v?.livingChildren ?? "Not recorded"}'},
-                          {'label': 'Abortions', 'val': '${v?.abortions ?? "0"}'},
-                          {'label': 'Marital Status', 'val': p.maritalStatus},
+                          {'label': 'Abortions', 'val': '${v?.abortions ?? "Not recorded"}'},
+                          {'label': 'Marital Status', 'val': p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : 'Not recorded'},
                         ]),
+
+                        if (p.reasonsForVisit.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          const Text('Reasons for Visit (आगमन कारण):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: p.reasonsForVisit
+                                .where((r) => r.trim().isNotEmpty)
+                                .map((r) => Chip(
+                                      label: Text(
+                                        ClinicalConstants.visitReasonOptions[r.trim().toLowerCase()] ?? r.trim(),
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      backgroundColor: const Color(0xFFF5F3FF),
+                                      visualDensity: VisualDensity.compact,
+                                    ))
+                                .toList(),
+                          ),
+                        ],
+
+                        if (v != null) ...() {
+                          final activeComplaints = ReportingRepository.extractActiveVisitComplaints(v);
+                          if (activeComplaints.isEmpty) return const <Widget>[];
+                          final complaintRows = <String>[];
+                          for (final c in activeComplaints) {
+                            final label = ReportingRepository.canonicalStation1ComplaintLabels[c] ??
+                                ReportingRepository.canonicalStation1ComplaintLabels[c.replaceAll('_', ' ')] ??
+                                c;
+                            // Attach structured duration / options / remarks if present in anamnesis map
+                            Map<String, dynamic>? detailMap;
+                            for (final entry in v.anamnesisComplaints.entries) {
+                              if (entry.value is! Map) continue;
+                              final ek = entry.key.trim().toLowerCase().replaceAll('_', ' ');
+                              if (ek == c || ek.contains(c) || c.contains(ek)) {
+                                final m = Map<String, dynamic>.from(entry.value as Map);
+                                if (m['active'] != false && m['present'] != false) {
+                                  detailMap = m;
+                                  break;
+                                }
+                              }
+                            }
+                            final detailParts = <String>[];
+                            if (detailMap != null) {
+                              final dur = detailMap['duration']?.toString().trim() ?? '';
+                              if (dur.isNotEmpty) detailParts.add('Duration: $dur');
+                              final subOpt = detailMap['subOption']?.toString().trim() ?? '';
+                              if (subOpt.isNotEmpty) detailParts.add(subOpt);
+                              final opts = detailMap['options'];
+                              if (opts is List && opts.isNotEmpty) {
+                                final cleanOpts = opts.map((o) => o.toString().trim()).where((o) => o.isNotEmpty).join(', ');
+                                if (cleanOpts.isNotEmpty) detailParts.add(cleanOpts);
+                              }
+                              final rem = detailMap['remarks']?.toString().trim() ?? '';
+                              if (rem.isNotEmpty) detailParts.add('Note: $rem');
+                            }
+                            complaintRows.add(detailParts.isNotEmpty ? '$label — ${detailParts.join(" • ")}' : label);
+                          }
+                          return <Widget>[
+                            const SizedBox(height: 10),
+                            const Text('Station 1 Chief Clinical Complaints:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                            const SizedBox(height: 4),
+                            ...complaintRows.map((row) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 2),
+                                  child: Text('• $row', style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
+                                )),
+                          ];
+                        }(),
 
                         const SizedBox(height: 16),
 
-                        // Section 2: Vitals Screening
+                        // Section 2: Vitals Screening & Physical Exam
                         _buildSectionHeader('2. Triage & Vitals (शारीरिक परीक्षण)'),
                         _buildInfoGrid([
                           {
                             'label': 'Blood Pressure',
-                            'val': v?.systolicBp != null ? '${v!.systolicBp}/${v.diastolicBp} mmHg' : 'N/A'
+                            'val': (v?.systolicBp != null || v?.diastolicBp != null)
+                                ? '${v?.systolicBp ?? "—"}/${v?.diastolicBp ?? "—"} mmHg'
+                                : 'N/A',
                           },
                           {'label': 'Pulse', 'val': v?.pulse != null ? '${v!.pulse} bpm' : 'N/A'},
                           {'label': 'SpO2', 'val': v?.spo2 != null ? '${v!.spo2}%' : 'N/A'},
                           {'label': 'Blood Glucose', 'val': v?.glucose != null ? '${v!.glucose} mg/dL' : 'N/A'},
-                          {'label': 'Urine Test', 'val': v?.urineTest ?? 'N/A'},
-                          {'label': 'Pregnancy Test', 'val': v?.pregnancyTest ?? 'N/A'},
+                          {'label': 'Urine Test', 'val': v?.urineTest?.trim().isNotEmpty == true ? v!.urineTest!.trim() : 'N/A'},
+                          {'label': 'Pregnancy Test', 'val': v?.pregnancyTest?.trim().isNotEmpty == true ? v!.pregnancyTest!.trim() : 'N/A'},
+                          {'label': 'ECG / Notes', 'val': v?.ecgNotes?.trim().isNotEmpty == true ? v!.ecgNotes!.trim() : 'Not recorded'},
                         ]),
+
+                        if (v != null &&
+                            (v.uterusInside != null ||
+                                (v.pelvicFloorTone?.trim().isNotEmpty ?? false) ||
+                                (v.vulvaRemarks?.trim().isNotEmpty ?? false) ||
+                                (v.vaginaRemarks?.trim().isNotEmpty ?? false) ||
+                                (v.cervixRemarks?.trim().isNotEmpty ?? false) ||
+                                (v.uterusRemarks?.trim().isNotEmpty ?? false))) ...[
+                          const SizedBox(height: 10),
+                          const Text('Physical Examination (Station 2):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                          const SizedBox(height: 6),
+                          _buildInfoGrid([
+                            if (v.uterusInside != null)
+                              {'label': 'Uterus Inside', 'val': v.uterusInside! ? 'Yes' : 'No'},
+                            if (v.pelvicFloorTone?.trim().isNotEmpty == true)
+                              {'label': 'Pelvic Floor Muscle', 'val': v.pelvicFloorTone!.trim()},
+                            if (v.vulvaRemarks?.trim().isNotEmpty == true)
+                              {'label': 'Vulva', 'val': v.vulvaRemarks!.trim()},
+                            if (v.vaginaRemarks?.trim().isNotEmpty == true)
+                              {'label': 'Vagina', 'val': v.vaginaRemarks!.trim()},
+                            if (v.cervixRemarks?.trim().isNotEmpty == true)
+                              {'label': 'Cervix', 'val': v.cervixRemarks!.trim()},
+                            if (v.uterusRemarks?.trim().isNotEmpty == true)
+                              {'label': 'Uterus', 'val': v.uterusRemarks!.trim()},
+                          ]),
+                        ],
 
                         const SizedBox(height: 16),
 
@@ -8881,11 +9118,11 @@ class _PatientDossierInspectionSheetState extends ConsumerState<_PatientDossierI
 
                         // Section 4: Diagnoses & Management
                         _buildSectionHeader('4. Diagnoses & Management (निदान तथा उपचार)'),
-                        if (v != null && v.diagnoses.isNotEmpty)
+                        if ((v?.diagnoses ?? p.diagnoses).isNotEmpty)
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
-                            children: v.diagnoses
+                            children: (v?.diagnoses ?? p.diagnoses)
                                 .map((d) => Chip(
                                       label: Text(d, style: const TextStyle(fontSize: 11)),
                                       backgroundColor: const Color(0xFFE0F2FE),
@@ -8895,19 +9132,122 @@ class _PatientDossierInspectionSheetState extends ConsumerState<_PatientDossierI
                         else
                           const Text('No diagnoses specified.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
 
+                        if ((v?.counseling ?? p.counseling).isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          const Text('Specific Counseling (विशेष परामर्श):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: (v?.counseling ?? p.counseling)
+                                .map((c) => Chip(
+                                      label: Text(c, style: const TextStyle(fontSize: 11)),
+                                      backgroundColor: const Color(0xFFECFDF5),
+                                      visualDensity: VisualDensity.compact,
+                                    ))
+                                .toList(),
+                          ),
+                        ],
+
                         const SizedBox(height: 10),
 
-                        _buildInfoGrid([
-                          {'label': 'Pessary Fitted', 'val': v?.pessaryType != null ? '${v!.pessaryType} (${v.pessarySize?.trim().isNotEmpty == true ? v.formattedPessarySize : ""})' : 'None'},
-                          {'label': 'Surgical Referral', 'val': v?.surgicalReferral ?? 'None'},
-                          {'label': 'Follow-Up', 'val': v?.followUpDestination ?? 'Health Post'},
-                        ]),
+                        Builder(
+                          builder: (context) {
+                            final pType = (v?.pessaryType ?? p.pessaryType)?.trim() ?? '';
+                            final pSizeRaw = (v?.pessarySize ?? p.pessarySize)?.trim() ?? '';
+                            final pSizeFormatted = pSizeRaw.isNotEmpty
+                                ? ClinicalConstants.formatPessarySize(pSizeRaw)
+                                : '';
+                            final pessaryDisplay = (pType.isNotEmpty || pSizeFormatted.isNotEmpty)
+                                ? () {
+                                    final effType = pType.isNotEmpty ? pType : 'Ring';
+                                    return pSizeFormatted.isNotEmpty ? '$effType ($pSizeFormatted)' : effType;
+                                  }()
+                                : 'None';
 
-                        if (v != null && v.uniqueAllMedications.isNotEmpty) ...[
+                            final normalizedRef = ClinicalConstants.normalizeSurgicalReferral(
+                              v?.surgicalReferral ?? p.surgicalReferral,
+                            );
+
+                            final followUpDest = v?.followUpDestination?.trim() ?? '';
+                            final followUpDisplay = followUpDest.isNotEmpty
+                                ? followUpDest
+                                : (v != null && v.followUpNeeded == false
+                                    ? 'No follow up needed'
+                                    : 'Not recorded');
+
+                            final doctorList = (v?.attendingDoctorNames.isNotEmpty == true)
+                                ? v!.attendingDoctorNames
+                                : (v?.primaryDoctorName?.trim().isNotEmpty == true
+                                    ? [v!.primaryDoctorName!.trim()]
+                                    : (p.attendingDoctorNames.isNotEmpty
+                                        ? p.attendingDoctorNames
+                                        : (p.primaryDoctorName?.trim().isNotEmpty == true
+                                            ? [p.primaryDoctorName!.trim()]
+                                            : const <String>[])));
+                            final nurseList = (v?.attendingNurseNames.isNotEmpty == true)
+                                ? v!.attendingNurseNames
+                                : (v?.primaryNurseName?.trim().isNotEmpty == true
+                                    ? [v!.primaryNurseName!.trim()]
+                                    : (p.attendingNurseNames.isNotEmpty
+                                        ? p.attendingNurseNames
+                                        : (p.primaryNurseName?.trim().isNotEmpty == true
+                                            ? [p.primaryNurseName!.trim()]
+                                            : const <String>[])));
+
+                            return _buildInfoGrid([
+                              {'label': 'Pessary Fitted', 'val': pessaryDisplay},
+                              {'label': 'Surgical Referral', 'val': normalizedRef ?? 'None'},
+                              {'label': 'Follow-Up', 'val': followUpDisplay},
+                              if (doctorList.isNotEmpty)
+                                {
+                                  'label': 'Examining Doctor',
+                                  'val': doctorList.map((d) => DoctorProfile.parse(d).displayName).join(', '),
+                                },
+                              if (nurseList.isNotEmpty)
+                                {
+                                  'label': 'Attending Nurse',
+                                  'val': nurseList.map((n) => NurseProfile.stripPrefixes(n).trim()).where((n) => n.isNotEmpty).join(', '),
+                                },
+                            ]);
+                          },
+                        ),
+
+                        ...() {
+                          final realMeds = (v != null
+                                  ? v.uniqueAllMedications
+                                  : ClinicalConstants.combineUniqueMedications(p.medications, p.customMedication))
+                              .where(ReportingRepository.isRealMedication)
+                              .toList();
+                          if (realMeds.isEmpty) return const <Widget>[];
+                          return <Widget>[
+                            const SizedBox(height: 10),
+                            const Text('Dispensed Medications:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                            const SizedBox(height: 4),
+                            ...realMeds.map((m) => Text('• $m', style: const TextStyle(fontSize: 12, color: Color(0xFF475569)))),
+                          ];
+                        }(),
+
+                        if (v != null &&
+                            ((v.outtakeNotes?.trim().isNotEmpty ?? false) ||
+                                (v.followUpNotes?.trim().isNotEmpty ?? false))) ...[
                           const SizedBox(height: 10),
-                          const Text('Dispensed Medications:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                          const Text('Clinical / Outtake Notes (Station 6):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
                           const SizedBox(height: 4),
-                          ...v.uniqueAllMedications.map((m) => Text('• $m', style: const TextStyle(fontSize: 12, color: Color(0xFF475569)))),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Text(
+                              v.outtakeNotes?.trim().isNotEmpty == true
+                                  ? v.outtakeNotes!.trim()
+                                  : v.followUpNotes!.trim(),
+                              style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                            ),
+                          ),
                         ],
                       ],
                     ),
