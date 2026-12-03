@@ -464,6 +464,26 @@ void main() {
     expect(tester.widget<Switch>(switches.at(0)).value, isTrue);
     expect(find.widgetWithText(TextField, 'Doctor Name'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'NMC No.'), findsOneWidget);
+
+    // Toggle Switch OFF again and save -> must NOT persist hidden doctorNames
+    await tester.enterText(find.widgetWithText(TextField, 'Doctor Name'), 'Ghost Doctor');
+    await tester.enterText(find.widgetWithText(TextField, 'NMC No.'), '9999');
+    await tester.tap(find.byIcon(Icons.add_rounded).first);
+    await tester.pumpAndSettle();
+
+    await tester.tap(switches.at(0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(switches.at(0)).value, isFalse);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Camp Code *'), 'NODOC99');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Schedule Camp'));
+    await tester.pumpAndSettle();
+
+    final savedNoDocCamp = fakeRepo.camps.firstWhere((c) => c.campCode == 'NODOC99');
+    expect(savedNoDocCamp.showDoctorOnForms, isFalse);
+    expect(savedNoDocCamp.doctorNames, isEmpty);
+    expect(savedNoDocCamp.doctorName, isEmpty);
   });
 
   testWidgets('Attending Nurses & NNC toggle defaults to OFF (inputs hidden) and reveals inputs when toggled ON', (tester) async {

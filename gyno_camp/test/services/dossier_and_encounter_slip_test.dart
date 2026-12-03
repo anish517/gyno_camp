@@ -610,6 +610,79 @@ void main() {
           }
         },
       );
+
+      test(
+        'Dossier and Follow-Up Slip PDFs omit camp doctors when none are assigned to patient/visit or when showDoctorOnForms is OFF',
+        () async {
+          final unassignedVisit = ClinicalVisitModel(
+            id: 'vis-unassigned',
+            patientId: testPatientStage4.patientId,
+            campId: testCamp.id,
+            visitDate: DateTime(2026, 10, 21, 10, 30),
+            diagnoses: const ['bacterial vaginosis'],
+            medications: const ['metronidazol'],
+            followUpNeeded: true,
+            followUpDestination: 'Health Post',
+            createdAt: now,
+            createdByUserId: 'usr-1',
+          );
+
+          // Even when camp.doctorNames is populated & showDoctorOnForms=true,
+          // an unassigned visit must NOT stamp the camp roster onto the PDF footer.
+          final dossierNoDoc = await pdfService.generateIndividualPatientPdf(
+            patient: testPatientStage4,
+            visit: unassignedVisit,
+            camp: testCamp,
+            organizationName: AppConstants.defaultOrganizationName,
+          );
+          final dossierText = await _extractPdfTextIfAvailable(dossierNoDoc);
+          if (dossierText != null) {
+            expect(dossierText, isNot(contains('Anish Tiwari')));
+            expect(dossierText, isNot(contains('Sagar P')));
+            expect(dossierText, isNot(contains('NMC No: 12')));
+          }
+
+          final slipNoDoc = await pdfService.generateFollowUpEncounterSlipPdf(
+            patient: testPatientStage4,
+            visit: unassignedVisit.copyWith(isFollowUp: true),
+            camp: testCamp,
+            organizationName: AppConstants.defaultOrganizationName,
+          );
+          final slipText = await _extractPdfTextIfAvailable(slipNoDoc);
+          if (slipText != null) {
+            expect(slipText, isNot(contains('Anish Tiwari')));
+            expect(slipText, isNot(contains('Sagar P')));
+          }
+
+          // When camp.showDoctorOnForms is OFF, doctor name is suppressed on Dossier too.
+          final hiddenDocCamp = testCamp.copyWith(showDoctorOnForms: false);
+          final dossierHidden = await pdfService.generateIndividualPatientPdf(
+            patient: testPatientStage4,
+            visit: testVisitStage4,
+            camp: hiddenDocCamp,
+            organizationName: AppConstants.defaultOrganizationName,
+          );
+          final dossierHiddenText = await _extractPdfTextIfAvailable(dossierHidden);
+          if (dossierHiddenText != null) {
+            expect(dossierHiddenText, isNot(contains('Sagar P')));
+            expect(dossierHiddenText, isNot(contains('NMC No: 3223')));
+          }
+
+          // When doctor IS assigned and showDoctorOnForms is ON, it prints only the assigned doctor.
+          final dossierAssigned = await pdfService.generateIndividualPatientPdf(
+            patient: testPatientStage4,
+            visit: testVisitStage4,
+            camp: testCamp,
+            organizationName: AppConstants.defaultOrganizationName,
+          );
+          final dossierAssignedText = await _extractPdfTextIfAvailable(dossierAssigned);
+          if (dossierAssignedText != null) {
+            expect(dossierAssignedText, contains('Sagar P'));
+            expect(dossierAssignedText, contains('NMC No: 3223'));
+            expect(dossierAssignedText, isNot(contains('Anish Tiwari')));
+          }
+        },
+      );
     },
   );
 

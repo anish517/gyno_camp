@@ -8731,61 +8731,6 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     },
                   ),
                   const Divider(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Surgery Performed (शल्यक्रिया गरिएको)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Switch(
-                        value: result.surgeryDone,
-                        activeThumbColor: AppTheme.primaryTeal,
-                        onChanged: (done) => vm.updateSurgery(
-                          done: done,
-                          type: done
-                              ? (result.surgeryType ?? ClinicalConstants.surgeryTypes.first)
-                              : null,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (result.surgeryDone) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: () {
-                        final routes = List<String>.from(ClinicalConstants.surgeryTypes);
-                        final cur = (result.surgeryType ?? '').trim();
-                        if (cur.isNotEmpty &&
-                            !routes.any((r) => r.toLowerCase() == cur.toLowerCase())) {
-                          routes.add(cur);
-                        }
-                        return routes;
-                      }().map((stype) {
-                        final isSel = (result.surgeryType ?? '')
-                                .trim()
-                                .toLowerCase() ==
-                            stype.toLowerCase();
-                        return ChoiceChip(
-                          label: Text(stype, style: const TextStyle(fontSize: 11.5)),
-                          selected: isSel,
-                          selectedColor: AppTheme.primaryLight,
-                          onSelected: (sel) => vm.updateSurgery(
-                            done: true,
-                            type: sel ? stype : null,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                  const Divider(height: 20),
                   const Text(
                     'Follow-up Destination (फलो-अप कहाँ गर्ने):',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
@@ -9982,16 +9927,6 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         'section': 'Treatment Plan',
         'tabIndex': 3,
         'value': result.surgicalReferral ?? 'None',
-        'confKey': 'diagnoses',
-      },
-      {
-        'key': 'surgeryDone',
-        'label': 'Surgery Performed',
-        'section': 'Treatment Plan',
-        'tabIndex': 3,
-        'value': result.surgeryDone
-            ? (result.surgeryType?.isNotEmpty == true ? 'Yes (${result.surgeryType})' : 'Yes')
-            : 'No',
         'confKey': 'diagnoses',
       },
       {

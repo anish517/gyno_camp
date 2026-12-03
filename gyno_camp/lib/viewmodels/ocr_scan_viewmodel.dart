@@ -724,8 +724,8 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         livePop['ringPessary'] = hasPessary;
         livePop['pessaryType'] = liveVisit.pessaryType;
         livePop['ringPessarySize'] = parsedPessarySize;
-        livePop['surgeryDone'] = liveVisit.surgeryDone;
-        livePop['surgeryType'] = liveVisit.surgeryType;
+        livePop['surgeryDone'] = false;
+        livePop['surgeryType'] = null;
 
         final allMeds = ClinicalConstants.combineUniqueMedications(
           liveVisit.medications,
@@ -752,9 +752,9 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
           clearPessaryType: liveVisit.pessaryType == null,
           ringPessarySize: parsedPessarySize,
           clearRingPessarySize: parsedPessarySize == null,
-          surgeryDone: liveVisit.surgeryDone,
-          surgeryType: liveVisit.surgeryType,
-          clearSurgeryType: liveVisit.surgeryType == null,
+          surgeryDone: false,
+          surgeryType: null,
+          clearSurgeryType: true,
           surgicalReferral: liveVisit.surgicalReferral,
           clearSurgicalReferral: liveVisit.surgicalReferral == null,
           followUpNeeded: liveVisit.followUpNeeded,

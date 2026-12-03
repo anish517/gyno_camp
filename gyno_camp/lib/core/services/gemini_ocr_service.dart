@@ -761,27 +761,10 @@ class GeminiOcrService {
       return result;
     }
 
-    // Normalize Surgery Done and Surgery Route
-    final rawSurgeryDone = parseHandwrittenBool(parsedData['surgeryDone']) == true ||
-        parseHandwrittenBool(rawPop['surgeryDone']) == true ||
-        (cleanNullableText(parsedData['surgeryType']).isNotEmpty) ||
-        (cleanNullableText(rawPop['surgeryType']).isNotEmpty);
-    final rawSurgeryType = cleanNullableText(parsedData['surgeryType']).isNotEmpty
-        ? cleanNullableText(parsedData['surgeryType'])
-        : cleanNullableText(rawPop['surgeryType']);
-    String? normSurgeryType;
-    if (rawSurgeryType.isNotEmpty && rawSurgeryType.toLowerCase() != 'none') {
-      final sLower = rawSurgeryType.toLowerCase();
-      if (sLower.contains('laparo') || sLower.contains('दूरबिन') || sLower.contains('दुरबिन')) {
-        normSurgeryType = 'Laparoscopy';
-      } else if (sLower.contains('vagin') || sLower.contains('योनी') || sLower.contains('vaginal route')) {
-        normSurgeryType = 'Vaginal route';
-      } else if (sLower.contains('open') || sLower.contains('खुला') || sLower.contains('open surgery')) {
-        normSurgeryType = 'Open surgery';
-      } else {
-        normSurgeryType = rawSurgeryType;
-      }
-    }
+    // Yellow Forms (Page 1 & Page 2) have no "Surgery Performed" field;
+    // surgical outcomes belong strictly to Follow-Up encounters.
+    const bool rawSurgeryDone = false;
+    const String? normSurgeryType = null;
 
     final bool isConfirmedPage2 = explicitDetectedPage == 2;
 

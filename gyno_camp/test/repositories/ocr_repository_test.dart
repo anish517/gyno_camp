@@ -1155,6 +1155,32 @@ void main() {
       expect(uncheckedVisit!.anamnesisComplaints['clinicalComplaints'], equals(['urine']));
       expect(uncheckedVisit.anamnesisComplaints.containsKey('prolapse'), isFalse);
       expect(uncheckedVisit.anamnesisComplaints.containsKey('something hanging out'), isFalse);
+
+      // Re-verifying a Yellow Form clears any stale surgeryDone=true / Open surgery on the initial visit
+      final staleDb = await dbService.database;
+      await staleDb.update(
+        'clinical_visits',
+        {'surgery_done': 1, 'surgery_type': 'Open surgery'},
+        where: 'id = ?',
+        whereArgs: [uncheckedVisit.id],
+      );
+      await ocrRepo.commitVerifiedScan(
+        verifiedScan: uncheckedScan.copyWith(surgeryDone: true, surgeryType: 'Open surgery'),
+        campId: 'camp-ktm-01',
+        campCode: '111',
+        userId: 'usr-1',
+        userName: 'Staff',
+        userRole: 'DataTaker',
+        deviceId: 'dev-1',
+        existingPatientUuid: savedUnchecked.id,
+        existingVisitId: uncheckedVisit.id,
+      );
+      final cleanedVisit = await patientRepo.getLatestClinicalVisit(
+        savedUnchecked.patientId,
+        patientUuid: savedUnchecked.id,
+      );
+      expect(cleanedVisit!.surgeryDone, isFalse);
+      expect(cleanedVisit.surgeryType, isNull);
     });
   });
 }
