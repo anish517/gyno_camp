@@ -532,6 +532,47 @@ class PatientRepository implements IPatientRepository {
                COALESCE(cv.surgery_done, 0) = 1
              ) THEN 1 ELSE 0 END AS has_station_3_to_6,''';
 
+  /// Projects surgical outcomes from either the latest initial visit OR any
+  /// Follow-Up visit (`is_follow_up = 1`), since surgical outcomes are recorded
+  /// during post-camp follow-ups while keeping primary screening joins initial-only.
+  static String get _surgeryOutcomeProjection => '''
+             CASE
+               WHEN COALESCE(cv.surgery_done, 0) = 1 OR EXISTS (
+                 SELECT 1 FROM ${DatabaseTables.tableClinicalVisits} fuv
+                 WHERE (fuv.patient_id = p.patient_id COLLATE NOCASE OR fuv.patient_id = p.id)
+                   AND COALESCE(fuv.is_follow_up, 0) = 1
+                   AND COALESCE(fuv.surgery_done, 0) = 1
+               ) THEN 1
+               ELSE cv.surgery_done
+             END AS surgery_done,
+             COALESCE(
+               NULLIF(TRIM((
+                 SELECT fuv.surgery_type
+                 FROM ${DatabaseTables.tableClinicalVisits} fuv
+                 WHERE (fuv.patient_id = p.patient_id COLLATE NOCASE OR fuv.patient_id = p.id)
+                   AND COALESCE(fuv.is_follow_up, 0) = 1
+                   AND fuv.surgery_type IS NOT NULL
+                   AND TRIM(fuv.surgery_type) != ''
+                 ORDER BY fuv.visit_date DESC,
+                          COALESCE(fuv.updated_at, fuv.created_at) DESC,
+                          fuv.created_at DESC,
+                          fuv.id DESC
+                 LIMIT 1
+               )), ''),
+               cv.surgery_type
+             ) AS surgery_type,''';
+
+  /// Clinical visit `treatment_level` takes precedence over registration `patients.treatment_level`,
+  /// matching `ReportingRepository` and `DataAnalystWorkstation`.
+  static String get _treatmentLevelProjection => '''
+             CASE
+               WHEN cv.treatment_level IS NOT NULL AND TRIM(cv.treatment_level) != '' AND LOWER(TRIM(cv.treatment_level)) NOT IN ('none', 'unassigned', 'null')
+                 THEN cv.treatment_level
+               WHEN p.treatment_level IS NOT NULL AND TRIM(p.treatment_level) != '' AND LOWER(TRIM(p.treatment_level)) NOT IN ('none', 'unassigned', 'null')
+                 THEN p.treatment_level
+               ELSE NULL
+             END AS treatment_level''';
+
   @override
   Future<List<PatientModel>> getPatientsByCamp([String? campId, List<String>? allowedCampIds]) async {
     final db = await _databaseService.database;
@@ -560,8 +601,7 @@ class PatientRepository implements IPatientRepository {
              $_stationCompletionProjection
              cv.highest_pop_stage,
              cv.diagnoses,
-             cv.surgery_done,
-             cv.surgery_type,
+             $_surgeryOutcomeProjection
              CASE WHEN EXISTS (
                SELECT 1 FROM ${DatabaseTables.tableClinicalVisits} fuv
                WHERE (fuv.patient_id = p.patient_id COLLATE NOCASE OR fuv.patient_id = p.id)
@@ -578,13 +618,7 @@ class PatientRepository implements IPatientRepository {
              cv.pessary_size,
              cv.surgical_referral,
              cv.anamnesis_json,
-             CASE 
-               WHEN p.treatment_level IS NOT NULL AND TRIM(p.treatment_level) != '' AND LOWER(TRIM(p.treatment_level)) NOT IN ('none', 'unassigned', 'null')
-                 THEN p.treatment_level
-               WHEN cv.treatment_level IS NOT NULL AND TRIM(cv.treatment_level) != '' AND LOWER(TRIM(cv.treatment_level)) NOT IN ('none', 'unassigned', 'null')
-                 THEN cv.treatment_level
-               ELSE NULL
-             END AS treatment_level
+             $_treatmentLevelProjection
       FROM ${DatabaseTables.tablePatients} p
       LEFT JOIN ${DatabaseTables.tableClinicalVisits} cv
         ON cv.id = (
@@ -619,8 +653,7 @@ class PatientRepository implements IPatientRepository {
              $_stationCompletionProjection
              cv.highest_pop_stage,
              cv.diagnoses,
-             cv.surgery_done,
-             cv.surgery_type,
+             $_surgeryOutcomeProjection
              CASE WHEN EXISTS (
                SELECT 1 FROM ${DatabaseTables.tableClinicalVisits} fuv
                WHERE (fuv.patient_id = p.patient_id COLLATE NOCASE OR fuv.patient_id = p.id)
@@ -637,13 +670,7 @@ class PatientRepository implements IPatientRepository {
              cv.pessary_size,
              cv.surgical_referral,
              cv.anamnesis_json,
-             CASE 
-               WHEN p.treatment_level IS NOT NULL AND TRIM(p.treatment_level) != '' AND LOWER(TRIM(p.treatment_level)) NOT IN ('none', 'unassigned', 'null')
-                 THEN p.treatment_level
-               WHEN cv.treatment_level IS NOT NULL AND TRIM(cv.treatment_level) != '' AND LOWER(TRIM(cv.treatment_level)) NOT IN ('none', 'unassigned', 'null')
-                 THEN cv.treatment_level
-               ELSE NULL
-             END AS treatment_level
+             $_treatmentLevelProjection
       FROM ${DatabaseTables.tablePatients} p
       LEFT JOIN ${DatabaseTables.tableClinicalVisits} cv
         ON cv.id = (
@@ -675,8 +702,7 @@ class PatientRepository implements IPatientRepository {
              $_stationCompletionProjection
              cv.highest_pop_stage,
              cv.diagnoses,
-             cv.surgery_done,
-             cv.surgery_type,
+             $_surgeryOutcomeProjection
              CASE WHEN EXISTS (
                SELECT 1 FROM ${DatabaseTables.tableClinicalVisits} fuv
                WHERE (fuv.patient_id = p.patient_id COLLATE NOCASE OR fuv.patient_id = p.id)
@@ -693,13 +719,7 @@ class PatientRepository implements IPatientRepository {
              cv.pessary_size,
              cv.surgical_referral,
              cv.anamnesis_json,
-             CASE 
-               WHEN p.treatment_level IS NOT NULL AND TRIM(p.treatment_level) != '' AND LOWER(TRIM(p.treatment_level)) NOT IN ('none', 'unassigned', 'null')
-                 THEN p.treatment_level
-               WHEN cv.treatment_level IS NOT NULL AND TRIM(cv.treatment_level) != '' AND LOWER(TRIM(cv.treatment_level)) NOT IN ('none', 'unassigned', 'null')
-                 THEN cv.treatment_level
-               ELSE NULL
-             END AS treatment_level
+             $_treatmentLevelProjection
       FROM ${DatabaseTables.tablePatients} p
       LEFT JOIN ${DatabaseTables.tableClinicalVisits} cv
         ON cv.id = (

@@ -271,13 +271,10 @@ class ReportAggregationService {
         pelvicCounseling++;
       }
 
-      // Surgical referrals (reject 'none'/'null'/'n/a' and dedup case-insensitively)
-      if (v.surgicalReferral != null && v.surgicalReferral!.trim().isNotEmpty) {
-        final rawHosp = v.surgicalReferral!.trim();
-        final lowHosp = rawHosp.toLowerCase();
-        if (lowHosp != 'none' && lowHosp != 'null' && lowHosp != 'n/a' && lowHosp != 'nil' && lowHosp != '-') {
-          incrementNormalized(surgicalReferrals, surgicalRefKeyMap, rawHosp);
-        }
+      // Surgical referrals (canonicalize via ClinicalConstants, rejecting 'none'/'null'/'n/a')
+      final normHosp = ClinicalConstants.normalizeSurgicalReferral(v.surgicalReferral);
+      if (normHosp != null && normHosp.isNotEmpty) {
+        incrementNormalized(surgicalReferrals, surgicalRefKeyMap, normHosp);
       }
 
       // Follow-up destinations (exclude 'No follow up needed' / 'none' / 'n/a')
@@ -294,11 +291,16 @@ class ReportAggregationService {
         }
       }
 
-      // Medications (deduplicated, excluding dosage instructions and non-drug 'Ring Pessary')
+      // Medications (deduplicated + accent-folded, excluding dosage instructions and non-drug 'Ring Pessary')
       for (final cleanMed in v.uniqueAllMedications) {
         final medLow = cleanMed.trim().toLowerCase();
         if (!isDosageInstruction(cleanMed) && medLow != 'ring pessary' && medLow != 'pessary') {
-          incrementNormalized(medicationDispensed, medicationKeyMap, cleanMed);
+          incrementNormalized(
+            medicationDispensed,
+            medicationKeyMap,
+            cleanMed,
+            canonicalKey: ClinicalConstants.foldAccents(cleanMed),
+          );
           totalPrescriptions++;
         }
       }

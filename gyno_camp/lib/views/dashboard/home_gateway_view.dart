@@ -4563,6 +4563,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       _selectedComplaint = 'all';
       _selectedDiagnosis = 'all';
       _selectedTreatment = 'all';
+      _selectedSurgery = 'all';
     });
     _fetchDataForCamp(newCampId);
   }
@@ -4892,8 +4893,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         return (pessaryType != null && pessaryType.trim().isNotEmpty) ||
             (pessarySize != null && pessarySize.trim().isNotEmpty);
       case 'surgery':
-        return surgeryDone ||
-            ClinicalConstants.normalizeSurgicalReferral(surgicalReferral) != null;
+        return ClinicalConstants.normalizeSurgicalReferral(surgicalReferral) != null;
+      case 'surgery_done':
+        return surgeryDone;
       case 'counseling':
         return counselingList.isNotEmpty;
       case 'medications':
@@ -5236,9 +5238,14 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     }
 
     // Treatment modality definitions (Standard + Master Catalog + Recorded Custom Treatments)
+    final hasAnySurgeryDone = campScopedPatients.any(
+      (p) => p.surgeryDone == true || (_patientVisits[p.patientId]?.surgeryDone == true),
+    );
     final treatmentDefinitions = <String, String>{
       'pessary': 'Pessary Fitted (रिङ पेसरी)',
-      'surgery': 'Surgical Candidate / Done (शल्यक्रिया)',
+      'surgery': 'Surgical Referral (शल्यक्रिया प्रेषण)',
+      if (hasAnySurgeryDone || _selectedTreatment == 'surgery_done')
+        'surgery_done': 'Surgery History / Done (शल्यक्रिया भएको)',
       'counseling': 'Specific Counseling (विशेष परामर्श)',
       'medications': 'All Medications Prescribed (औषधी)',
     };
@@ -5346,7 +5353,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       }
     }
 
-    // Surgical Referral counts (Yellow Form Station 5: referral surgery)
+    // Surgical Referral counts & dynamic custom referral hospitals (Yellow Form Station 5)
     int surgeryReferralCount = 0;
     int surgeryScheerCount = 0;
     int surgeryModelCount = 0;
@@ -5354,12 +5361,37 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     int surgeryNoReferralCount = 0;
     int councilLevelCount = 0;
     int fullCheckUpCount = 0;
+    int unassignedConsultCount = 0;
     int ageUnder20 = 0;
     int age20to35 = 0;
     int age36to50 = 0;
     int age51to65 = 0;
     int ageOver65 = 0;
     int ageUnspecified = 0;
+
+    final customSurgeryHospitals = <String, String>{};
+    final customSurgeryHospitalCounts = <String, int>{};
+    void registerCustomSurgeryHospital(String rawName, {String? customDisplay}) {
+      final normalized = ClinicalConstants.normalizeSurgicalReferral(rawName);
+      if (normalized == null || normalized.isEmpty) return;
+      final lower = normalized.toLowerCase();
+      // Built-in canonical options are represented by 'scheer', 'model', 'government'
+      if (lower.contains('scheer') || lower.contains('model') || lower.contains('gov') || lower.contains('loc')) {
+        return;
+      }
+      final key = 'hosp:$lower';
+      customSurgeryHospitals.putIfAbsent(key, () => customDisplay ?? normalized);
+    }
+    for (final hosp in _campReferralHospitals) {
+      if (hosp.labelEn.trim().isNotEmpty) {
+        registerCustomSurgeryHospital(hosp.labelEn, customDisplay: hosp.bilingualLabel);
+      }
+    }
+    if (summary != null) {
+      for (final hospName in summary.surgicalReferralCounts.keys) {
+        registerCustomSurgeryHospital(hospName);
+      }
+    }
 
     for (final p in campScopedPatients) {
       final v = _patientVisits[p.patientId];
@@ -5369,9 +5401,17 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       if (refHosp != null && refHosp.isNotEmpty) {
         surgeryReferralCount++;
         final lowerHosp = refHosp.toLowerCase();
-        if (lowerHosp.contains('scheer')) surgeryScheerCount++;
-        if (lowerHosp.contains('model')) surgeryModelCount++;
-        if (lowerHosp.contains('gov') || lowerHosp.contains('loc')) surgeryGovCount++;
+        if (lowerHosp.contains('scheer')) {
+          surgeryScheerCount++;
+        } else if (lowerHosp.contains('model')) {
+          surgeryModelCount++;
+        } else if (lowerHosp.contains('gov') || lowerHosp.contains('loc')) {
+          surgeryGovCount++;
+        } else {
+          registerCustomSurgeryHospital(refHosp);
+          final key = 'hosp:$lowerHosp';
+          customSurgeryHospitalCounts[key] = (customSurgeryHospitalCounts[key] ?? 0) + 1;
+        }
       } else {
         surgeryNoReferralCount++;
       }
@@ -5383,6 +5423,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         councilLevelCount++;
       } else if (tLevel == 'gyno_checkup' || tLevel == 'full_check_up') {
         fullCheckUpCount++;
+      } else {
+        unassignedConsultCount++;
       }
 
       if (p.age <= 0) {
@@ -5398,6 +5440,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       } else {
         ageOver65++;
       }
+    }
+    const builtInSurgeryKeys = {'all', 'any', 'referral', 'yes', 'scheer', 'model', 'government', 'none', 'no'};
+    if (!builtInSurgeryKeys.contains(_selectedSurgery) &&
+        !customSurgeryHospitals.containsKey(_selectedSurgery)) {
+      _selectedSurgery = 'all';
     }
 
     // Collect dynamic diagnoses from Master Data, visits, and patient fallback (case-insensitively deduplicated)
@@ -5530,6 +5577,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'loc government')) return false;
         } else if (_selectedSurgery == 'none' || _selectedSurgery == 'no') {
           if (normalizedRef != null && normalizedRef.isNotEmpty) return false;
+        } else {
+          final targetHosp = _selectedSurgery.startsWith('hosp:')
+              ? _selectedSurgery.substring(5).trim()
+              : _selectedSurgery.trim();
+          if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, targetHosp)) return false;
         }
       }
 
@@ -5747,6 +5799,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             surgeryModelCount: surgeryModelCount,
                             surgeryGovCount: surgeryGovCount,
                             surgeryNoReferralCount: surgeryNoReferralCount,
+                            customSurgeryHospitals: customSurgeryHospitals,
+                            customSurgeryHospitalCounts: customSurgeryHospitalCounts,
                             ageUnder20Count: ageUnder20,
                             age20To35Count: age20to35,
                             age36To50Count: age36to50,
@@ -5755,6 +5809,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             ageUnspecifiedCount: ageUnspecified,
                             councilLevelCount: councilLevelCount,
                             fullCheckUpCount: fullCheckUpCount,
+                            unassignedConsultCount: unassignedConsultCount,
                             user: user,
                             deviceState: deviceState,
                           ),
@@ -5793,6 +5848,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                           surgeryModelCount: surgeryModelCount,
                           surgeryGovCount: surgeryGovCount,
                           surgeryNoReferralCount: surgeryNoReferralCount,
+                          customSurgeryHospitals: customSurgeryHospitals,
+                          customSurgeryHospitalCounts: customSurgeryHospitalCounts,
                           ageUnder20Count: ageUnder20,
                           age20To35Count: age20to35,
                           age36To50Count: age36to50,
@@ -5801,6 +5858,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                           ageUnspecifiedCount: ageUnspecified,
                           councilLevelCount: councilLevelCount,
                           fullCheckUpCount: fullCheckUpCount,
+                          unassignedConsultCount: unassignedConsultCount,
                           user: user,
                           deviceState: deviceState,
                         ),
@@ -6243,6 +6301,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     required int surgeryModelCount,
     required int surgeryGovCount,
     required int surgeryNoReferralCount,
+    required Map<String, String> customSurgeryHospitals,
+    required Map<String, int> customSurgeryHospitalCounts,
     required int ageUnder20Count,
     required int age20To35Count,
     required int age36To50Count,
@@ -6251,6 +6311,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     required int ageUnspecifiedCount,
     required int councilLevelCount,
     required int fullCheckUpCount,
+    required int unassignedConsultCount,
     required UserModel? user,
     required DeviceSecurityState deviceState,
   }) {
@@ -6446,6 +6507,10 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           value: 'government',
           child: buildOptionRow('Local Government', surgeryGovCount),
         ),
+        ...customSurgeryHospitals.entries.map((entry) => DropdownMenuItem(
+              value: entry.key,
+              child: buildOptionRow(entry.value, customSurgeryHospitalCounts[entry.key] ?? 0),
+            )),
         DropdownMenuItem(
           value: 'none',
           child: buildOptionRow('No Referral (सिफारिस नभएको)', surgeryNoReferralCount),
@@ -6574,7 +6639,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           ? 'counseling'
           : ((_selectedTreatmentLevel == 'full_check_up' || _selectedTreatmentLevel == 'gyno_checkup')
               ? 'gyno_checkup'
-              : _selectedTreatmentLevel),
+              : ((_selectedTreatmentLevel == 'unassigned' || _selectedTreatmentLevel == 'none')
+                  ? 'none'
+                  : _selectedTreatmentLevel)),
       isExpanded: true,
       decoration: filterInputDecoration(
         labelText: 'Consultation (परामर्श)',
@@ -6592,6 +6659,10 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         DropdownMenuItem(
           value: 'gyno_checkup',
           child: buildOptionRow('Gynocheckup (गाइनो जाँच)', fullCheckUpCount),
+        ),
+        DropdownMenuItem(
+          value: 'none',
+          child: buildOptionRow('Unassigned / Blank (उल्लेख नभएको)', unassignedConsultCount),
         ),
       ],
       onChanged: (v) {

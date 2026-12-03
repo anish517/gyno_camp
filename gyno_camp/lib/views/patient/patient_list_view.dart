@@ -18,8 +18,10 @@ import '../../core/services/pdf_report_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/camp_model.dart';
+import '../../models/lookup_item_model.dart';
 import '../../models/patient_model.dart';
 import '../../models/user_model.dart';
+import '../../repositories/reporting_repository.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/camp_viewmodel.dart';
 import '../../viewmodels/master_lookup_viewmodel.dart';
@@ -987,7 +989,19 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       }));
     }
 
-    // Chief Complaint
+    // Reason for Visit (Page 1)
+    if (filters.visitReason != null &&
+        filters.visitReason!.isNotEmpty &&
+        filters.visitReason != 'all') {
+      final rLabel = filters.visitReason == 'unrecorded'
+          ? 'Reason: Blank'
+          : 'Reason: ${filters.visitReason}';
+      pills.add(_buildFilterPill(rLabel, () {
+        vm.updateFilters(filters.copyWith(clearVisitReason: true));
+      }));
+    }
+
+    // Chief Complaint (Station 1)
     if (filters.chiefComplaint != null &&
         filters.chiefComplaint!.isNotEmpty &&
         filters.chiefComplaint != 'all') {
@@ -1015,7 +1029,9 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     if (filters.popStage != null && filters.popStage != 'all') {
       final sLabel = filters.popStage == '2+'
           ? 'POP: Stage >= 2'
-          : (filters.popStage == 'unrecorded' ? 'POP: Blank' : 'Stage: ${filters.popStage}');
+          : (filters.popStage == '3+'
+              ? 'POP: Stage >= 3'
+              : (filters.popStage == 'unrecorded' ? 'POP: Blank' : 'Stage: ${filters.popStage}'));
       pills.add(_buildFilterPill(sLabel, () {
         vm.updateFilters(filters.copyWith(popStage: 'all'));
       }));
@@ -1736,21 +1752,24 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
     final sortedDiagnoses = allDiagnoses.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
 
     // Dynamic Referral Hospitals: Master Data lookups + patient-recorded custom referral hospitals
+    // Normalized & deduplicated via ClinicalConstants.normalizeSurgicalReferral so
+    // placeholders ('None'/'N/A') are excluded and aliases ('loc government' vs
+    // 'Local Government Hospital') never create duplicate dropdown items.
     final lookupState = ref.watch(masterLookupProvider);
     final activeReferrals = lookupState.activeReferralHospitals;
     final referralHospitalsList = <String>[];
+    final seenHospitalNormKeys = <String>{};
     void addReferralHospitalOption(String candidate) {
       final clean = candidate.trim();
       if (clean.isEmpty) return;
       final lower = clean.toLowerCase();
       if (const {'all', 'any', 'none', 'yes', 'no', 'referral'}.contains(lower)) return;
-      final base = clean.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
-      final exists = referralHospitalsList.any((h) {
-        final hLower = h.toLowerCase();
-        final hBase = h.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim().toLowerCase();
-        return hLower == lower || (base.isNotEmpty && hBase == base);
-      });
-      if (!exists) {
+      final stripped = ClinicalConstants.stripParentheses(clean);
+      final canonical = ClinicalConstants.normalizeSurgicalReferral(stripped) ??
+          ClinicalConstants.normalizeSurgicalReferral(clean);
+      if (canonical == null || canonical.isEmpty) return;
+      final normKey = canonical.toLowerCase();
+      if (seenHospitalNormKeys.add(normKey)) {
         referralHospitalsList.add(clean);
       }
     }
@@ -1773,8 +1792,9 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       addReferralHospitalOption('Local Government');
     }
     for (final p in patientState.rawPatients) {
-      if (p.surgicalReferral != null && p.surgicalReferral!.trim().isNotEmpty) {
-        addReferralHospitalOption(p.surgicalReferral!);
+      final normalized = ClinicalConstants.normalizeSurgicalReferral(p.surgicalReferral);
+      if (normalized != null && normalized.isNotEmpty) {
+        addReferralHospitalOption(normalized);
       }
     }
     if (filters.surgicalReferral != null &&
@@ -1784,9 +1804,11 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       addReferralHospitalOption(filters.surgicalReferral!);
     }
 
-    // Dynamic Complaints & Visit Reasons: active master lookups + custom patient-recorded complaints
+    // Dynamic Page 1 Visit Reasons & Station 1 Chief Clinical Complaints (kept strictly
+    // separate to match Camp Clinical Reports & Data Analyst Workstation, with Lookup aliases)
     final activeChiefComplaints = ref.watch(activeChiefComplaintsProvider);
     final activeVisitReasons = ref.watch(activeVisitReasonsProvider);
+    final dynamicVisitReasonsMap = <String, String>{};
     final dynamicComplaintsMap = <String, String>{};
 
     String formatTitle(String text) {
@@ -1797,28 +1819,34 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       }).join(' ');
     }
 
-    final masterComplaints = activeChiefComplaints.isNotEmpty
-        ? activeChiefComplaints
-        : activeVisitReasons;
-
-    for (final item in masterComplaints) {
-      final key = item.labelEn.trim().isNotEmpty ? item.labelEn.trim() : item.code.trim();
-      final titleEn = formatTitle(item.labelEn.trim());
-      final label = item.labelNe.isNotEmpty
-          ? '$titleEn (${item.labelNe})'
-          : titleEn;
-      if (key.isNotEmpty &&
-          key.toLowerCase() != 'unrecorded' &&
-          key.toLowerCase() != 'all' &&
-          !dynamicComplaintsMap.containsKey(key)) {
-        dynamicComplaintsMap[key] = label;
+    List<String> resolveAliasesForKey(List<LookupItemModel> lookups, String? selectedKey) {
+      final clean = (selectedKey ?? '').trim().toLowerCase();
+      if (clean.isEmpty || clean == 'all' || clean == 'unrecorded') return const <String>[];
+      final cleanSpaced = clean.replaceAll('_', ' ');
+      final aliases = <String>{};
+      for (final item in lookups) {
+        final code = item.code.trim().toLowerCase();
+        final codeSpaced = code.replaceAll('_', ' ');
+        final en = item.labelEn.trim().toLowerCase();
+        final enSpaced = en.replaceAll('_', ' ');
+        final ne = item.labelNe.trim().toLowerCase();
+        if (code == clean ||
+            codeSpaced == cleanSpaced ||
+            en == clean ||
+            enSpaced == cleanSpaced ||
+            (ne.isNotEmpty && ne == clean)) {
+          if (code.isNotEmpty) aliases.add(code);
+          if (en.isNotEmpty) aliases.add(en);
+          if (ne.isNotEmpty) aliases.add(ne);
+        }
       }
+      return aliases.toList();
     }
 
-    bool complaintAlreadyRepresented(String candidate) {
+    bool optionAlreadyRepresented(Map<String, String> targetMap, String candidate) {
       final normCand = candidate.trim().toLowerCase().replaceAll('_', ' ');
       if (normCand.isEmpty) return true;
-      return dynamicComplaintsMap.entries.any((e) {
+      return targetMap.entries.any((e) {
         final kLower = e.key.toLowerCase().replaceAll('_', ' ');
         final vBase = ClinicalConstants.stripParentheses(e.value).toLowerCase();
         if (kLower == normCand || vBase == normCand) return true;
@@ -1831,33 +1859,89 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
       });
     }
 
+    // 1. Page 1 Visit Reasons: active Visit Reason master lookups + patient-recorded reasonsForVisit
+    for (final item in activeVisitReasons) {
+      final key = item.labelEn.trim().isNotEmpty ? item.labelEn.trim() : item.code.trim();
+      final titleEn = formatTitle(item.labelEn.trim());
+      final label = item.labelNe.isNotEmpty ? '$titleEn (${item.labelNe})' : titleEn;
+      if (key.isNotEmpty &&
+          key.toLowerCase() != 'unrecorded' &&
+          key.toLowerCase() != 'all' &&
+          !dynamicVisitReasonsMap.containsKey(key)) {
+        dynamicVisitReasonsMap[key] = label;
+      }
+    }
     for (final p in patientState.rawPatients) {
-      for (final r in [...p.reasonsForVisit, ...p.clinicalComplaints]) {
+      for (final r in p.reasonsForVisit) {
         final cleanR = r.trim();
         if (cleanR.isEmpty ||
             cleanR.toLowerCase() == 'unrecorded' ||
             cleanR.toLowerCase() == 'all') {
           continue;
         }
-        if (!complaintAlreadyRepresented(cleanR)) {
+        if (!optionAlreadyRepresented(dynamicVisitReasonsMap, cleanR)) {
           final normR = cleanR.toLowerCase().replaceAll('_', ' ');
-          final label = _clinicalLabelMap[normR] ??
+          final label = ClinicalConstants.visitReasonOptions[normR] ??
+              _clinicalLabelMap[normR] ??
               _clinicalLabelMap[cleanR] ??
               _clinicalLabelMap[normR.replaceAll(' ', '_')] ??
               formatTitle(normR);
-          dynamicComplaintsMap[cleanR] = label;
+          dynamicVisitReasonsMap[cleanR] = label;
         }
       }
     }
+    if (filters.visitReason != null &&
+        filters.visitReason!.isNotEmpty &&
+        filters.visitReason != 'all' &&
+        filters.visitReason != 'unrecorded' &&
+        !dynamicVisitReasonsMap.containsKey(filters.visitReason)) {
+      final normR = filters.visitReason!.toLowerCase().replaceAll('_', ' ');
+      final label = ClinicalConstants.visitReasonOptions[normR] ??
+          _clinicalLabelMap[normR] ??
+          _clinicalLabelMap[filters.visitReason] ??
+          formatTitle(normR);
+      dynamicVisitReasonsMap[filters.visitReason!] = label;
+    }
 
-    // Ensure currently selected filter value exists in the map so dropdown doesn't crash
+    // 2. Station 1 Chief Clinical Complaints: active Chief Complaint master lookups + patient clinicalComplaints
+    for (final item in activeChiefComplaints) {
+      final key = item.labelEn.trim().isNotEmpty ? item.labelEn.trim() : item.code.trim();
+      final titleEn = formatTitle(item.labelEn.trim());
+      final label = item.labelNe.isNotEmpty ? '$titleEn (${item.labelNe})' : titleEn;
+      if (key.isNotEmpty &&
+          key.toLowerCase() != 'unrecorded' &&
+          key.toLowerCase() != 'all' &&
+          !dynamicComplaintsMap.containsKey(key)) {
+        dynamicComplaintsMap[key] = label;
+      }
+    }
+    for (final p in patientState.rawPatients) {
+      for (final c in p.clinicalComplaints) {
+        final cleanC = c.trim();
+        if (cleanC.isEmpty ||
+            cleanC.toLowerCase() == 'unrecorded' ||
+            cleanC.toLowerCase() == 'all') {
+          continue;
+        }
+        if (!optionAlreadyRepresented(dynamicComplaintsMap, cleanC)) {
+          final normC = cleanC.toLowerCase().replaceAll('_', ' ');
+          final label = ReportingRepository.canonicalStation1ComplaintLabels[normC] ??
+              _clinicalLabelMap[normC] ??
+              _clinicalLabelMap[cleanC] ??
+              _clinicalLabelMap[normC.replaceAll(' ', '_')] ??
+              formatTitle(normC);
+          dynamicComplaintsMap[cleanC] = label;
+        }
+      }
+    }
     if (filters.chiefComplaint != null &&
         filters.chiefComplaint!.isNotEmpty &&
         filters.chiefComplaint != 'all' &&
         filters.chiefComplaint != 'unrecorded' &&
         !dynamicComplaintsMap.containsKey(filters.chiefComplaint)) {
       final normC = filters.chiefComplaint!.toLowerCase().replaceAll('_', ' ');
-      final label = _clinicalLabelMap[normC] ??
+      final label = ReportingRepository.canonicalStation1ComplaintLabels[normC] ??
+          _clinicalLabelMap[normC] ??
           _clinicalLabelMap[filters.chiefComplaint] ??
           formatTitle(normC);
       dynamicComplaintsMap[filters.chiefComplaint!] = label;
@@ -2631,6 +2715,7 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                             items: const [
                               DropdownMenuItem(value: 'all', child: Text('All Stages (सबै स्टेज)', style: TextStyle(fontSize: 13))),
                               DropdownMenuItem(value: '2+', child: Text('Stage >= 2 - Significant (गम्भीर २+)', style: TextStyle(fontSize: 13))),
+                              DropdownMenuItem(value: '3+', child: Text('Stage >= 3 - Severe (अत्यधिक गम्भीर ३+)', style: TextStyle(fontSize: 13))),
                               DropdownMenuItem(value: '0', child: Text('Stage 0 - Normal (सामान्य)', style: TextStyle(fontSize: 13))),
                               DropdownMenuItem(value: '1', child: Text('Stage I - Mild (हल्का)', style: TextStyle(fontSize: 13))),
                               DropdownMenuItem(value: '2', child: Text('Stage II - Moderate (मध्यम)', style: TextStyle(fontSize: 13))),
@@ -2662,58 +2747,131 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                     ),
                     const SizedBox(height: 8),
 
-                    // Row 3: Chief Clinical Complaint
-                    () {
-                      final selectedComplaint = filters.chiefComplaint == 'unrecorded'
-                          ? 'unrecorded'
-                          : ((filters.chiefComplaint?.isNotEmpty == true &&
-                                  dynamicComplaintsMap.containsKey(filters.chiefComplaint))
-                              ? filters.chiefComplaint!
-                              : 'all');
+                    // Row 3: Reason for Visit (Page 1) & Chief Clinical Complaint (Station 1)
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isNarrow = constraints.maxWidth < 450;
 
-                      return DropdownButtonFormField<String>(
-                        key: ValueKey('chief_complaint_$selectedComplaint'),
-                        initialValue: selectedComplaint,
-                        decoration: const InputDecoration(
-                          labelText: 'Chief Clinical Complaint (मुख्य समस्या)',
-                          prefixIcon: Icon(Icons.report_problem_outlined, size: 18),
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          isDense: true,
-                        ),
-                        isExpanded: true,
-                        items: [
-                          const DropdownMenuItem(
-                            value: 'all',
-                            child: Text(
-                              'All Complaints (सबै मुख्य समस्या)',
-                              style: TextStyle(fontSize: 13),
+                        final selectedVisitReason = filters.visitReason == 'unrecorded'
+                            ? 'unrecorded'
+                            : ((filters.visitReason?.isNotEmpty == true &&
+                                    dynamicVisitReasonsMap.containsKey(filters.visitReason))
+                                ? filters.visitReason!
+                                : 'all');
+
+                        final visitReasonDropdown = DropdownButtonFormField<String>(
+                          key: ValueKey('visit_reason_$selectedVisitReason'),
+                          initialValue: selectedVisitReason,
+                          decoration: const InputDecoration(
+                            labelText: 'Reason for Visit (आगमन कारण)',
+                            prefixIcon: Icon(Icons.how_to_reg_outlined, size: 18),
+                            border: OutlineInputBorder(),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            isDense: true,
+                          ),
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text(
+                                'All Visit Reasons (सबै कारण)',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            const DropdownMenuItem(
+                              value: 'unrecorded',
+                              child: Text(
+                                'Not Recorded / Blank (उल्लेख नभएको)',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            ...dynamicVisitReasonsMap.entries.map((e) => DropdownMenuItem(
+                                  value: e.key,
+                                  child: Text(
+                                    e.value,
+                                    style: const TextStyle(fontSize: 13),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                )),
+                          ],
+                          onChanged: (val) => vm.updateFilters(
+                            filters.copyWith(
+                              visitReason: val == 'all' ? '' : val,
+                              visitReasonAliases: resolveAliasesForKey(activeVisitReasons, val),
+                              clearVisitReason: val == 'all' || val == null || val.isEmpty,
                             ),
                           ),
-                          const DropdownMenuItem(
-                            value: 'unrecorded',
-                            child: Text(
-                              'Not Recorded / Blank (उल्लेख नभएको)',
-                              style: TextStyle(fontSize: 13),
+                        );
+
+                        final selectedComplaint = filters.chiefComplaint == 'unrecorded'
+                            ? 'unrecorded'
+                            : ((filters.chiefComplaint?.isNotEmpty == true &&
+                                    dynamicComplaintsMap.containsKey(filters.chiefComplaint))
+                                ? filters.chiefComplaint!
+                                : 'all');
+
+                        final chiefComplaintDropdown = DropdownButtonFormField<String>(
+                          key: ValueKey('chief_complaint_$selectedComplaint'),
+                          initialValue: selectedComplaint,
+                          decoration: const InputDecoration(
+                            labelText: 'Chief Clinical Complaint (मुख्य समस्या)',
+                            prefixIcon: Icon(Icons.report_problem_outlined, size: 18),
+                            border: OutlineInputBorder(),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            isDense: true,
+                          ),
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text(
+                                'All Complaints (सबै मुख्य समस्या)',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            const DropdownMenuItem(
+                              value: 'unrecorded',
+                              child: Text(
+                                'Not Recorded / Blank (उल्लेख नभएको)',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            ...dynamicComplaintsMap.entries.map((e) => DropdownMenuItem(
+                                  value: e.key,
+                                  child: Text(
+                                    e.value,
+                                    style: const TextStyle(fontSize: 13),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                )),
+                          ],
+                          onChanged: (val) => vm.updateFilters(
+                            filters.copyWith(
+                              chiefComplaint: val == 'all' ? '' : val,
+                              chiefComplaintAliases: resolveAliasesForKey(activeChiefComplaints, val),
+                              clearChiefComplaint: val == 'all' || val == null || val.isEmpty,
                             ),
                           ),
-                          ...dynamicComplaintsMap.entries.map((e) => DropdownMenuItem(
-                                value: e.key,
-                                child: Text(
-                                  e.value,
-                                  style: const TextStyle(fontSize: 13),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              )),
-                        ],
-                        onChanged: (val) => vm.updateFilters(
-                          filters.copyWith(
-                            chiefComplaint: val == 'all' ? '' : val,
-                            clearChiefComplaint: val == 'all' || val == null || val.isEmpty,
-                          ),
-                        ),
-                      );
-                    }(),
+                        );
+
+                        if (isNarrow) {
+                          return Column(
+                            children: [
+                              visitReasonDropdown,
+                              const SizedBox(height: 8),
+                              chiefComplaintDropdown,
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: visitReasonDropdown),
+                            const SizedBox(width: 8),
+                            Expanded(child: chiefComplaintDropdown),
+                          ],
+                        );
+                      },
+                    ),
 
                     // Row 4: Surgical Referral & Consultation Filter
                     const SizedBox(height: 8),
@@ -2732,8 +2890,15 @@ class _PatientListViewState extends ConsumerState<PatientListView> {
                           } else if (lowerRef == 'none' || lowerRef == 'no') {
                             selectedReferral = 'none';
                           } else {
-                            final matchedOption = referralHospitalsList.where((h) =>
-                                h.toLowerCase() == lowerRef).firstOrNull;
+                            final rawBase = ClinicalConstants.stripParentheses(rawRef);
+                            final matchedOption = referralHospitalsList.where((h) {
+                              if (h.toLowerCase() == lowerRef) return true;
+                              final hBase = ClinicalConstants.stripParentheses(h);
+                              return ReportingRepository.surgicalReferralMatchesFilter(
+                                hBase.isNotEmpty ? hBase : h,
+                                rawBase.isNotEmpty ? rawBase : rawRef,
+                              );
+                            }).firstOrNull;
                             selectedReferral = matchedOption ?? 'all';
                           }
                         }

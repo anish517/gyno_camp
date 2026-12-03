@@ -510,6 +510,68 @@ class ClinicalConstants {
     return ca.isNotEmpty && ca == cb;
   }
 
+  /// Folds common diacritics / French-English variants (e.g. `estradiol crème` -> `estradiol cream`)
+  /// so formulary medications match and deduplicate accurately across OCR and Master Data.
+  static String foldAccents(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll('crème', 'cream')
+        .replaceAll(RegExp(r'[àáâãäå]'), 'a')
+        .replaceAll(RegExp(r'[èéêë]'), 'e')
+        .replaceAll(RegExp(r'[ìíîï]'), 'i')
+        .replaceAll(RegExp(r'[òóôõö]'), 'o')
+        .replaceAll(RegExp(r'[ùúûü]'), 'u')
+        .replaceAll('creme', 'cream');
+  }
+
+  static const Set<String> _metaAnamnesisKeys = {
+    'clinicalcomplaints',
+    'clinical_complaints',
+    'complaintsduration',
+    'complaints_duration',
+    'reasons',
+    'new_issues',
+    'newissues',
+    'visitreasons',
+  };
+
+  /// Extracts active, structured Station 1 complaints from an `anamnesis_json` map,
+  /// reading both list keys (`clinicalComplaints`, `clinical_complaints`, `reasons`)
+  /// and active map-keyed complaint objects (`present: true`, `active: true`, or
+  /// meaningful detail fields), while ignoring unchecked (`present: false`/`active: false`)
+  /// entries and metadata keys.
+  static List<String> extractActiveAnamnesisComplaints(Map<dynamic, dynamic> anamnesis) {
+    final active = <String>{};
+    final cc = anamnesis['clinicalComplaints'] ?? anamnesis['clinical_complaints'];
+    if (cc is List) {
+      for (final item in cc) {
+        final s = item?.toString().trim().toLowerCase().replaceAll('_', ' ') ?? '';
+        if (s.isNotEmpty) active.add(s);
+      }
+    }
+    final reasons = anamnesis['reasons'];
+    if (reasons is List) {
+      for (final item in reasons) {
+        final s = item?.toString().trim().toLowerCase().replaceAll('_', ' ') ?? '';
+        if (s.isNotEmpty) active.add(s);
+      }
+    }
+    for (final entry in anamnesis.entries) {
+      final kNorm = entry.key.toString().trim().toLowerCase();
+      if (_metaAnamnesisKeys.contains(kNorm)) continue;
+      if (entry.value is Map) {
+        final m = entry.value as Map;
+        final isExplicitFalse = m['active'] == false || m['present'] == false;
+        final hasDetails = hasMeaningfulComplaintDetail(m);
+        if (!isExplicitFalse && (m['active'] == true || m['present'] == true || hasDetails)) {
+          final cleanK = kNorm.replaceAll('_', ' ').trim();
+          if (cleanK.isNotEmpty) active.add(cleanK);
+        }
+      }
+    }
+    return active.toList();
+  }
+
   /// Returns true when a complaint detail map contains actual recorded findings
   /// (duration, remarks, or sub-options), excluding empty placeholder objects.
   static bool hasMeaningfulComplaintDetail(Map<dynamic, dynamic> detail) {
