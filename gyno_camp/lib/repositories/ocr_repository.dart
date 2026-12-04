@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import 'package:nepali_utils/nepali_utils.dart';
+
 import '../core/constants/app_constants.dart';
 import '../core/constants/clinical_constants.dart';
 import '../core/constants/nepal_geodata.dart';
@@ -49,11 +51,7 @@ Map<String, dynamic> _safeComplaintDetailsMap(dynamic raw) {
   return <String, dynamic>{};
 }
 
-enum OcrEngineMode {
-  auto,
-  onlineGemini,
-  offlineOnly,
-}
+enum OcrEngineMode { auto, onlineGemini, offlineOnly }
 
 class TokenIdConflictException implements Exception {
   final String tokenId;
@@ -93,7 +91,11 @@ class FormPageVerificationException implements Exception {
 }
 
 abstract class IOcrRepository {
-  Future<OcrScanResultModel> processTextScan(String text, {int pageNumber = 0, String? imagePath});
+  Future<OcrScanResultModel> processTextScan(
+    String text, {
+    int pageNumber = 0,
+    String? imagePath,
+  });
   Future<OcrScanResultModel> processImageScan(
     XFile imageFile, {
     int pageNumber = 0,
@@ -157,10 +159,28 @@ abstract class IOcrRepository {
   });
   Future<int> getPendingOfflineScanCount({String? campId});
   Future<void> swapOfflineQueueItemPages(String id);
+
+  /// Replaces Page 1 / Page 2 photos of an EXISTING queued offline scan in-place
+  /// (same row id, original `created_at` preserved). When
+  /// [clearErrorAndResetToPending] is true and the row is not `completed`, the
+  /// row is reset from `conflict`/`failed` back to `pending` with its error and
+  /// cached extraction cleared so it can be synced again.
+  Future<OfflineScanQueueItem?> updateOfflineScanQueueItemPhotos({
+    required String id,
+    Uint8List? page1Bytes,
+    String? page1Path,
+    Uint8List? page2Bytes,
+    String? page2Path,
+    String? patientTokenHint,
+    String? intakeDateHint,
+    bool clearErrorAndResetToPending = true,
+  });
   Future<void> deleteOfflineScanQueueItem(String id);
   Future<void> deleteScanPhoto(String id, {int? pageNumber});
   Future<int> deleteAllScanPhotos({String? campId});
-  Future<OcrScanResultModel> extractQueuedOfflineItem(OfflineScanQueueItem item);
+  Future<OcrScanResultModel> extractQueuedOfflineItem(
+    OfflineScanQueueItem item,
+  );
   Future<bool> syncSingleOfflineQueueItem(
     OfflineScanQueueItem item, {
     String? defaultUserId,
@@ -174,7 +194,8 @@ abstract class IOcrRepository {
     String? defaultUserName,
     String? defaultUserRole,
     String? defaultDeviceId,
-    FutureOr<void> Function(int completed, int total, String currentItemId)? onProgress,
+    FutureOr<void> Function(int completed, int total, String currentItemId)?
+    onProgress,
   });
 }
 
@@ -182,7 +203,9 @@ abstract class IOcrRepository {
 /// for metadata-only 1,000+ queue listing, lazy photo hydration, crash-safe
 /// resumable bulk sync, and fast Android offline wrong-page pre-checks.
 abstract class IScalableOfflineScanRepository {
-  Future<List<OfflineScanQueueItem>> getOfflineScanQueueMetadata({String? campId});
+  Future<List<OfflineScanQueueItem>> getOfflineScanQueueMetadata({
+    String? campId,
+  });
   Future<OfflineScanQueueItem?> getOfflineScanQueueItemById(
     String id, {
     bool includeImages = true,
@@ -210,7 +233,8 @@ abstract class IScalableOfflineScanRepository {
       String currentItemId,
       OfflineScanQueueItem? updatedItem,
       String? statusMessage,
-    )? onProgress,
+    )?
+    onProgress,
   });
 }
 
@@ -230,16 +254,24 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     AuditRepository? auditRepository,
     GeminiOcrService? geminiService,
     MlKitOcrService Function()? mlkitFactory,
-  })  : _databaseService = databaseService ?? DatabaseService(),
-        _ocrService = ocrService ?? const OcrFormService(),
-        _patientRepository = patientRepository ?? PatientRepository(),
-        _auditRepository = auditRepository ?? AuditRepository(),
-        _geminiService = geminiService ?? GeminiOcrService(),
-        _mlkitFactory = mlkitFactory ?? (() => MlKitOcrService());
+  }) : _databaseService = databaseService ?? DatabaseService(),
+       _ocrService = ocrService ?? const OcrFormService(),
+       _patientRepository = patientRepository ?? PatientRepository(),
+       _auditRepository = auditRepository ?? AuditRepository(),
+       _geminiService = geminiService ?? GeminiOcrService(),
+       _mlkitFactory = mlkitFactory ?? (() => MlKitOcrService());
 
   @override
-  Future<OcrScanResultModel> processTextScan(String text, {int pageNumber = 0, String? imagePath}) async {
-    return _ocrService.parseFormText(text, pageNumber: pageNumber, imagePath: imagePath);
+  Future<OcrScanResultModel> processTextScan(
+    String text, {
+    int pageNumber = 0,
+    String? imagePath,
+  }) async {
+    return _ocrService.parseFormText(
+      text,
+      pageNumber: pageNumber,
+      imagePath: imagePath,
+    );
   }
 
   @override
@@ -253,37 +285,55 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // Determine which form page this image represents
     final int detectedPage;
-    if (pageNumber == 1 || lowerPath.contains('page1') || lowerPath.contains('front')) {
+    if (pageNumber == 1 ||
+        lowerPath.contains('page1') ||
+        lowerPath.contains('front')) {
       detectedPage = 1;
-    } else if (pageNumber == 2 || lowerPath.contains('page2') || lowerPath.contains('back')) {
+    } else if (pageNumber == 2 ||
+        lowerPath.contains('page2') ||
+        lowerPath.contains('back')) {
       detectedPage = 2;
     } else {
       detectedPage = pageNumber;
     }
 
     // 1. If engineMode is onlineGemini or auto: try Gemini Flash multimodal OCR first
-    if (engineMode == OcrEngineMode.onlineGemini || engineMode == OcrEngineMode.auto) {
+    if (engineMode == OcrEngineMode.onlineGemini ||
+        engineMode == OcrEngineMode.auto) {
       try {
         if (kDebugMode) {
-          debugPrint('[OcrRepo] 🌐 Attempting server OCR for page $detectedPage...');
+          debugPrint(
+            '[OcrRepo] 🌐 Attempting server OCR for page $detectedPage...',
+          );
         }
-        final geminiResult = await _geminiService.extractFromImage(imageFile, pageNumber: detectedPage);
+        final geminiResult = await _geminiService.extractFromImage(
+          imageFile,
+          pageNumber: detectedPage,
+        );
         if (kDebugMode) {
-          debugPrint('[OcrRepo] ✅ Server OCR extraction succeeded for page $detectedPage');
-          debugPrint('[OcrRepo] Demographics: ${geminiResult.demographics["firstName"]} ${geminiResult.demographics["surname"]}');
+          debugPrint(
+            '[OcrRepo] ✅ Server OCR extraction succeeded for page $detectedPage',
+          );
+          debugPrint(
+            '[OcrRepo] Demographics: ${geminiResult.demographics["firstName"]} ${geminiResult.demographics["surname"]}',
+          );
         }
         return geminiResult;
       } catch (e) {
         if (engineMode == OcrEngineMode.onlineGemini) {
           // Strict online mode: propagate failure to user
           if (kDebugMode) {
-            debugPrint('[OcrRepo] ❌ Server OCR failed in strict online mode: $e');
+            debugPrint(
+              '[OcrRepo] ❌ Server OCR failed in strict online mode: $e',
+            );
           }
           rethrow;
         }
         // Auto mode: log warning and smoothly fall back to On-Device OCR
         if (kDebugMode) {
-          debugPrint('[OcrRepo] ⚠️ Server OCR failed in AUTO mode: $e. Falling back to On-Device OCR.');
+          debugPrint(
+            '[OcrRepo] ⚠️ Server OCR failed in AUTO mode: $e. Falling back to On-Device OCR.',
+          );
         }
       }
     }
@@ -292,7 +342,10 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     return _processOfflineMlKitScan(imageFile, detectedPage: detectedPage);
   }
 
-  Future<OcrScanResultModel> _processOfflineMlKitScan(XFile imageFile, {required int detectedPage}) async {
+  Future<OcrScanResultModel> _processOfflineMlKitScan(
+    XFile imageFile, {
+    required int detectedPage,
+  }) async {
     final path = imageFile.path;
     final mlkit = _mlkitFactory();
     String extractedText = '';
@@ -300,14 +353,18 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     try {
       extractedText = await mlkit.extractText(imageFile);
       if (kDebugMode) {
-        debugPrint('[OcrRepo] ✅ ML Kit extracted ${extractedText.length} chars for page $detectedPage');
+        debugPrint(
+          '[OcrRepo] ✅ ML Kit extracted ${extractedText.length} chars for page $detectedPage',
+        );
         debugPrint('[OcrRepo] Image path: $path');
       }
     } catch (e) {
       ocrError = e.toString();
       extractedText = '';
       if (kDebugMode) {
-        debugPrint('[OcrRepo] ❌ ML Kit OCR FAILED for page $detectedPage: $ocrError');
+        debugPrint(
+          '[OcrRepo] ❌ ML Kit OCR FAILED for page $detectedPage: $ocrError',
+        );
         debugPrint('[OcrRepo] Image path: $path');
         debugPrint('[OcrRepo] Falling back to sample text (SIMULATION MODE)');
       }
@@ -320,18 +377,22 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final String textToProcess;
     if (isSimulated) {
       if (kDebugMode) {
-        debugPrint('[OcrRepo] ⚠️  SIMULATION MODE active for page $detectedPage');
+        debugPrint(
+          '[OcrRepo] ⚠️  SIMULATION MODE active for page $detectedPage',
+        );
         if (ocrError != null) {
           debugPrint('[OcrRepo] Reason: OCR engine error — $ocrError');
         } else {
-          debugPrint('[OcrRepo] Reason: OCR returned empty text (image may be too blurry/dark)');
+          debugPrint(
+            '[OcrRepo] Reason: OCR returned empty text (image may be too blurry/dark)',
+          );
         }
       }
       textToProcess = detectedPage == 1
           ? OcrFormService.samplePage1Text
           : (detectedPage == 2
-              ? OcrFormService.samplePage2Text
-              : OcrFormService.sampleFullFormText);
+                ? OcrFormService.samplePage2Text
+                : OcrFormService.sampleFullFormText);
     } else {
       textToProcess = extractedText;
     }
@@ -344,14 +405,20 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     if (kDebugMode) {
       final demo = result.demographics;
-      debugPrint('[OcrRepo] Parsed fields → Name: ${demo['firstName']} ${demo['surname']}, '
-          'Age: ${demo['age']}, Mobile: ${demo['mobile']}, Ward: ${demo['ward']}');
-      debugPrint('[OcrRepo] Overall confidence: ${(result.overallConfidence * 100).toStringAsFixed(0)}%');
+      debugPrint(
+        '[OcrRepo] Parsed fields → Name: ${demo['firstName']} ${demo['surname']}, '
+        'Age: ${demo['age']}, Mobile: ${demo['mobile']}, Ward: ${demo['ward']}',
+      );
+      debugPrint(
+        '[OcrRepo] Overall confidence: ${(result.overallConfidence * 100).toStringAsFixed(0)}%',
+      );
     }
 
     return result.copyWith(
       isSimulated: isSimulated,
-      ocrEngine: isSimulated ? AppConstants.ocrEngineSimulation : AppConstants.ocrEngineMlKitOffline,
+      ocrEngine: isSimulated
+          ? AppConstants.ocrEngineSimulation
+          : AppConstants.ocrEngineMlKitOffline,
     );
   }
 
@@ -366,24 +433,29 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     OcrScanResultModel page1Scan,
     OcrScanResultModel page2Scan,
     bool swapped,
-  }) verifyAndOrderDualPages({
+  })
+  verifyAndOrderDualPages({
     required OcrScanResultModel slot1Scan,
     required OcrScanResultModel slot2Scan,
     String campCode = '',
   }) {
     final p1 = FormPageIdentity.inferPageNumber(slot1Scan);
     final p2 = FormPageIdentity.inferPageNumber(slot2Scan);
-    final tok1 =
-        FormPageIdentity.extractFormNumber(slot1Scan, campCode: campCode);
-    final tok2 =
-        FormPageIdentity.extractFormNumber(slot2Scan, campCode: campCode);
+    final tok1 = FormPageIdentity.extractFormNumber(
+      slot1Scan,
+      campCode: campCode,
+    );
+    final tok2 = FormPageIdentity.extractFormNumber(
+      slot2Scan,
+      campCode: campCode,
+    );
 
     if (p1 == 0 || p2 == 0) {
       final badSlot = (p1 == 0 && p2 == 0)
           ? 'Neither uploaded photo appears'
           : (p1 == 0
-              ? 'Page 1 (Slot 1) photo does not appear'
-              : 'Page 2 (Slot 2) photo does not appear');
+                ? 'Page 1 (Slot 1) photo does not appear'
+                : 'Page 2 (Slot 2) photo does not appear');
       throw FormPageVerificationException(
         code: 'NOT_YELLOW_FORM',
         page1FormNumber: tok1,
@@ -412,8 +484,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     if ((p1 == 1 && p2 == 1) || (p1 == 2 && p2 == 2)) {
       final dupLabel = p1 == 1 ? 'Page 1 (Front)' : 'Page 2 (Back)';
       final missingLabel = p1 == 1 ? 'Page 2 (Back)' : 'Page 1 (Front)';
-      final formTag =
-          (tok1 ?? tok2) != null ? ' (Form #${tok1 ?? tok2})' : '';
+      final formTag = (tok1 ?? tok2) != null ? ' (Form #${tok1 ?? tok2})' : '';
       throw FormPageVerificationException(
         code: 'DUPLICATE_PAGE',
         page1FormNumber: tok1,
@@ -425,7 +496,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       );
     }
 
-    final isReversed = (p1 == 2 && p2 == 1) ||
+    final isReversed =
+        (p1 == 2 && p2 == 1) ||
         (p1 == 2 && p2 == null) ||
         (p1 == null && p2 == 1);
     if (isReversed) {
@@ -449,8 +521,16 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     required XFile page2File,
     OcrEngineMode engineMode = OcrEngineMode.auto,
   }) async {
-    final scan1 = await processImageScan(page1File, pageNumber: 1, engineMode: engineMode);
-    final scan2 = await processImageScan(page2File, pageNumber: 2, engineMode: engineMode);
+    final scan1 = await processImageScan(
+      page1File,
+      pageNumber: 1,
+      engineMode: engineMode,
+    );
+    final scan2 = await processImageScan(
+      page2File,
+      pageNumber: 2,
+      engineMode: engineMode,
+    );
     final verified = verifyAndOrderDualPages(
       slot1Scan: scan1,
       slot2Scan: scan2,
@@ -464,26 +544,37 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   static DateTime? parseFormDateOrNull(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     var clean = raw.trim();
-    if (clean.toLowerCase() == 'null' || clean == '—' || clean == '-') return null;
+    if (clean.toLowerCase() == 'null' || clean == '—' || clean == '-')
+      return null;
     const devanagari = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
     for (int i = 0; i < devanagari.length; i++) {
       clean = clean.replaceAll(devanagari[i], i.toString());
     }
-    clean = clean.replaceAll(RegExp(r'\s*(BS|AD)\b', caseSensitive: false), '').trim();
+    clean = clean
+        .replaceAll(RegExp(r'\s*(BS|AD)\b', caseSensitive: false), '')
+        .trim();
 
     DateTime? bsToAdSafe(int year, int month, int day) {
       final safeMonth = month.clamp(1, 12);
-      final maxDays = NepaliDateHelper.getDaysInBsMonth(year, safeMonth).clamp(1, 32);
+      final maxDays = NepaliDateHelper.getDaysInBsMonth(
+        year,
+        safeMonth,
+      ).clamp(1, 32);
       for (int tryDay = day.clamp(1, maxDays); tryDay >= 1; tryDay--) {
         try {
-          return NepaliDateHelper.toEnglish(NepaliDateTime(year, safeMonth, tryDay));
+          return NepaliDateHelper.toEnglish(
+            NepaliDateTime(year, safeMonth, tryDay),
+          );
         } catch (_) {}
       }
       return null;
     }
 
     try {
-      final parts = clean.split(RegExp(r'[-/.\s]+')).where((s) => s.isNotEmpty).toList();
+      final parts = clean
+          .split(RegExp(r'[-/.\s]+'))
+          .where((s) => s.isNotEmpty)
+          .toList();
       if (parts.length == 3) {
         final p0 = int.tryParse(parts[0]);
         final p1 = int.tryParse(parts[1]);
@@ -571,7 +662,11 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final pop = verifiedScan.popStaging;
 
     // 1. Construct Patient Model
-    final rawToken = (demo['patientId'] as String? ?? demo['patientTokenId'] as String? ?? '').trim();
+    final rawToken =
+        (demo['patientId'] as String? ??
+                demo['patientTokenId'] as String? ??
+                '')
+            .trim();
 
     DateTime? resolvedQueueScanDate = fallbackScanDate;
     String? queueTenantId;
@@ -650,7 +745,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         existingPatient = PatientModel.fromMap(rows.first);
       }
       if (normalizedPatientId.isNotEmpty) {
-        final tokenOwner = await _patientRepository.getPatientByPatientId(normalizedPatientId);
+        final tokenOwner = await _patientRepository.getPatientByPatientId(
+          normalizedPatientId,
+        );
         if (tokenOwner != null && tokenOwner.id != cleanExistingUuid) {
           throw TokenIdConflictException(
             tokenId: normalizedPatientId,
@@ -661,7 +758,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         }
       }
     } else if (normalizedPatientId.isNotEmpty) {
-      final tokenOwner = await _patientRepository.getPatientByPatientId(normalizedPatientId);
+      final tokenOwner = await _patientRepository.getPatientByPatientId(
+        normalizedPatientId,
+      );
       if (tokenOwner != null) {
         if (!allowUpdateExistingByTokenId) {
           throw TokenIdConflictException(
@@ -675,10 +774,12 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       }
     }
 
-    final effectiveCampId = (existingPatient != null && existingPatient.campId.trim().isNotEmpty)
+    final effectiveCampId =
+        (existingPatient != null && existingPatient.campId.trim().isNotEmpty)
         ? existingPatient.campId.trim()
         : campId;
-    final effectiveCampCode = (existingPatient != null && existingPatient.campCode.trim().isNotEmpty)
+    final effectiveCampCode =
+        (existingPatient != null && existingPatient.campCode.trim().isNotEmpty)
         ? existingPatient.campCode.trim()
         : campCode;
 
@@ -716,7 +817,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         campWard = (cr['ward'] as String?)?.trim() ?? '';
         final ct = (cr['tenant_id'] as String?)?.trim();
         if (ct != null && ct.isNotEmpty) campTenantId = ct;
-        final rawDocs = (cr['doctor_names'] as String?)?.trim().isNotEmpty == true
+        final rawDocs =
+            (cr['doctor_names'] as String?)?.trim().isNotEmpty == true
             ? (cr['doctor_names'] as String)
             : ((cr['doctor_name'] as String?) ?? '');
         if (rawDocs.trim().isNotEmpty) {
@@ -729,7 +831,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       }
     } catch (_) {}
 
-    final effectiveTenantId = (existingPatient != null && existingPatient.tenantId.trim().isNotEmpty)
+    final effectiveTenantId =
+        (existingPatient != null && existingPatient.tenantId.trim().isNotEmpty)
         ? existingPatient.tenantId.trim()
         : (queueTenantId ?? campTenantId ?? 'tenant_default');
 
@@ -742,8 +845,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       final rawProv = (demo['province'] as String?)?.trim() ?? '';
       if (rawProv.isNotEmpty &&
           (resolvedDistrict.isEmpty ||
-              NepalGeodata.districtsFor(rawProv)
-                  .any((d) => d.toLowerCase() == resolvedDistrict.toLowerCase()))) {
+              NepalGeodata.districtsFor(rawProv).any(
+                (d) => d.toLowerCase() == resolvedDistrict.toLowerCase(),
+              ))) {
         return rawProv;
       }
       if (resolvedDistrict.isNotEmpty) {
@@ -788,7 +892,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         final relName = (demo['relativeName'] as String? ?? '').trim();
         final relSur = (demo['relativeSurname'] as String? ?? '').trim();
         if (relName.isEmpty) return relSur.isNotEmpty ? relSur : null;
-        if (relSur.isNotEmpty && !relName.toLowerCase().contains(relSur.toLowerCase())) {
+        if (relSur.isNotEmpty &&
+            !relName.toLowerCase().contains(relSur.toLowerCase())) {
           return '$relName $relSur';
         }
         return relName;
@@ -807,14 +912,24 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       district: resolvedDistrict,
       municipality: resolvedMunicipality,
       ward: resolvedWard,
-      maritalStatus: ClinicalConstants.normalizeMaritalStatus(demo['maritalStatus'] as String?),
-      reasonsForVisit: List<String>.from(demo['reasonsForVisit'] as List? ?? const <String>[]),
+      maritalStatus: ClinicalConstants.normalizeMaritalStatus(
+        demo['maritalStatus'] as String?,
+      ),
+      reasonsForVisit: List<String>.from(
+        demo['reasonsForVisit'] as List? ?? const <String>[],
+      ),
       // Preserve consent default (true) when unextracted/null on Page-2-only or faint scans;
       // only record false when NO was explicitly marked.
-      consentTreatment: parseSafeBool(demo['consentTreatment']) ?? (existingPatient?.consentTreatment ?? true),
-      consentStoreMedicalInfo: parseSafeBool(demo['consentStoreMedicalInfo']) ?? (existingPatient?.consentStoreMedicalInfo ?? true),
+      consentTreatment:
+          parseSafeBool(demo['consentTreatment']) ??
+          (existingPatient?.consentTreatment ?? true),
+      consentStoreMedicalInfo:
+          parseSafeBool(demo['consentStoreMedicalInfo']) ??
+          (existingPatient?.consentStoreMedicalInfo ?? true),
       treatmentLevel: PatientModel.normalizeTreatmentLevel(
-        verifiedScan.treatmentLevel ?? demo['treatmentLevel'] as String? ?? demo['levelOfTreatment'] as String?,
+        verifiedScan.treatmentLevel ??
+            demo['treatmentLevel'] as String? ??
+            demo['levelOfTreatment'] as String?,
       ),
       createdAt: existingPatient?.createdAt ?? DateTime.now(),
       createdByUserId: existingPatient?.createdByUserId.isNotEmpty == true
@@ -833,7 +948,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     if (existingPatient != null) {
       final updated = patient.copyWith(
         id: existingPatient.id,
-        patientId: normalizedPatientId.isNotEmpty ? normalizedPatientId : existingPatient.patientId,
+        patientId: normalizedPatientId.isNotEmpty
+            ? normalizedPatientId
+            : existingPatient.patientId,
         campId: existingPatient.campId,
         campCode: existingPatient.campCode,
         createdAt: existingPatient.createdAt,
@@ -880,13 +997,17 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     // 2. Construct Clinical Visit Model
     final rawComplaints = obs['clinicalComplaints'];
     final List<String> complaintsList = rawComplaints is List
-        ? rawComplaints.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+        ? rawComplaints
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
         : [];
     final bool hasExplicitComplaintsList = rawComplaints is List;
     final duration = obs['complaintsDuration'] as String? ?? '';
     final Map<String, dynamic> anamnesisMap = {
       'clinicalComplaints': complaintsList,
-      if (complaintsList.length == 1 && duration.isNotEmpty) 'complaintsDuration': duration,
+      if (complaintsList.length == 1 && duration.isNotEmpty)
+        'complaintsDuration': duration,
     };
     final complaintDetails = _safeComplaintDetailsMap(obs['complaintDetails']);
 
@@ -901,11 +1022,15 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       }
       final withSpaces = lk.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
       if (complaintDetails.containsKey(withSpaces)) {
-        return Map<String, dynamic>.from(complaintDetails[withSpaces] as Map? ?? {});
+        return Map<String, dynamic>.from(
+          complaintDetails[withSpaces] as Map? ?? {},
+        );
       }
       final withUnderscores = lk.replaceAll(RegExp(r'[\s\-]+'), '_').trim();
       if (complaintDetails.containsKey(withUnderscores)) {
-        return Map<String, dynamic>.from(complaintDetails[withUnderscores] as Map? ?? {});
+        return Map<String, dynamic>.from(
+          complaintDetails[withUnderscores] as Map? ?? {},
+        );
       }
       for (final entry in complaintDetails.entries) {
         if (ClinicalConstants.complaintsReferToSameSymptom(entry.key, lk)) {
@@ -915,17 +1040,27 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       return const {};
     }
 
-    void storeAnamnesisItem(String primaryKey, Map<String, dynamic> itemDetails) {
+    void storeAnamnesisItem(
+      String primaryKey,
+      Map<String, dynamic> itemDetails,
+    ) {
       final rawItemDur = (itemDetails['duration'] as String?)?.trim() ?? '';
       final itemDur = rawItemDur.isNotEmpty
           ? rawItemDur
-          : (complaintsList.length == 1 && complaintDetails.length <= 1 ? duration : '');
+          : (complaintsList.length == 1 && complaintDetails.length <= 1
+                ? duration
+                : '');
       final itemRemarks = (itemDetails['remarks'] as String?) ?? '';
-      final rawSub = itemDetails['subOption'] ?? itemDetails['subOptions'] ?? itemDetails['options'];
+      final rawSub =
+          itemDetails['subOption'] ??
+          itemDetails['subOptions'] ??
+          itemDetails['options'];
       final List<String> optionsList = [];
       if (rawSub is List) {
         for (final o in rawSub) {
-          final s = ClinicalConstants.normalizeComplaintSubOption(o?.toString() ?? '');
+          final s = ClinicalConstants.normalizeComplaintSubOption(
+            o?.toString() ?? '',
+          );
           if (s.isNotEmpty && !optionsList.contains(s)) optionsList.add(s);
         }
       } else if (rawSub is String && rawSub.trim().isNotEmpty) {
@@ -946,7 +1081,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         'options': optionsList,
       };
 
-      for (final alias in ClinicalConstants.complaintDetailAliases(primaryKey)) {
+      for (final alias in ClinicalConstants.complaintDetailAliases(
+        primaryKey,
+      )) {
         anamnesisMap[alias] = entryData;
       }
     }
@@ -966,7 +1103,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       for (final entry in complaintDetails.entries) {
         if (entry.value is! Map) continue;
         final val = Map<String, dynamic>.from(entry.value as Map);
-        final hasData = ClinicalConstants.hasMeaningfulComplaintDetail(val) ||
+        final hasData =
+            ClinicalConstants.hasMeaningfulComplaintDetail(val) ||
             val['present'] == true ||
             val['active'] == true;
         if (!hasData) continue;
@@ -984,7 +1122,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     // Page 1 Section B (reasonsForVisit) stays on PatientModel.reasonsForVisit only.
     anamnesisMap['clinicalComplaints'] = syncedClinicalComplaints.toList();
 
-    final defaultMedsLow = ClinicalConstants.defaultMedications.map((m) => m.toLowerCase()).toSet();
+    final defaultMedsLow = ClinicalConstants.defaultMedications
+        .map((m) => m.toLowerCase())
+        .toSet();
     final formularyMeds = <String>[];
     final nonDefaultMeds = <String>[];
     for (final rawMed in verifiedScan.medications) {
@@ -1009,7 +1149,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
           registeredPatient.patientId,
           patientUuid: registeredPatient.id,
         );
-        existingVisit = visits.where((v) => v.id == resolvedVisitId).firstOrNull;
+        existingVisit = visits
+            .where((v) => v.id == resolvedVisitId)
+            .firstOrNull;
       } catch (_) {}
     } else if (existingPatient != null) {
       existingVisit = await _patientRepository.getInitialClinicalVisit(
@@ -1033,8 +1175,11 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         final matchedRoster = campDoctorProfiles
             .where((p) => DoctorProfile.namesMatch(p.toStorageString(), raw))
             .firstOrNull;
-        final resolved = matchedRoster != null ? matchedRoster.toStorageString() : DoctorProfile.parse(raw).toStorageString();
-        if (resolved.isNotEmpty && !out.any((e) => DoctorProfile.namesMatch(e, resolved))) {
+        final resolved = matchedRoster != null
+            ? matchedRoster.toStorageString()
+            : DoctorProfile.parse(raw).toStorageString();
+        if (resolved.isNotEmpty &&
+            !out.any((e) => DoctorProfile.namesMatch(e, resolved))) {
           out.add(resolved);
         }
       }
@@ -1051,8 +1196,11 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         final matchedRoster = campNurseProfiles
             .where((p) => NurseProfile.namesMatch(p.toStorageString(), raw))
             .firstOrNull;
-        final resolved = matchedRoster != null ? matchedRoster.toStorageString() : NurseProfile.parse(raw).toStorageString();
-        if (resolved.isNotEmpty && !out.any((e) => NurseProfile.namesMatch(e, resolved))) {
+        final resolved = matchedRoster != null
+            ? matchedRoster.toStorageString()
+            : NurseProfile.parse(raw).toStorageString();
+        if (resolved.isNotEmpty &&
+            !out.any((e) => NurseProfile.namesMatch(e, resolved))) {
           out.add(resolved);
         }
       }
@@ -1060,18 +1208,29 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     }
 
     final resolvedAttendingDoctors = canonicalizeDoctors(
-      attendingDoctorNames.isNotEmpty ? attendingDoctorNames : verifiedScan.attendingDoctors,
+      attendingDoctorNames.isNotEmpty
+          ? attendingDoctorNames
+          : verifiedScan.attendingDoctors,
       primaryDoctorName ?? verifiedScan.examiningDoctor,
     );
-    final resolvedPrimaryDoctor = resolvedAttendingDoctors.isNotEmpty ? resolvedAttendingDoctors.first : null;
+    final resolvedPrimaryDoctor = resolvedAttendingDoctors.isNotEmpty
+        ? resolvedAttendingDoctors.first
+        : null;
     final resolvedAttendingNurses = canonicalizeNurses(
-      attendingNurseNames.isNotEmpty ? attendingNurseNames : verifiedScan.attendingNurses,
+      attendingNurseNames.isNotEmpty
+          ? attendingNurseNames
+          : verifiedScan.attendingNurses,
       primaryNurseName ?? verifiedScan.examiningNurse,
     );
-    final resolvedPrimaryNurse = resolvedAttendingNurses.isNotEmpty ? resolvedAttendingNurses.first : null;
+    final resolvedPrimaryNurse = resolvedAttendingNurses.isNotEmpty
+        ? resolvedAttendingNurses.first
+        : null;
 
     final computedHighestPop = () {
-      final explicit = ((pop['highestPopStage'] ?? pop['highestStage'] ?? pop['stage']) as num?)?.toInt();
+      final explicit =
+          ((pop['highestPopStage'] ?? pop['highestStage'] ?? pop['stage'])
+                  as num?)
+              ?.toInt();
       if (explicit != null) return explicit;
       return ClinicalVisitModel.computeHighestPopStageOrNull(
         (pop['anteriorStage'] as num?)?.toInt(),
@@ -1081,21 +1240,23 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     }();
 
     final cleanFollowUpDest = verifiedScan.followUpDestination?.trim();
-    final String? normalizedFollowUpDest = (cleanFollowUpDest != null && cleanFollowUpDest.isNotEmpty)
+    final String? normalizedFollowUpDest =
+        (cleanFollowUpDest != null && cleanFollowUpDest.isNotEmpty)
         ? cleanFollowUpDest
         : null;
     final lowFollowUpDest = normalizedFollowUpDest != null
-        ? ClinicalConstants.stripParentheses(normalizedFollowUpDest).toLowerCase()
+        ? ClinicalConstants.stripParentheses(normalizedFollowUpDest)
+              .toLowerCase()
         : '';
-    final bool isExplicitNoFollowUp = lowFollowUpDest == 'no follow up needed' ||
+    final bool isExplicitNoFollowUp =
+        lowFollowUpDest == 'no follow up needed' ||
         lowFollowUpDest == 'none' ||
         lowFollowUpDest == 'n/a' ||
         lowFollowUpDest == 'na' ||
         lowFollowUpDest == 'nil';
-    final bool resolvedFollowUpNeeded = verifiedScan.followUpNeeded ??
-        (isExplicitNoFollowUp
-            ? false
-            : (normalizedFollowUpDest != null));
+    final bool resolvedFollowUpNeeded =
+        verifiedScan.followUpNeeded ??
+        (isExplicitNoFollowUp ? false : (normalizedFollowUpDest != null));
 
     // Yellow Form OCR covers initial registration & Station 1-6 intake, which have
     // no "Surgery Performed" field (surgical outcomes belong on Follow-Up Visits).
@@ -1103,8 +1264,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final String? resolvedSurgeryType;
     if (existingVisit != null && existingVisit.isFollowUp) {
       resolvedSurgeryDone = existingVisit.surgeryDone;
-      resolvedSurgeryType =
-          resolvedSurgeryDone ? existingVisit.surgeryType : null;
+      resolvedSurgeryType = resolvedSurgeryDone
+          ? existingVisit.surgeryType
+          : null;
     } else {
       resolvedSurgeryDone = false;
       resolvedSurgeryType = null;
@@ -1116,7 +1278,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       campId: effectiveCampId,
       tenantId: registeredPatient.tenantId,
       visitDate: parsedVisit,
-      anamnesisDate: parseDateOrNull(verifiedScan.anamnesisDate ?? demo['anamnesisDate'] as String?),
+      anamnesisDate: parseDateOrNull(
+        verifiedScan.anamnesisDate ?? demo['anamnesisDate'] as String?,
+      ),
       examDate: parseDateOrNull(verifiedScan.examDate),
       labTestDate: parseDateOrNull(verifiedScan.labTestDate),
       conclusionDate: parseDateOrNull(verifiedScan.conclusionDate),
@@ -1133,19 +1297,27 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       }(),
       cervixRemarks: () {
         final s = (pop['cervixRemarks'] as String?)?.trim();
-        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null') ? s : null;
+        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null')
+            ? s
+            : null;
       }(),
       vaginaRemarks: () {
         final s = (pop['vaginaRemarks'] as String?)?.trim();
-        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null') ? s : null;
+        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null')
+            ? s
+            : null;
       }(),
       vulvaRemarks: () {
         final s = (pop['vulvaRemarks'] as String?)?.trim();
-        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null') ? s : null;
+        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null')
+            ? s
+            : null;
       }(),
       uterusRemarks: () {
         final s = (pop['uterusRemarks'] as String?)?.trim();
-        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null') ? s : null;
+        return (s != null && s.isNotEmpty && s.toLowerCase() != 'null')
+            ? s
+            : null;
       }(),
       popAnteriorStage: (pop['anteriorStage'] as num?)?.toInt(),
       popMiddleStage: (pop['middleStage'] as num?)?.toInt(),
@@ -1168,52 +1340,80 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         return (v != null && v > 0) ? v : null;
       }(),
       glucose: () {
-        final v = ((vitals['bloodGlucose'] ?? vitals['glucose']) as num?)?.toInt();
+        final v = ((vitals['bloodGlucose'] ?? vitals['glucose']) as num?)
+            ?.toInt();
         return (v != null && v > 0) ? v : null;
       }(),
       urineTest: () {
         final u = (vitals['urineTest'] as String?)?.trim();
-        return (u != null && u.isNotEmpty && u.toLowerCase() != 'null') ? u : null;
+        return (u != null && u.isNotEmpty && u.toLowerCase() != 'null')
+            ? u
+            : null;
       }(),
       pregnancyTest: () {
         final p = (vitals['pregnancyTest'] as String?)?.trim();
-        return (p != null && p.isNotEmpty && p.toLowerCase() != 'null') ? p : null;
+        return (p != null && p.isNotEmpty && p.toLowerCase() != 'null')
+            ? p
+            : null;
       }(),
       ecgNotes: () {
         final rawEcg = (vitals['ecg'] as String?)?.trim();
         final rawNotes = (vitals['ecgNotes'] as String?)?.trim();
-        if (rawNotes != null && rawNotes.isNotEmpty && rawNotes.toLowerCase() != 'null') {
-          if (rawEcg != null && rawEcg.isNotEmpty && rawEcg.toLowerCase() != 'null') {
+        if (rawNotes != null &&
+            rawNotes.isNotEmpty &&
+            rawNotes.toLowerCase() != 'null') {
+          if (rawEcg != null &&
+              rawEcg.isNotEmpty &&
+              rawEcg.toLowerCase() != 'null') {
             final lowNotes = rawNotes.toLowerCase();
             final lowEcg = rawEcg.toLowerCase();
             if (lowNotes == lowEcg || lowNotes.startsWith('$lowEcg:')) {
               return rawNotes;
             }
             // Strip any stale leading ECG status label before prepending the updated ECG status
-            final strippedNotes = rawNotes.replaceFirst(
-              RegExp(r'^(?:Normal Sinus|Abnormal|Not Done)\s*:?\s*', caseSensitive: false),
-              '',
-            ).trim();
-            return strippedNotes.isNotEmpty ? '$rawEcg: $strippedNotes' : rawEcg;
+            final strippedNotes = rawNotes
+                .replaceFirst(
+                  RegExp(
+                    r'^(?:Normal Sinus|Abnormal|Not Done)\s*:?\s*',
+                    caseSensitive: false,
+                  ),
+                  '',
+                )
+                .trim();
+            return strippedNotes.isNotEmpty
+                ? '$rawEcg: $strippedNotes'
+                : rawEcg;
           }
           return rawNotes;
         }
-        return (rawEcg != null && rawEcg.isNotEmpty && rawEcg.toLowerCase() != 'null') ? rawEcg : null;
+        return (rawEcg != null &&
+                rawEcg.isNotEmpty &&
+                rawEcg.toLowerCase() != 'null')
+            ? rawEcg
+            : null;
       }(),
       diagnoses: verifiedScan.diagnoses,
       counseling: verifiedScan.counseling,
       medications: formularyMeds,
-      customMedication: nonDefaultMeds.isNotEmpty ? nonDefaultMeds.join(', ') : null,
-      pessaryType: verifiedScan.pessaryType ??
-          ((verifiedScan.ringPessary || parseSafeBool(pop['ringPessary']) == true)
+      customMedication: nonDefaultMeds.isNotEmpty
+          ? nonDefaultMeds.join(', ')
+          : null,
+      pessaryType:
+          verifiedScan.pessaryType ??
+          ((verifiedScan.ringPessary ||
+                  parseSafeBool(pop['ringPessary']) == true)
               ? (pop['pessaryType'] as String? ?? 'ring')
               : null),
       pessarySize: verifiedScan.ringPessarySize != null
           ? '${verifiedScan.ringPessarySize}mm'
-          : (pop['ringPessarySize'] != null ? '${pop['ringPessarySize']}mm' : null),
+          : (pop['ringPessarySize'] != null
+                ? '${pop['ringPessarySize']}mm'
+                : null),
       surgeryDone: resolvedSurgeryDone,
       surgeryType: resolvedSurgeryType,
-      surgicalReferral: ClinicalConstants.normalizeSurgicalReferral(verifiedScan.surgicalReferral),
+      surgicalReferral: ClinicalConstants.normalizeSurgicalReferral(
+        verifiedScan.surgicalReferral,
+      ),
       followUpNeeded: resolvedFollowUpNeeded,
       followUpDestination: normalizedFollowUpDest,
       outtakeNotes: verifiedScan.clinicalNotes,
@@ -1224,7 +1424,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       primaryNurseName: resolvedPrimaryNurse,
       attendingNurseNames: resolvedAttendingNurses,
       treatmentLevel: PatientModel.normalizeTreatmentLevel(
-        verifiedScan.treatmentLevel ?? demo['treatmentLevel'] as String? ?? demo['levelOfTreatment'] as String?,
+        verifiedScan.treatmentLevel ??
+            demo['treatmentLevel'] as String? ??
+            demo['levelOfTreatment'] as String?,
       ),
       createdAt: existingVisit?.createdAt ?? DateTime.now(),
       createdByUserId: existingVisit?.createdByUserId.isNotEmpty == true
@@ -1236,7 +1438,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     // data (or updates an existing visit). Pure Page-1 Registration-only scans must NOT insert
     // empty clinical_visits rows that falsely mark unexamined patients as CLINICAL COMPLETED,
     // even if anamnesisDate defaulted to intakeDate.
-    final bool shouldSaveVisit = existingVisit != null ||
+    final bool shouldSaveVisit =
+        existingVisit != null ||
         clinicalVisit.hasAnyClinicalData ||
         clinicalVisit.examDate != null ||
         clinicalVisit.labTestDate != null ||
@@ -1286,7 +1489,10 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         userRole: userRole,
         deviceId: deviceId,
         page1ImageBytes: page1ImageBytes,
-        page1ImagePath: page1ImagePath ?? verifiedScan.page1ImagePath ?? verifiedScan.imagePath,
+        page1ImagePath:
+            page1ImagePath ??
+            verifiedScan.page1ImagePath ??
+            verifiedScan.imagePath,
         page2ImageBytes: page2ImageBytes,
         page2ImagePath: page2ImagePath ?? verifiedScan.page2ImagePath,
         reviewStatus: reviewStatus,
@@ -1339,10 +1545,14 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final db = await _databaseService.database;
     final itemId = 'offscan-${_uuid.v4()}';
 
-    final rawTokenHint = (patientTokenHint != null && patientTokenHint.trim().isNotEmpty)
+    final rawTokenHint =
+        (patientTokenHint != null && patientTokenHint.trim().isNotEmpty)
         ? patientTokenHint.trim()
         : patientIdHint?.trim();
-    final hintIdentity = FormPageIdentity.parse(rawTokenHint, campCode: campCode);
+    final hintIdentity = FormPageIdentity.parse(
+      rawTokenHint,
+      campCode: campCode,
+    );
     final path1Identity = FormPageIdentity.parseFromFilePath(page1Path);
     final path2Identity = FormPageIdentity.parseFromFilePath(page2Path);
 
@@ -1351,9 +1561,11 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     Uint8List? orderedP2Bytes = page2Bytes;
     String? orderedP2Path = page2Path;
 
-    final hasRawP1 = (orderedP1Bytes != null && orderedP1Bytes.isNotEmpty) ||
+    final hasRawP1 =
+        (orderedP1Bytes != null && orderedP1Bytes.isNotEmpty) ||
         (orderedP1Path != null && orderedP1Path.isNotEmpty);
-    final hasRawP2 = (orderedP2Bytes != null && orderedP2Bytes.isNotEmpty) ||
+    final hasRawP2 =
+        (orderedP2Bytes != null && orderedP2Bytes.isNotEmpty) ||
         (orderedP2Path != null && orderedP2Path.isNotEmpty);
 
     // Auto-route or swap based on explicit page tags in token hint or filename before persisting
@@ -1384,24 +1596,27 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     }
 
     // Persist compressed JPEGs concurrently (managed files on Android/Desktop; Canvas-compressed Base64 on Web)
-    final persisted = await Future.wait<({String? base64, String? managedPath, String mimeType})?>([
-      (orderedP1Bytes != null && orderedP1Bytes.isNotEmpty)
-          ? ScanPhotoStorageService.persistScanPhoto(
-              itemId: itemId,
-              pageNumber: 1,
-              bytes: orderedP1Bytes,
-              originalPath: orderedP1Path,
-            )
-          : Future.value(null),
-      (orderedP2Bytes != null && orderedP2Bytes.isNotEmpty)
-          ? ScanPhotoStorageService.persistScanPhoto(
-              itemId: itemId,
-              pageNumber: 2,
-              bytes: orderedP2Bytes,
-              originalPath: orderedP2Path,
-            )
-          : Future.value(null),
-    ]);
+    final persisted =
+        await Future.wait<
+          ({String? base64, String? managedPath, String mimeType})?
+        >([
+          (orderedP1Bytes != null && orderedP1Bytes.isNotEmpty)
+              ? ScanPhotoStorageService.persistScanPhoto(
+                  itemId: itemId,
+                  pageNumber: 1,
+                  bytes: orderedP1Bytes,
+                  originalPath: orderedP1Path,
+                )
+              : Future.value(null),
+          (orderedP2Bytes != null && orderedP2Bytes.isNotEmpty)
+              ? ScanPhotoStorageService.persistScanPhoto(
+                  itemId: itemId,
+                  pageNumber: 2,
+                  bytes: orderedP2Bytes,
+                  originalPath: orderedP2Path,
+                )
+              : Future.value(null),
+        ]);
 
     String? finalP1Base64 = persisted[0]?.base64;
     String? finalP1Path = persisted[0]?.managedPath ?? orderedP1Path;
@@ -1410,8 +1625,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     String? effectiveTokenHint;
     if (rawTokenHint != null && rawTokenHint.isNotEmpty) {
-      effectiveTokenHint =
-          hintIdentity.hasPageNumber ? hintIdentity.formNumber : rawTokenHint;
+      effectiveTokenHint = hintIdentity.hasPageNumber
+          ? hintIdentity.formNumber
+          : rawTokenHint;
     } else if (path1Identity.hasFormNumber &&
         (!path2Identity.hasFormNumber ||
             path1Identity.formNumber == path2Identity.formNumber)) {
@@ -1419,16 +1635,21 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     } else if (path2Identity.hasFormNumber && !path1Identity.hasFormNumber) {
       effectiveTokenHint = path2Identity.formNumber;
     }
-    final normalizedPairToken = hintIdentity.formNumber ??
+    final normalizedPairToken =
+        hintIdentity.formNumber ??
         ((effectiveTokenHint != null && effectiveTokenHint.isNotEmpty)
-            ? FormPageIdentity.parse(effectiveTokenHint, campCode: campCode)
-                .formNumber
+            ? FormPageIdentity.parse(
+                effectiveTokenHint,
+                campCode: campCode,
+              ).formNumber
             : null);
 
     final now = DateTime.now();
-    final finalHasP1 = (finalP1Base64 != null && finalP1Base64.isNotEmpty) ||
+    final finalHasP1 =
+        (finalP1Base64 != null && finalP1Base64.isNotEmpty) ||
         (finalP1Path != null && finalP1Path.isNotEmpty);
-    final finalHasP2 = (finalP2Base64 != null && finalP2Base64.isNotEmpty) ||
+    final finalHasP2 =
+        (finalP2Base64 != null && finalP2Base64.isNotEmpty) ||
         (finalP2Path != null && finalP2Path.isNotEmpty);
 
     // Auto-pair separate single-page queued scans sharing the same Form Number in this camp
@@ -1451,11 +1672,18 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         final candToken = candMeta.resolvedFormNumber;
         if (candToken != null &&
             candToken.toUpperCase() == normalizedPairToken.toUpperCase()) {
-          final loadedCand = await getOfflineScanQueueItemById(candMeta.id, includeImages: true);
+          final loadedCand = await getOfflineScanQueueItemById(
+            candMeta.id,
+            includeImages: true,
+          );
           final cand = loadedCand ?? candMeta;
-          final mergedP1B64 = finalHasP1 ? finalP1Base64 : cand.page1ImageBase64;
+          final mergedP1B64 = finalHasP1
+              ? finalP1Base64
+              : cand.page1ImageBase64;
           final mergedP1Path = finalHasP1 ? finalP1Path : cand.page1ImagePath;
-          final mergedP2B64 = finalHasP2 ? finalP2Base64 : cand.page2ImageBase64;
+          final mergedP2B64 = finalHasP2
+              ? finalP2Base64
+              : cand.page2ImageBase64;
           final mergedP2Path = finalHasP2 ? finalP2Path : cand.page2ImagePath;
           final mergedIntake = cand.intakeDateHint ?? intakeDateHint?.trim();
           final mergedNurse =
@@ -1470,7 +1698,10 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
               'page1_image_path': mergedP1Path,
               'page2_image_base64': mergedP2B64,
               'page2_image_path': mergedP2Path,
-              'patient_token_hint': cand.patientTokenHint ?? effectiveTokenHint ?? normalizedPairToken,
+              'patient_token_hint':
+                  cand.patientTokenHint ??
+                  effectiveTokenHint ??
+                  normalizedPairToken,
               'intake_date_hint': mergedIntake,
               'examining_nurse_hint': mergedNurse,
               'examining_doctor_hint': mergedDoctor,
@@ -1573,28 +1804,33 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // Persist Page 1 & Page 2 in parallel (managed compressed JPEG files on native;
     // Canvas-compressed Base64 on Web).
-    final preparedPages = await Future.wait<({String? base64, String? managedPath, String mimeType})?>([
-      (page1ImageBytes != null && page1ImageBytes.isNotEmpty)
-          ? ScanPhotoStorageService.persistScanPhoto(
-              itemId: storageId,
-              pageNumber: 1,
-              bytes: page1ImageBytes,
-              originalPath: page1ImagePath,
-            )
-          : Future.value(null),
-      (page2ImageBytes != null && page2ImageBytes.isNotEmpty)
-          ? ScanPhotoStorageService.persistScanPhoto(
-              itemId: storageId,
-              pageNumber: 2,
-              bytes: page2ImageBytes,
-              originalPath: page2ImagePath,
-            )
-          : Future.value(null),
-    ]);
+    final preparedPages =
+        await Future.wait<
+          ({String? base64, String? managedPath, String mimeType})?
+        >([
+          (page1ImageBytes != null && page1ImageBytes.isNotEmpty)
+              ? ScanPhotoStorageService.persistScanPhoto(
+                  itemId: storageId,
+                  pageNumber: 1,
+                  bytes: page1ImageBytes,
+                  originalPath: page1ImagePath,
+                )
+              : Future.value(null),
+          (page2ImageBytes != null && page2ImageBytes.isNotEmpty)
+              ? ScanPhotoStorageService.persistScanPhoto(
+                  itemId: storageId,
+                  pageNumber: 2,
+                  bytes: page2ImageBytes,
+                  originalPath: page2ImagePath,
+                )
+              : Future.value(null),
+        ]);
     final String? p1Base64 = preparedPages[0]?.base64;
-    final String? p1StoredPath = preparedPages[0]?.managedPath ?? page1ImagePath;
+    final String? p1StoredPath =
+        preparedPages[0]?.managedPath ?? page1ImagePath;
     final String? p2Base64 = preparedPages[1]?.base64;
-    final String? p2StoredPath = preparedPages[1]?.managedPath ?? page2ImagePath;
+    final String? p2StoredPath =
+        preparedPages[1]?.managedPath ?? page2ImagePath;
 
     if (archiveItemId != null && archiveItemId.trim().isNotEmpty) {
       final targetArchiveId = archiveItemId.trim();
@@ -1635,14 +1871,16 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       // Clean up any duplicate completed archive rows for this same patient UUID
       await db.delete(
         DatabaseTables.tableOfflineScanQueue,
-        where: "status = 'completed' AND committed_patient_uuid = ? AND id != ?",
+        where:
+            "status = 'completed' AND committed_patient_uuid = ? AND id != ?",
         whereArgs: [registeredPatient.id, targetArchiveId],
       );
       return;
     }
 
     if (!preservePhotoArchive) return;
-    final hasAnyPhoto = (p1Base64 != null && p1Base64.isNotEmpty) ||
+    final hasAnyPhoto =
+        (p1Base64 != null && p1Base64.isNotEmpty) ||
         (p2Base64 != null && p2Base64.isNotEmpty) ||
         (p1StoredPath != null && p1StoredPath.trim().isNotEmpty) ||
         (p2StoredPath != null && p2StoredPath.trim().isNotEmpty);
@@ -1748,8 +1986,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final limitClause = limit != null ? 'LIMIT $limit' : '';
 
     if (!includeImages) {
-      final metaRows = await db.rawQuery(
-        '''
+      final metaRows = await db.rawQuery('''
         SELECT id, camp_id, camp_code, page1_image_path, page2_image_path,
                patient_token_hint, intake_date_hint, examining_nurse_hint, examining_doctor_hint,
                status, review_status, error_message,
@@ -1762,9 +1999,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         $whereClause
         ORDER BY $orderBy
         $limitClause
-        ''',
-        whereArgs,
-      );
+        ''', whereArgs);
       return metaRows.map((r) => OfflineScanQueueItem.fromMap(r)).toList();
     }
 
@@ -1779,8 +2014,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       return rows.map((r) => OfflineScanQueueItem.fromMap(r)).toList();
     }
 
-    final metaRows = await db.rawQuery(
-      '''
+    final metaRows = await db.rawQuery('''
       SELECT id, camp_id, camp_code, page1_image_path, page2_image_path,
              patient_token_hint, intake_date_hint, examining_nurse_hint, examining_doctor_hint,
              status, review_status, error_message,
@@ -1793,9 +2027,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       $whereClause
       ORDER BY $orderBy
       $limitClause
-      ''',
-      whereArgs,
-    );
+      ''', whereArgs);
 
     final items = <OfflineScanQueueItem>[];
     for (final meta in metaRows) {
@@ -1826,9 +2058,12 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   }
 
   @override
-  Future<List<OfflineScanQueueItem>> getOfflineScanQueue({String? campId}) async {
+  Future<List<OfflineScanQueueItem>> getOfflineScanQueue({
+    String? campId,
+  }) async {
     final db = await _databaseService.database;
-    final hasCampFilter = campId != null && campId.isNotEmpty && campId != 'all';
+    final hasCampFilter =
+        campId != null && campId.isNotEmpty && campId != 'all';
     return _queryOfflineScanItems(
       db,
       where: hasCampFilter ? 'camp_id = ?' : null,
@@ -1839,9 +2074,12 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   }
 
   @override
-  Future<List<OfflineScanQueueItem>> getOfflineScanQueueMetadata({String? campId}) async {
+  Future<List<OfflineScanQueueItem>> getOfflineScanQueueMetadata({
+    String? campId,
+  }) async {
     final db = await _databaseService.database;
-    final hasCampFilter = campId != null && campId.isNotEmpty && campId != 'all';
+    final hasCampFilter =
+        campId != null && campId.isNotEmpty && campId != 'all';
     return _queryOfflineScanItems(
       db,
       where: hasCampFilter ? 'camp_id = ?' : null,
@@ -1883,10 +2121,19 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // 2. If item was loaded metadata-only and still has SQLite Base64 blobs (Web / legacy native),
     //    hydrate that single row on demand.
-    final needsDbP1 = p1 == null && (item.hasPage1Blob == true || (item.hasPage1 && item.page1ImageBase64 == null));
-    final needsDbP2 = p2 == null && (item.hasPage2Blob == true || (item.hasPage2 && item.page2ImageBase64 == null));
+    final needsDbP1 =
+        p1 == null &&
+        (item.hasPage1Blob == true ||
+            (item.hasPage1 && item.page1ImageBase64 == null));
+    final needsDbP2 =
+        p2 == null &&
+        (item.hasPage2Blob == true ||
+            (item.hasPage2 && item.page2ImageBase64 == null));
     if ((needsDbP1 || needsDbP2) && item.id.isNotEmpty) {
-      final hydrated = await getOfflineScanQueueItemById(item.id, includeImages: true);
+      final hydrated = await getOfflineScanQueueItemById(
+        item.id,
+        includeImages: true,
+      );
       if (hydrated != null) {
         p1 ??= await ScanPhotoStorageService.readPhotoBytes(
           base64Data: hydrated.page1ImageBase64,
@@ -1909,10 +2156,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final hasCampFilter = cleanCampId.isNotEmpty && cleanCampId != 'all';
     return db.update(
       DatabaseTables.tableOfflineScanQueue,
-      {
-        'status': 'pending',
-        'updated_at': DateTime.now().toIso8601String(),
-      },
+      {'status': 'pending', 'updated_at': DateTime.now().toIso8601String()},
       where: hasCampFilter
           ? "camp_id = ? AND status = 'processing'"
           : "status = 'processing'",
@@ -2024,10 +2268,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         }
       }
       hydrated.add(
-        item.copyWith(
-          page1ImageBase64: p1B64,
-          page2ImageBase64: p2B64,
-        ),
+        item.copyWith(page1ImageBase64: p1B64, page2ImageBase64: p2B64),
       );
     }
     return hydrated;
@@ -2036,7 +2277,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   @override
   Future<int> getPendingOfflineScanCount({String? campId}) async {
     final db = await _databaseService.database;
-    final hasCampFilter = campId != null && campId.isNotEmpty && campId != 'all';
+    final hasCampFilter =
+        campId != null && campId.isNotEmpty && campId != 'all';
     final count = Sqflite.firstIntValue(
       await db.rawQuery(
         hasCampFilter
@@ -2061,8 +2303,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     if (rows.isEmpty) return;
     final status = (rows.first['status'] as String?) ?? 'pending';
     final isCompleted = status == 'completed';
-    final nextStatus =
-        (status == 'conflict' || status == 'failed') ? 'pending' : status;
+    final nextStatus = (status == 'conflict' || status == 'failed')
+        ? 'pending'
+        : status;
     // Atomic SQL swap — never loads multi-MB Base64 columns into Dart RAM
     await db.rawUpdate(
       '''
@@ -2078,6 +2321,164 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       ''',
       [nextStatus, DateTime.now().toIso8601String(), id],
     );
+  }
+
+  @override
+  Future<OfflineScanQueueItem?> updateOfflineScanQueueItemPhotos({
+    required String id,
+    Uint8List? page1Bytes,
+    String? page1Path,
+    Uint8List? page2Bytes,
+    String? page2Path,
+    String? patientTokenHint,
+    String? intakeDateHint,
+    bool clearErrorAndResetToPending = true,
+  }) async {
+    final cleanId = id.trim();
+    if (cleanId.isEmpty) return null;
+    final db = await _databaseService.database;
+    final rows = await db.query(
+      DatabaseTables.tableOfflineScanQueue,
+      columns: ['status', 'camp_code', 'page1_image_path', 'page2_image_path'],
+      where: 'id = ?',
+      whereArgs: [cleanId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final existing = rows.first;
+    final existingStatus = (existing['status'] as String?) ?? 'pending';
+    final campCode = (existing['camp_code'] as String?) ?? '';
+    final oldP1Path = existing['page1_image_path'] as String?;
+    final oldP2Path = existing['page2_image_path'] as String?;
+
+    Uint8List? orderedP1Bytes = page1Bytes;
+    String? orderedP1Path = page1Path;
+    Uint8List? orderedP2Bytes = page2Bytes;
+    String? orderedP2Path = page2Path;
+
+    bool hasData(Uint8List? b, String? path) =>
+        (b != null && b.isNotEmpty) || (path != null && path.trim().isNotEmpty);
+    final hasRawP1 = hasData(orderedP1Bytes, orderedP1Path);
+    final hasRawP2 = hasData(orderedP2Bytes, orderedP2Path);
+    if (!hasRawP1 && !hasRawP2) {
+      throw ArgumentError('At least one Yellow Form page photo is required.');
+    }
+
+    // If either kept slot references an existing managed file without in-memory
+    // bytes (e.g. direct repo callers after a page swap), read it before writing.
+    String? nonEmpty(String? s) =>
+        (s != null && s.trim().isNotEmpty) ? s.trim() : null;
+    if ((orderedP1Bytes == null || orderedP1Bytes.isEmpty) &&
+        ScanPhotoStorageService.isManagedPhotoPath(orderedP1Path)) {
+      orderedP1Bytes =
+          await ScanPhotoStorageService.readPhotoBytes(filePath: orderedP1Path);
+    }
+    if ((orderedP2Bytes == null || orderedP2Bytes.isEmpty) &&
+        ScanPhotoStorageService.isManagedPhotoPath(orderedP2Path)) {
+      orderedP2Bytes =
+          await ScanPhotoStorageService.readPhotoBytes(filePath: orderedP2Path);
+    }
+
+    // Same explicit filename page-tag ordering guard used by enqueueOfflineScan
+    final path1Identity = FormPageIdentity.parseFromFilePath(orderedP1Path);
+    final path2Identity = FormPageIdentity.parseFromFilePath(orderedP2Path);
+    if (hasRawP1 &&
+        hasRawP2 &&
+        path1Identity.pageNumber == 2 &&
+        path2Identity.pageNumber == 1) {
+      final tmpB = orderedP1Bytes;
+      final tmpP = orderedP1Path;
+      orderedP1Bytes = orderedP2Bytes;
+      orderedP1Path = orderedP2Path;
+      orderedP2Bytes = tmpB;
+      orderedP2Path = tmpP;
+    }
+
+    final persisted =
+        await Future.wait<
+          ({String? base64, String? managedPath, String mimeType})?
+        >([
+          (orderedP1Bytes != null && orderedP1Bytes.isNotEmpty)
+              ? ScanPhotoStorageService.persistScanPhoto(
+                  itemId: cleanId,
+                  pageNumber: 1,
+                  bytes: orderedP1Bytes,
+                  originalPath: orderedP1Path,
+                )
+              : Future.value(null),
+          (orderedP2Bytes != null && orderedP2Bytes.isNotEmpty)
+              ? ScanPhotoStorageService.persistScanPhoto(
+                  itemId: cleanId,
+                  pageNumber: 2,
+                  bytes: orderedP2Bytes,
+                  originalPath: orderedP2Path,
+                )
+              : Future.value(null),
+        ]);
+
+    final String? newP1Base64 = persisted[0]?.base64;
+    final String? newP1Path = nonEmpty(
+      persisted[0]?.managedPath ?? orderedP1Path,
+    );
+    final String? newP2Base64 = persisted[1]?.base64;
+    final String? newP2Path = nonEmpty(
+      persisted[1]?.managedPath ?? orderedP2Path,
+    );
+
+    String? effectiveTokenHint;
+    final rawHint = patientTokenHint?.trim();
+    if (rawHint != null && rawHint.isNotEmpty) {
+      final hintIdentity = FormPageIdentity.parse(rawHint, campCode: campCode);
+      effectiveTokenHint = hintIdentity.hasPageNumber
+          ? hintIdentity.formNumber
+          : rawHint;
+    } else {
+      final id1 = FormPageIdentity.parseFromFilePath(newP1Path);
+      final id2 = FormPageIdentity.parseFromFilePath(newP2Path);
+      if (id1.hasFormNumber &&
+          (!id2.hasFormNumber || id1.formNumber == id2.formNumber)) {
+        effectiveTokenHint = id1.formNumber;
+      } else if (id2.hasFormNumber && !id1.hasFormNumber) {
+        effectiveTokenHint = id2.formNumber;
+      }
+    }
+
+    final isCompleted = existingStatus == 'completed';
+    final updateMap = <String, Object?>{
+      'page1_image_base64': newP1Base64,
+      'page1_image_path': newP1Path,
+      'page2_image_base64': newP2Base64,
+      'page2_image_path': newP2Path,
+      if (effectiveTokenHint != null && effectiveTokenHint.isNotEmpty)
+        'patient_token_hint': effectiveTokenHint,
+      if (intakeDateHint != null && intakeDateHint.trim().isNotEmpty)
+        'intake_date_hint': intakeDateHint.trim(),
+      if (clearErrorAndResetToPending && !isCompleted) ...{
+        'status': 'pending',
+        'error_message': null,
+        'extracted_json': null,
+      },
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    await db.update(
+      DatabaseTables.tableOfflineScanQueue,
+      updateMap,
+      where: 'id = ?',
+      whereArgs: [cleanId],
+    );
+
+    // Clean up replaced managed photo files (never deletes a path still in use)
+    final stillUsed = <String>{
+      if (newP1Path != null) newP1Path,
+      if (newP2Path != null) newP2Path,
+    };
+    for (final old in <String?>[oldP1Path, oldP2Path]) {
+      final cleanOld = nonEmpty(old);
+      if (cleanOld == null || stillUsed.contains(cleanOld)) continue;
+      await ScanPhotoStorageService.deleteManagedPhotoFile(cleanOld);
+    }
+
+    return getOfflineScanQueueItemById(cleanId, includeImages: false);
   }
 
   @override
@@ -2120,13 +2521,16 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       if (metaRows.isNotEmpty) {
         final meta = metaRows.first;
         final status = (meta['status'] as String?)?.trim() ?? '';
-        final patUuid = (meta['committed_patient_uuid'] as String?)?.trim() ?? '';
+        final patUuid =
+            (meta['committed_patient_uuid'] as String?)?.trim() ?? '';
         final rowCampId = (meta['camp_id'] as String?)?.trim() ?? '';
         if (status == 'completed' && patUuid.isNotEmpty) {
           final dupWhere = rowCampId.isNotEmpty
               ? "status = 'completed' AND committed_patient_uuid = ? AND camp_id = ?"
               : "status = 'completed' AND committed_patient_uuid = ?";
-          final dupArgs = rowCampId.isNotEmpty ? [patUuid, rowCampId] : [patUuid];
+          final dupArgs = rowCampId.isNotEmpty
+              ? [patUuid, rowCampId]
+              : [patUuid];
           final dupPaths = await db.query(
             DatabaseTables.tableOfflineScanQueue,
             columns: ['page1_image_path', 'page2_image_path'],
@@ -2166,9 +2570,11 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     final row = rows.first;
     final p1Path = row['page1_image_path'] as String?;
     final p2Path = row['page2_image_path'] as String?;
-    final hasP1 = ((row['p1_len'] as num?)?.toInt() ?? 0) > 0 ||
+    final hasP1 =
+        ((row['p1_len'] as num?)?.toInt() ?? 0) > 0 ||
         (p1Path?.trim().isNotEmpty ?? false);
-    final hasP2 = ((row['p2_len'] as num?)?.toInt() ?? 0) > 0 ||
+    final hasP2 =
+        ((row['p2_len'] as num?)?.toInt() ?? 0) > 0 ||
         (p2Path?.trim().isNotEmpty ?? false);
     final clearPage1 = pageNumber == 1;
     final clearPage2 = pageNumber == 2;
@@ -2232,7 +2638,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   }
 
   @override
-  Future<OcrScanResultModel> extractQueuedOfflineItem(OfflineScanQueueItem item) async {
+  Future<OcrScanResultModel> extractQueuedOfflineItem(
+    OfflineScanQueueItem item,
+  ) async {
     OcrScanResultModel? result = item.parsedExtractedResult;
 
     if (result == null) {
@@ -2249,7 +2657,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
             imagePath: item.page1ImagePath ?? 'offline_page1.jpg',
             pageNumber: 1,
           );
-        } else if (item.page1ImagePath != null && item.page1ImagePath!.isNotEmpty) {
+        } else if (item.page1ImagePath != null &&
+            item.page1ImagePath!.isNotEmpty) {
           return _geminiService.extractFromImage(
             XFile(item.page1ImagePath!),
             pageNumber: 1,
@@ -2265,7 +2674,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
             imagePath: item.page2ImagePath ?? 'offline_page2.jpg',
             pageNumber: 2,
           );
-        } else if (item.page2ImagePath != null && item.page2ImagePath!.isNotEmpty) {
+        } else if (item.page2ImagePath != null &&
+            item.page2ImagePath!.isNotEmpty) {
           return _geminiService.extractFromImage(
             XFile(item.page2ImagePath!),
             pageNumber: 2,
@@ -2303,15 +2713,17 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
             [DateTime.now().toIso8601String(), item.id],
           );
         }
-        result = OcrScanResultModel.merge(verified.page1Scan, verified.page2Scan);
+        result = OcrScanResultModel.merge(
+          verified.page1Scan,
+          verified.page2Scan,
+        );
       } else if (scan1 != null) {
         final p1 = FormPageIdentity.inferPageNumber(scan1);
         if (p1 == 0) {
           throw const FormPageVerificationException(
             code: 'NOT_YELLOW_FORM',
             slot1DetectedPage: 0,
-            message:
-                'Uploaded photo does not appear to be a Nepal MoHP Yellow Form. Please replace or delete this photo.',
+            message: 'Uploaded photo does not appear to be a Nepal MoHP Yellow Form. Please replace or delete this photo.',
           );
         }
         if (p1 == 2) {
@@ -2339,8 +2751,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
           throw const FormPageVerificationException(
             code: 'NOT_YELLOW_FORM',
             slot2DetectedPage: 0,
-            message:
-                'Uploaded photo does not appear to be a Nepal MoHP Yellow Form. Please replace or delete this photo.',
+            message: 'Uploaded photo does not appear to be a Nepal MoHP Yellow Form. Please replace or delete this photo.',
           );
         }
         if (p2 == 1) {
@@ -2363,14 +2774,17 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         }
         result = scan2;
       } else {
-        throw const GeminiOcrException('Offline scan item contains no readable image data.');
+        throw const GeminiOcrException(
+          'Offline scan item contains no readable image data.',
+        );
       }
     }
 
     // Apply any operator-supplied hints recorded when queued offline
     final updatedDemo = Map<String, dynamic>.from(result.demographics);
     String? effectiveIntake = result.intakeDate;
-    if (item.patientTokenHint != null && item.patientTokenHint!.trim().isNotEmpty) {
+    if (item.patientTokenHint != null &&
+        item.patientTokenHint!.trim().isNotEmpty) {
       final parsedHint = FormPageIdentity.parse(
         item.patientTokenHint!.trim(),
         campCode: item.campCode,
@@ -2392,17 +2806,31 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     return result.copyWith(
       demographics: updatedDemo,
       intakeDate: effectiveIntake,
-      examiningNurse: (item.examiningNurseHint != null && item.examiningNurseHint!.trim().isNotEmpty)
+      examiningNurse:
+          (item.examiningNurseHint != null &&
+              item.examiningNurseHint!.trim().isNotEmpty)
           ? item.examiningNurseHint!.trim()
           : result.examiningNurse,
-      attendingNurses: (item.examiningNurseHint != null && item.examiningNurseHint!.trim().isNotEmpty)
-          ? <String>{...result.attendingNurses, item.examiningNurseHint!.trim()}.toList()
+      attendingNurses:
+          (item.examiningNurseHint != null &&
+              item.examiningNurseHint!.trim().isNotEmpty)
+          ? <String>{
+              ...result.attendingNurses,
+              item.examiningNurseHint!.trim(),
+            }.toList()
           : result.attendingNurses,
-      examiningDoctor: (item.examiningDoctorHint != null && item.examiningDoctorHint!.trim().isNotEmpty)
+      examiningDoctor:
+          (item.examiningDoctorHint != null &&
+              item.examiningDoctorHint!.trim().isNotEmpty)
           ? item.examiningDoctorHint!.trim()
           : result.examiningDoctor,
-      attendingDoctors: (item.examiningDoctorHint != null && item.examiningDoctorHint!.trim().isNotEmpty)
-          ? <String>{...result.attendingDoctors, item.examiningDoctorHint!.trim()}.toList()
+      attendingDoctors:
+          (item.examiningDoctorHint != null &&
+              item.examiningDoctorHint!.trim().isNotEmpty)
+          ? <String>{
+              ...result.attendingDoctors,
+              item.examiningDoctorHint!.trim(),
+            }.toList()
           : result.attendingDoctors,
       scannedAt: item.createdAt,
     );
@@ -2429,14 +2857,16 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       scan.treatmentDate,
       scan.outtakeDate,
     ];
-    final hasAnyFormOrHintDate =
-        candidates.any((raw) => parseFormDateOrNull(raw) != null);
+    final hasAnyFormOrHintDate = candidates.any(
+      (raw) => parseFormDateOrNull(raw) != null,
+    );
     if (hasAnyFormOrHintDate) {
       return scan.copyWith(scannedAt: queuedCreatedAt);
     }
 
-    final normalizedWall =
-        NepaliDateHelper.normalizeNepalCalendarDate(queuedCreatedAt);
+    final normalizedWall = NepaliDateHelper.normalizeNepalCalendarDate(
+      queuedCreatedAt,
+    );
     final bs = NepaliDateHelper.toNepali(normalizedWall);
     final bsStr =
         '${bs.year}-${bs.month.toString().padLeft(2, '0')}-${bs.day.toString().padLeft(2, '0')}';
@@ -2453,7 +2883,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   /// Attempts to find and merge a complementary single-page scan sharing the same
   /// Form / Token Number among pending offline queue items in the same camp.
   Future<({OcrScanResultModel scan, String? pairedItemId})>
-      _tryPairSinglePageItemDuringSync({
+  _tryPairSinglePageItemDuringSync({
     required Database db,
     required OfflineScanQueueItem primaryItem,
     required OcrScanResultModel primaryScan,
@@ -2475,8 +2905,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     final rawCandidates = await _queryOfflineScanItems(
       db,
-      where:
-          "camp_id = ? AND id != ? AND status IN ('pending', 'failed')",
+      where: "camp_id = ? AND id != ? AND status IN ('pending', 'failed')",
       whereArgs: [primaryItem.campId, primaryItem.id],
       orderBy: 'created_at ASC',
     );
@@ -2490,9 +2919,11 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // Check explicit matching hints/filenames first, then un-hinted single-page items
     final prioritized = <OfflineScanQueueItem>[
-      ...singlePageCandidates.where((c) =>
-          c.resolvedFormNumber != null &&
-          c.resolvedFormNumber!.toUpperCase() == primaryFormNo.toUpperCase()),
+      ...singlePageCandidates.where(
+        (c) =>
+            c.resolvedFormNumber != null &&
+            c.resolvedFormNumber!.toUpperCase() == primaryFormNo.toUpperCase(),
+      ),
       ...singlePageCandidates.where((c) => c.resolvedFormNumber == null),
     ];
 
@@ -2551,26 +2982,33 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         final pRow = refreshedPrimaryRows.isNotEmpty
             ? refreshedPrimaryRows.first
             : primaryItem;
-        final cRow =
-            refreshedCandRows.isNotEmpty ? refreshedCandRows.first : cand;
+        final cRow = refreshedCandRows.isNotEmpty
+            ? refreshedCandRows.first
+            : cand;
 
         final frontRow = primaryPage == 1 ? pRow : cRow;
         final backRow = primaryPage == 2 ? pRow : cRow;
-        final frontScan = (primaryPage == 1 ? primaryScan : candScan)
-            .copyWith(pageNumber: 1, detectedPage: 1);
-        final backScan = (primaryPage == 2 ? primaryScan : candScan)
-            .copyWith(pageNumber: 2, detectedPage: 2);
+        final frontScan = (primaryPage == 1 ? primaryScan : candScan).copyWith(
+          pageNumber: 1,
+          detectedPage: 1,
+        );
+        final backScan = (primaryPage == 2 ? primaryScan : candScan).copyWith(
+          pageNumber: 2,
+          detectedPage: 2,
+        );
 
         final p1B64 = frontRow.page1ImageBase64 ?? frontRow.page2ImageBase64;
         final p1Path = frontRow.page1ImagePath ?? frontRow.page2ImagePath;
         final p2B64 = backRow.page2ImageBase64 ?? backRow.page1ImageBase64;
         final p2Path = backRow.page2ImagePath ?? backRow.page1ImagePath;
 
-        final earliestCreatedAt =
-            pRow.createdAt.isBefore(cRow.createdAt) ? pRow.createdAt : cRow.createdAt;
-        final mergedScan = OcrScanResultModel.merge(frontScan, backScan).copyWith(
-          scannedAt: earliestCreatedAt,
-        );
+        final earliestCreatedAt = pRow.createdAt.isBefore(cRow.createdAt)
+            ? pRow.createdAt
+            : cRow.createdAt;
+        final mergedScan = OcrScanResultModel.merge(
+          frontScan,
+          backScan,
+        ).copyWith(scannedAt: earliestCreatedAt);
         await db.update(
           DatabaseTables.tableOfflineScanQueue,
           {
@@ -2608,7 +3046,10 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     try {
       await db.update(
         DatabaseTables.tableOfflineScanQueue,
-        {'status': 'processing', 'updated_at': DateTime.now().toIso8601String()},
+        {
+          'status': 'processing',
+          'updated_at': DateTime.now().toIso8601String(),
+        },
         where: 'id = ?',
         whereArgs: [item.id],
       );
@@ -2630,18 +3071,25 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       if (!FormPageIdentity.hasMeaningfulExtractedData(extracted)) {
         throw const FormPageVerificationException(
           code: 'EMPTY_UNREADABLE_FORM',
-          message:
-              'No readable patient or clinical data was detected on this Yellow Form (blank or blurry photo). Preview the photo or fill manually before committing.',
+          message: 'No readable patient or clinical data was detected on this Yellow Form (blank or blurry photo). Preview the photo or fill manually before committing.',
         );
       }
       await commitVerifiedScan(
         verifiedScan: extracted,
         campId: item.campId,
         campCode: item.campCode,
-        userId: item.createdByUserId.isNotEmpty ? item.createdByUserId : (defaultUserId ?? 'usr-local'),
-        userName: item.createdByUserName.isNotEmpty ? item.createdByUserName : (defaultUserName ?? 'Field Staff'),
-        userRole: item.createdByUserRole.isNotEmpty ? item.createdByUserRole : (defaultUserRole ?? 'DATA_TAKER'),
-        deviceId: item.deviceId.isNotEmpty ? item.deviceId : (defaultDeviceId ?? 'dev-local'),
+        userId: item.createdByUserId.isNotEmpty
+            ? item.createdByUserId
+            : (defaultUserId ?? 'usr-local'),
+        userName: item.createdByUserName.isNotEmpty
+            ? item.createdByUserName
+            : (defaultUserName ?? 'Field Staff'),
+        userRole: item.createdByUserRole.isNotEmpty
+            ? item.createdByUserRole
+            : (defaultUserRole ?? 'DATA_TAKER'),
+        deviceId: item.deviceId.isNotEmpty
+            ? item.deviceId
+            : (defaultDeviceId ?? 'dev-local'),
         primaryDoctorName: extracted.examiningDoctor,
         attendingDoctorNames: extracted.attendingDoctors,
         primaryNurseName: extracted.examiningNurse,
@@ -2670,7 +3118,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         {
           'status': 'conflict',
           'error_message': conflictErr.message,
-          if (extracted != null) 'extracted_json': jsonEncode(extracted.toMap()),
+          if (extracted != null)
+            'extracted_json': jsonEncode(extracted.toMap()),
           'updated_at': DateTime.now().toIso8601String(),
         },
         where: 'id = ?',
@@ -2699,7 +3148,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     String? defaultUserName,
     String? defaultUserRole,
     String? defaultDeviceId,
-    FutureOr<void> Function(int completed, int total, String currentItemId)? onProgress,
+    FutureOr<void> Function(int completed, int total, String currentItemId)?
+    onProgress,
   }) {
     return syncAndProcessAllOfflineScansResumable(
       campId: campId,
@@ -2709,7 +3159,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       defaultDeviceId: defaultDeviceId,
       onProgress: onProgress != null
           ? (completed, total, currentItemId, updatedItem, statusMessage) =>
-              onProgress(completed, total, currentItemId)
+                onProgress(completed, total, currentItemId)
           : null,
     );
   }
@@ -2730,7 +3180,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
       String currentItemId,
       OfflineScanQueueItem? updatedItem,
       String? statusMessage,
-    )? onProgress,
+    )?
+    onProgress,
   }) async {
     final db = await _databaseService.database;
     final cleanCampId = campId?.trim() ?? '';
@@ -2763,11 +3214,26 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     bool abortRemaining = false;
     final consumedIds = <String>{};
 
+    // Serialize SQLite patient/visit commits across concurrent OCR workers so
+    // duplicate Token IDs across queued forms are detected deterministically.
+    Future<void> commitChain = Future<void>.value();
+    Future<T> withCommitLock<T>(Future<T> Function() fn) {
+      final next = commitChain.then((_) => fn());
+      commitChain = next.then<void>((_) {}, onError: (_) {});
+      return next;
+    }
+
     Future<void> processOne(OfflineScanQueueItem originalMeta) async {
       if (consumedIds.contains(originalMeta.id)) {
         completedCount++;
         if (onProgress != null) {
-          await onProgress(completedCount, totalCount, originalMeta.id, null, null);
+          await onProgress(
+            completedCount,
+            totalCount,
+            originalMeta.id,
+            null,
+            null,
+          );
         }
         return;
       }
@@ -2795,7 +3261,10 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         try {
           await db.update(
             DatabaseTables.tableOfflineScanQueue,
-            {'status': 'processing', 'updated_at': DateTime.now().toIso8601String()},
+            {
+              'status': 'processing',
+              'updated_at': DateTime.now().toIso8601String(),
+            },
             where: 'id = ?',
             whereArgs: [freshItem.id],
           );
@@ -2814,16 +3283,18 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
               effectiveScanDate = extracted.scannedAt;
             }
           }
-          extracted = applyOfflineScanDateFallback(extracted, effectiveScanDate);
+          extracted = applyOfflineScanDateFallback(
+            extracted,
+            effectiveScanDate,
+          );
           if (!FormPageIdentity.hasMeaningfulExtractedData(extracted)) {
             throw const FormPageVerificationException(
               code: 'EMPTY_UNREADABLE_FORM',
-              message:
-                  'No readable patient or clinical data was detected on this Yellow Form (blank or blurry photo). Preview the photo or fill manually before committing.',
+              message: 'No readable patient or clinical data was detected on this Yellow Form (blank or blurry photo). Preview the photo or fill manually before committing.',
             );
           }
-          await commitVerifiedScan(
-            verifiedScan: extracted,
+          await withCommitLock(() => commitVerifiedScan(
+            verifiedScan: extracted!,
             campId: freshItem.campId,
             campCode: freshItem.campCode,
             userId: freshItem.createdByUserId.isNotEmpty
@@ -2845,7 +3316,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
             archiveItemId: freshItem.id,
             fallbackScanDate: effectiveScanDate,
             reviewStatus: 'needs_review',
-          );
+          ));
 
           processedCount++;
           completedCount++;
@@ -2896,7 +3367,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
             {
               'status': 'conflict',
               'error_message': conflictErr.message,
-              if (extracted != null) 'extracted_json': jsonEncode(extracted.toMap()),
+              if (extracted != null)
+                'extracted_json': jsonEncode(extracted.toMap()),
               'updated_at': DateTime.now().toIso8601String(),
             },
             where: 'id = ?',
@@ -2921,15 +3393,22 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
           if (ocrErr.isRateLimitedOrBusy && rateLimitAttempts < 3) {
             rateLimitAttempts++;
             final delay = retryDelayOverride != null
-                ? retryDelayOverride(rateLimitAttempts, ocrErr.retryAfterSeconds)
+                ? retryDelayOverride(
+                    rateLimitAttempts,
+                    ocrErr.retryAfterSeconds,
+                  )
                 : Duration(
-                    seconds: (ocrErr.retryAfterSeconds ?? (rateLimitAttempts * 10))
-                        .clamp(3, 90),
+                    seconds:
+                        (ocrErr.retryAfterSeconds ?? (rateLimitAttempts * 10))
+                            .clamp(3, 90),
                   );
             final waitSec = delay.inSeconds > 0 ? delay.inSeconds : 1;
             await db.update(
               DatabaseTables.tableOfflineScanQueue,
-              {'status': 'pending', 'updated_at': DateTime.now().toIso8601String()},
+              {
+                'status': 'pending',
+                'updated_at': DateTime.now().toIso8601String(),
+              },
               where: 'id = ?',
               whereArgs: [freshItem.id],
             );
@@ -3032,9 +3511,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     if (workerCount <= 1) {
       await runWorker();
     } else {
-      await Future.wait(
-        List.generate(workerCount, (_) => runWorker()),
-      );
+      await Future.wait(List.generate(workerCount, (_) => runWorker()));
     }
 
     return processedCount;

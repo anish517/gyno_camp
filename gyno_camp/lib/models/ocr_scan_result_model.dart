@@ -881,6 +881,17 @@ class OfflineScanQueueItem {
   bool get hasAnyImage => hasPage1 || hasPage2;
   bool get isCompleted => status == 'completed';
   bool get isConflict => status == 'conflict';
+
+  /// Photo-level verification conflict (Duplicate Page, Form Number Mismatch,
+  /// Non-Yellow Form, Blank/Unreadable Form). These conflicts never cache OCR
+  /// JSON, so repairing them only requires replacing the wrong photo(s).
+  bool get isPhotoVerificationConflict =>
+      isConflict && (extractedJson == null || extractedJson!.trim().isEmpty);
+
+  /// Token ID conflict (already registered Token ID) with cached OCR JSON that
+  /// can be reviewed and committed in Split-Screen without a new OCR call.
+  bool get isTokenIdConflict =>
+      isConflict && extractedJson != null && extractedJson!.trim().isNotEmpty;
   bool get isPendingOrFailed => status == 'pending' || status == 'failed' || status == 'processing' || status == 'conflict';
   bool get needsReview => reviewStatus == 'needs_review';
   bool get isVerified => reviewStatus == 'verified';
