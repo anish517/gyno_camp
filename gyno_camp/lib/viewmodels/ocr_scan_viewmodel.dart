@@ -1022,9 +1022,12 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       return false;
     } catch (e) {
       if (!mounted) return false;
+      final hasServerStatus = e is GeminiOcrException && e.statusCode != null;
       state = state.copyWith(
         isProcessing: false,
-        errorMessage: 'Cannot process offline scan yet (check Internet connection): ${e is GeminiOcrException ? e.message : e}',
+        errorMessage: hasServerStatus
+            ? 'Cannot process offline scan (HTTP ${e.statusCode}): ${e.message}'
+            : 'Cannot process offline scan yet (check Internet connection): ${e is GeminiOcrException ? e.message : e}',
       );
       return false;
     }
@@ -1193,6 +1196,19 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       _bulkSyncCancelRequested = false;
       final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return count;
+      final failedErrors = updatedQueue
+          .where((i) => i.status == 'failed')
+          .map(
+            (i) => (i.errorMessage ?? '')
+                .replaceFirst(RegExp(r'^OcrServiceException:\s*'), '')
+                .replaceAll(' (status: null)', '')
+                .trim(),
+          )
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final zeroErrorMsg = (!wasPaused && count == 0 && failedErrors.isNotEmpty)
+          ? 'Could not extract scans: ${failedErrors.first}'
+          : null;
       state = state.copyWith(
         isQueueSyncing: false,
         isBulkSyncPauseRequested: false,
@@ -1202,11 +1218,14 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         bulkSyncTotalCount: 0,
         isOfflineModeDetected: false,
         offlineQueue: updatedQueue,
+        errorMessage: zeroErrorMsg,
         successMessage: wasPaused
             ? 'Paused bulk sync after extracting $count scan(s). Remaining scans stay queued — resume anytime.'
             : (count > 0
                 ? '$count offline scan(s) extracted and committed to camp database!'
-                : 'No offline scans were processed (check Internet connection).'),
+                : (zeroErrorMsg == null
+                    ? 'No offline scans were processed (check Internet connection).'
+                    : null)),
       );
       return count;
     } catch (e) {
@@ -1699,14 +1718,20 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     } catch (e) {
       if (!mounted) return false;
       final msg = e.toString();
-      final isOffline = e is GeminiOcrException ||
-          msg.contains('Cannot reach') ||
-          msg.contains('SocketException') ||
-          msg.contains('timed out');
+      final isHttpResponseError = e is GeminiOcrException && e.statusCode != null;
+      final isOffline = !isHttpResponseError &&
+          (e is GeminiOcrException ||
+              msg.contains('Cannot reach') ||
+              msg.contains('SocketException') ||
+              msg.contains('timed out'));
       state = state.copyWith(
         isProcessing: false,
         isOfflineModeDetected: isOffline ? true : state.isOfflineModeDetected,
-        errorMessage: isOffline ? null : 'Form digitization error: $msg',
+        errorMessage: isOffline
+            ? null
+            : (isHttpResponseError
+                ? 'Form digitization failed (HTTP ${e.statusCode}): ${e.message}'
+                : 'Form digitization error: $msg'),
         successMessage: isOffline
             ? 'Offline mode detected — tap Save Scan to Local Storage to sync later.'
             : state.successMessage,

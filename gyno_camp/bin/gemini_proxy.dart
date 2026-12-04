@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_print
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -83,6 +84,7 @@ class GeminiProxy {
   final String? Function() _apiKeyProvider;
   final List<String> models;
   final Duration requestTimeout;
+  final Duration totalDeadline;
   final Duration Function(int attempt) retryDelay;
 
   static const Set<String> allowedMimeTypes = {'image/jpeg', 'image/png'};
@@ -105,7 +107,8 @@ class GeminiProxy {
     http.Client? client,
     String? Function()? apiKeyProvider,
     List<String>? models,
-    this.requestTimeout = const Duration(seconds: 50),
+    this.requestTimeout = const Duration(seconds: 35),
+    this.totalDeadline = const Duration(seconds: 95),
     Duration Function(int attempt)? retryDelay,
   })  : _client = client ?? http.Client(),
         _apiKeyProvider = apiKeyProvider ?? _readApiKeyFromEnvironment,
@@ -325,17 +328,26 @@ class GeminiProxy {
   }) async {
     http.Response? lastResponse;
     Object? lastError;
+    var sawTimeout = false;
+    final deadlineAt = DateTime.now().add(totalDeadline);
 
     for (final model in models) {
+      if (!DateTime.now().isBefore(deadlineAt)) break;
       final uri = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
       );
       var attempts = 0;
       var activeBody = primaryBody;
       while (attempts < 2) {
+        final remaining = deadlineAt.difference(DateTime.now());
+        if (remaining <= Duration.zero) break;
+        final attemptTimeout =
+            remaining < requestTimeout ? remaining : requestTimeout;
         attempts++;
         try {
-          final res = await _client.post(uri, headers: headers, body: activeBody).timeout(requestTimeout);
+          final res = await _client
+              .post(uri, headers: headers, body: activeBody)
+              .timeout(attemptTimeout);
           if (res.statusCode == 200) {
             final parsed = _parseModelJsonResponse(res.body);
             if (parsed.validJsonText != null) {
@@ -348,7 +360,11 @@ class GeminiProxy {
               '(finishReason=${parsed.finishReason ?? "unknown"}, empty=${parsed.isEmptyCandidate}) — retrying/failing over',
             );
             if (attempts < 2) {
-              await Future<void>.delayed(retryDelay(attempts));
+              final delay = retryDelay(attempts);
+              if (delay > Duration.zero) {
+                if (deadlineAt.difference(DateTime.now()) <= delay) break;
+                await Future<void>.delayed(delay);
+              }
               continue;
             }
             break;
@@ -399,17 +415,32 @@ class GeminiProxy {
           }
           if (res.statusCode == 503 || res.statusCode == 429) {
             if (attempts < 2) {
-              await Future<void>.delayed(retryDelay(attempts));
+              final delay = retryDelay(attempts);
+              if (delay > Duration.zero) {
+                if (deadlineAt.difference(DateTime.now()) <= delay) break;
+                await Future<void>.delayed(delay);
+              }
               continue;
             }
             break; // fail over to next model
           }
           print('! [ocr] Model $model returned ${res.statusCode} — not retryable');
           return res; // other 4xx/5xx: do not fail over
+        } on TimeoutException catch (e) {
+          lastError = e;
+          sawTimeout = true;
+          print(
+            '! [ocr] Model $model timed out after ${attemptTimeout.inSeconds}s — failing over to next model',
+          );
+          break; // skip slow/hanging model immediately instead of burning a second timeout
         } catch (e) {
           lastError = e;
           if (attempts < 2) {
-            await Future<void>.delayed(retryDelay(attempts));
+            final delay = retryDelay(attempts);
+            if (delay > Duration.zero) {
+              if (deadlineAt.difference(DateTime.now()) <= delay) break;
+              await Future<void>.delayed(delay);
+            }
             continue;
           }
           break;
@@ -418,6 +449,14 @@ class GeminiProxy {
     }
 
     if (lastResponse != null) return lastResponse;
+    if (sawTimeout) {
+      print('! [ocr] Gemini upstream timeout across failover chain');
+      throw const GeminiProxyException(
+        504,
+        'OCR_TIMEOUT',
+        'OCR service timed out waiting for AI extraction. Please retry.',
+      );
+    }
     print('! [ocr] Gemini network failure: ${lastError.runtimeType}');
     throw const GeminiProxyException(502, 'OCR_NETWORK', 'OCR service is unreachable.');
   }

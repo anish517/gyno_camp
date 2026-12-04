@@ -126,6 +126,10 @@ if [[ ! -f /etc/nginx/sites-available/gynocamp ]]; then
             /etc/nginx/sites-available/gynocamp
         rm -f /etc/nginx/sites-enabled/default
     fi
+elif grep -qE 'proxy_read_timeout[[:space:]]+60s;' /etc/nginx/sites-available/gynocamp; then
+    # Upgrade legacy 60s API read timeout on existing installs without disturbing TLS blocks.
+    sed -i -E 's/proxy_read_timeout[[:space:]]+60s;/proxy_read_timeout 180s;/' \
+        /etc/nginx/sites-available/gynocamp
 fi
 ln -sfn /etc/nginx/sites-available/gynocamp /etc/nginx/sites-enabled/gynocamp
 nginx -t
