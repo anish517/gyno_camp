@@ -544,8 +544,9 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
   static DateTime? parseFormDateOrNull(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     var clean = raw.trim();
-    if (clean.toLowerCase() == 'null' || clean == '—' || clean == '-')
+    if (clean.toLowerCase() == 'null' || clean == '—' || clean == '-') {
       return null;
+    }
     const devanagari = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
     for (int i = 0; i < devanagari.length; i++) {
       clean = clean.replaceAll(devanagari[i], i.toString());
@@ -2469,8 +2470,8 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
     // Clean up replaced managed photo files (never deletes a path still in use)
     final stillUsed = <String>{
-      if (newP1Path != null) newP1Path,
-      if (newP2Path != null) newP2Path,
+      ?newP1Path,
+      ?newP2Path,
     };
     for (final old in <String?>[oldP1Path, oldP2Path]) {
       final cleanOld = nonEmpty(old);
