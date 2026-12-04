@@ -74,6 +74,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
       TextEditingController();
   final TransformationController _previewTransformController =
       TransformationController();
+  final ScrollController _captureScrollController = ScrollController();
   bool _showImageInPreview = true;
   int _previewRotationQuarterTurns = 0;
   String _archiveSearchQuery = '';
@@ -125,6 +126,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     _archiveSearchController.dispose();
     _pendingQueueSearchController.dispose();
     _previewTransformController.dispose();
+    _captureScrollController.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -381,6 +383,7 @@ class _FormScanViewState extends ConsumerState<FormScanView>
 
     return Center(
       child: SingleChildScrollView(
+        controller: _captureScrollController,
         padding: EdgeInsets.symmetric(
           horizontal: isCompact ? 16.0 : 24.0,
           vertical: isCompact ? 16.0 : 24.0,
@@ -445,6 +448,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   ],
                 ),
               ),
+
+              // In-place repair banner for a conflicted / queued scan loaded into the slots
+              if (ocrState.isRepairingOfflineQueueItem)
+                _buildConflictRepairBanner(ocrState, ocrVm),
 
               // Dual-Slot Cards (Side-by-Side or Column)
               LayoutBuilder(
@@ -765,6 +772,111 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     );
   }
 
+  Widget _buildConflictRepairBanner(
+    OcrScanState ocrState,
+    OcrScanViewModel ocrVm,
+  ) {
+    final item = ocrState.activeRepairingQueueItem;
+    if (item == null) return const SizedBox.shrink();
+    final formNo = item.resolvedFormNumber;
+    final isConflict = item.isConflict;
+    final rawMsg = item.errorMessage
+        ?.replaceFirst(RegExp(r'^OcrServiceException:\s*'), '')
+        .trim();
+    final message = (rawMsg != null && rawMsg.isNotEmpty)
+        ? rawMsg
+        : 'Replace the wrong page photo in Slot 1 or Slot 2 below.';
+
+    return Container(
+      key: const ValueKey('conflict_repair_banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF97316), width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Icon(
+                Icons.build_circle_outlined,
+                color: Color(0xFFC2410C),
+                size: 22,
+              ),
+              Text(
+                isConflict
+                    ? 'Repairing Conflicted Queued Scan'
+                    : 'Editing Queued Scan',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13.5,
+                  color: Color(0xFF9A3412),
+                ),
+              ),
+              if (formNo != null && formNo.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFFDBA74)),
+                  ),
+                  child: Text(
+                    'Form #$formNo',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF9A3412),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            message,
+            key: const ValueKey('conflict_repair_message'),
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.35,
+              color: Color(0xFFC2410C),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Use Scan Camera / Upload File on the wrong slot (or Swap Page 1 & Page 2), then tap '
+            '"Update Queued Scan & Clear Conflict". The same queued item is updated — no duplicate is created.',
+            style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade700),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const ValueKey('cancel_conflict_repair_btn'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF9A3412),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.close_rounded, size: 18),
+              label: const Text(
+                'Cancel Repair',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+              ),
+              onPressed: () => ocrVm.resetScan(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildOfflineNoticeAndSaveCard(
     BuildContext context,
     OcrScanState ocrState,
@@ -773,9 +885,16 @@ class _FormScanViewState extends ConsumerState<FormScanView>
     final authState = ref.watch(authStateProvider);
     final deviceState = ref.watch(deviceSecurityProvider);
     final activeCamp = ref.watch(userActiveCampProvider);
+    final repairItem =
+        ocrState.isRepairingOfflineQueueItem ? ocrState.activeRepairingQueueItem : null;
+    final isRepairing = repairItem != null;
+    // Avoid repeating the conflict text already shown in the repair banner
+    final noticeError =
+        (repairItem != null && ocrState.errorMessage == repairItem.errorMessage)
+            ? null
+            : ocrState.errorMessage;
 
-    final showNotice =
-        ocrState.errorMessage != null || ocrState.isOfflineModeDetected;
+    final showNotice = noticeError != null || ocrState.isOfflineModeDetected;
     if (!showNotice && !ocrState.hasAnyCapturedImage) {
       return const SizedBox.shrink();
     }
@@ -819,10 +938,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     ),
                   ],
                 ),
-                if (ocrState.errorMessage != null) ...[
+                if (noticeError != null) ...[
                   const SizedBox(height: 6),
                   Text(
-                    ocrState.errorMessage!,
+                    noticeError,
                     style: const TextStyle(
                       fontSize: 12,
                       color: Color(0xFFB45309),
@@ -845,18 +964,20 @@ class _FormScanViewState extends ConsumerState<FormScanView>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
+                Row(
                   children: [
                     Icon(
-                      Icons.save_alt_rounded,
-                      color: Color(0xFF15803D),
+                      isRepairing ? Icons.build_circle_outlined : Icons.save_alt_rounded,
+                      color: const Color(0xFF15803D),
                       size: 20,
                     ),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Save Offline Scan to Local Storage (इन्टरनेट आएपछि स्वतः सिङ्क हुनेछ)',
-                        style: TextStyle(
+                        isRepairing
+                            ? 'Update Conflicted Queued Scan In-Place (विवाद समाधान गरी सेभ गर्नुहोस्)'
+                            : 'Save Offline Scan to Local Storage (इन्टरनेट आएपछि स्वतः सिङ्क हुनेछ)',
+                        style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 13.5,
                           color: Color(0xFF166534),
@@ -866,9 +987,12 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Store captured Yellow Form image(s) on this device now. As soon as Internet reconnects, the system will extract and sync the full patient & clinical record automatically.',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF15803D)),
+                Text(
+                  isRepairing
+                      ? 'Saving replaces the photos on the SAME queued scan and resets it from CONFLICT to Pending (works offline). '
+                          'Or tap "Digitize & Review Current Form Immediately" below to extract and commit now.'
+                      : 'Store captured Yellow Form image(s) on this device now. As soon as Internet reconnects, the system will extract and sync the full patient & clinical record automatically.',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF15803D)),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -906,6 +1030,9 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
+                    key: isRepairing
+                        ? const ValueKey('save_repaired_conflict_btn')
+                        : const ValueKey('save_offline_scan_btn'),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF16A34A),
                       foregroundColor: Colors.white,
@@ -914,10 +1041,15 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                         borderRadius: BorderRadius.circular(10),
                       ),
                     ),
-                    icon: const Icon(Icons.offline_pin_outlined, size: 19),
-                    label: const Text(
-                      'Save Scan to Local Storage (Sync After Internet Connection)',
-                      style: TextStyle(
+                    icon: Icon(
+                      isRepairing ? Icons.published_with_changes_rounded : Icons.offline_pin_outlined,
+                      size: 19,
+                    ),
+                    label: Text(
+                      isRepairing
+                          ? 'Update Queued Scan & Clear Conflict'
+                          : 'Save Scan to Local Storage (Sync After Internet Connection)',
+                      style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 13,
                       ),
@@ -925,7 +1057,10 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                     onPressed: ocrState.isSaving
                         ? null
                         : () async {
-                            if (activeCamp == null) {
+                            final targetCampId = activeCamp?.id ?? repairItem?.campId;
+                            final targetCampCode =
+                                activeCamp?.campCode ?? repairItem?.campCode;
+                            if (targetCampId == null || targetCampId.isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
@@ -936,8 +1071,8 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                               return;
                             }
                             final queued = await ocrVm.saveCurrentScanOffline(
-                              campId: activeCamp.id,
-                              campCode: activeCamp.campCode,
+                              campId: targetCampId,
+                              campCode: targetCampCode ?? 'CAMP',
                               userId:
                                   authState.currentUser?.id ?? 'usr-local',
                               userName:
@@ -959,10 +1094,12 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                   .read(syncStateProvider.notifier)
                                   .refreshPendingCounts();
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  backgroundColor: Color(0xFF15803D),
+                                SnackBar(
+                                  backgroundColor: const Color(0xFF15803D),
                                   content: Text(
-                                    '✅ Scan saved to local storage! Will auto-extract & sync when Internet is connected.',
+                                    isRepairing
+                                        ? '✅ Conflicted scan updated in-place & reset to Pending — ready to sync!'
+                                        : '✅ Scan saved to local storage! Will auto-extract & sync when Internet is connected.',
                                   ),
                                 ),
                               );
@@ -1043,15 +1180,19 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           ],
         ),
         actions: [
-          if (latestState.hasAnyCapturedImage && activeCamp != null)
+          if (latestState.hasAnyCapturedImage &&
+              (activeCamp != null ||
+                  (latestState.activeRepairingQueueItem?.campId.isNotEmpty ??
+                      false)))
             TextButton(
               key: const ValueKey('offline_warning_queue_anyway_btn'),
               onPressed: () async {
                 Navigator.of(dialogCtx).pop();
                 ocrVm.clearOfflinePreCheckWarning();
+                final repairFallback = latestState.activeRepairingQueueItem;
                 final queued = await ocrVm.saveCurrentScanOffline(
-                  campId: activeCamp.id,
-                  campCode: activeCamp.campCode,
+                  campId: activeCamp?.id ?? repairFallback!.campId,
+                  campCode: activeCamp?.campCode ?? repairFallback!.campCode,
                   userId: authState.currentUser?.id ?? 'usr-local',
                   userName: authState.currentUser?.name ?? 'Field Staff',
                   userRole: authState.currentUser?.role.toString() ?? 'DataTaker',
@@ -1061,7 +1202,11 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                   ref.read(syncStateProvider.notifier).refreshPendingCounts();
                 }
               },
-              child: const Text('Queue Anyway'),
+              child: Text(
+                latestState.isRepairingOfflineQueueItem
+                    ? 'Update Anyway'
+                    : 'Queue Anyway',
+              ),
             ),
           FilledButton(
             key: const ValueKey('offline_warning_retake_btn'),
@@ -1126,6 +1271,9 @@ class _FormScanViewState extends ConsumerState<FormScanView>
       final formNo = item.resolvedFormNumber;
       final isItemSyncing = ocrState.syncingQueueItemIds.contains(item.id);
       final isFailedOrConflict = item.status == 'failed' || item.isConflict;
+      final isBeingRepairedAbove = ocrState.activeArchiveItemId == item.id &&
+          !item.isCompleted &&
+          !ocrState.hasScanResult;
       final cleanedError = item.errorMessage
           ?.replaceFirst(RegExp(r'^OcrServiceException:\s*'), '')
           .replaceAll(' (status: null)', '')
@@ -1180,6 +1328,27 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                       color: AppTheme.primaryDark,
+                    ),
+                  ),
+                ),
+              if (isBeingRepairedAbove)
+                Container(
+                  key: ValueKey('editing_above_badge_${item.id}'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFEDD5),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFF97316)),
+                  ),
+                  child: const Text(
+                    'Editing Above',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF9A3412),
                     ),
                   ),
                 ),
@@ -1283,9 +1452,13 @@ class _FormScanViewState extends ConsumerState<FormScanView>
           visualDensity: VisualDensity.compact,
           padding: const EdgeInsets.all(6),
           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-          tooltip: item.isConflict
-              ? 'Resolve Verification / Token Conflict'
-              : 'Extract & Review in Split-Screen',
+          tooltip: item.isPhotoVerificationConflict
+              ? 'Repair Wrong / Duplicate Pages'
+              : (item.isTokenIdConflict
+                    ? 'Resolve Token ID Conflict in Split-Screen'
+                    : (item.isConflict
+                          ? 'Resolve Verification / Token Conflict'
+                          : 'Extract & Review in Split-Screen')),
           icon: Icon(
             item.isConflict
                 ? Icons.edit_note_rounded
@@ -1297,6 +1470,13 @@ class _FormScanViewState extends ConsumerState<FormScanView>
               ? null
               : () async {
                   final ok = await ocrVm.processSingleOfflineQueueItem(item);
+                  if (!ok && mounted && _captureScrollController.hasClients) {
+                    _captureScrollController.animateTo(
+                      0,
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOutCubic,
+                    );
+                  }
                   if (context.mounted) {
                     if (ok && activeCamp != null) {
                       ref
@@ -1331,14 +1511,19 @@ class _FormScanViewState extends ConsumerState<FormScanView>
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: isFailedOrConflict
-              ? const Color(0xFFFEF2F2)
-              : const Color(0xFFF8FAFC),
+          color: isBeingRepairedAbove
+              ? const Color(0xFFFFF7ED)
+              : (isFailedOrConflict
+                    ? const Color(0xFFFEF2F2)
+                    : const Color(0xFFF8FAFC)),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isFailedOrConflict
-                ? Colors.red.shade200
-                : Colors.grey.shade200,
+            color: isBeingRepairedAbove
+                ? const Color(0xFFF97316)
+                : (isFailedOrConflict
+                      ? Colors.red.shade200
+                      : Colors.grey.shade200),
+            width: isBeingRepairedAbove ? 1.6 : 1.0,
           ),
         ),
         child: LayoutBuilder(

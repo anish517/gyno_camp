@@ -135,6 +135,22 @@ class OcrScanState {
             (i) => i.id == activeArchiveItemId && i.isCompleted,
           ));
 
+  /// The non-completed offline queue item currently loaded into the capture
+  /// slots for in-place conflict repair (if any).
+  OfflineScanQueueItem? get activeRepairingQueueItem {
+    final activeId = activeArchiveItemId;
+    if (activeId == null || activeId.isEmpty) return null;
+    for (final i in offlineQueue) {
+      if (i.id == activeId) return i.isCompleted ? null : i;
+    }
+    return null;
+  }
+
+  /// True while a queued (pending/failed/conflict) scan is loaded into the
+  /// Page 1 / Page 2 capture slots for photo repair (before any OCR result).
+  bool get isRepairingOfflineQueueItem =>
+      activeRepairingQueueItem != null && !hasScanResult;
+
   OcrScanState copyWith({
     bool? isProcessing,
     String? processingStep,
@@ -165,6 +181,8 @@ class OcrScanState {
     bool clearPatientIdConflict = false,
     bool clearPage1 = false,
     bool clearPage2 = false,
+    bool clearPage1Scan = false,
+    bool clearPage2Scan = false,
     bool clearPage1Image = false,
     bool clearPage2Image = false,
     bool clearScanResult = false,
@@ -183,8 +201,8 @@ class OcrScanState {
       isProcessing: isProcessing ?? this.isProcessing,
       processingStep: clearProcessingStep ? null : (processingStep ?? ((isProcessing == false) ? null : this.processingStep)),
       isSaving: isSaving ?? this.isSaving,
-      page1Scan: clearPage1 ? null : (page1Scan ?? this.page1Scan),
-      page2Scan: clearPage2 ? null : (page2Scan ?? this.page2Scan),
+      page1Scan: (clearPage1 || clearPage1Scan) ? null : (page1Scan ?? this.page1Scan),
+      page2Scan: (clearPage2 || clearPage2Scan) ? null : (page2Scan ?? this.page2Scan),
       scanResult: clearScanResult ? null : (scanResult ?? this.scanResult),
       page1ImageBytes: (clearPage1 || clearPage1Image) ? null : (page1ImageBytes ?? this.page1ImageBytes),
       page1ImagePath: (clearPage1 || clearPage1Image) ? null : (page1ImagePath ?? this.page1ImagePath),
@@ -352,6 +370,8 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     final p1Path = state.page1ImagePath ?? state.page1Scan?.imagePath;
     final p2Bytes = state.page2ImageBytes;
     final p2Path = state.page2ImagePath ?? state.page2Scan?.imagePath;
+    final repairingId =
+        state.isRepairingOfflineQueueItem ? state.activeArchiveItemId : null;
 
     // Immediately clear capture slots so the operator can scan the next patient form with zero delay
     state = OcrScanState(
@@ -361,8 +381,48 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       syncingQueueItemIds: state.syncingQueueItemIds,
       bulkSyncCompletedCount: state.bulkSyncCompletedCount,
       bulkSyncTotalCount: state.bulkSyncTotalCount,
-      successMessage: 'Saving Yellow Form scan to local queue in background — slots ready for next form!',
+      successMessage: repairingId != null
+          ? 'Updating conflicted queued scan in-place…'
+          : 'Saving Yellow Form scan to local queue in background — slots ready for next form!',
     );
+
+    if (repairingId != null) {
+      try {
+        final updated = await _repository.updateOfflineScanQueueItemPhotos(
+          id: repairingId,
+          page1Bytes: p1Bytes,
+          page1Path: p1Path,
+          page2Bytes: p2Bytes,
+          page2Path: p2Path,
+          patientTokenHint: patientTokenHint ?? patientIdHint,
+          intakeDateHint: intakeDateHint,
+        );
+        final updatedQueue = await _fetchQueueSnapshot(campId: _scopedCampId ?? campId);
+        if (!mounted) return updated;
+        if (updated == null) {
+          state = state.copyWith(
+            offlineQueue: updatedQueue,
+            errorMessage:
+                'The conflicted queued scan no longer exists (it may have been deleted). Please capture the form again.',
+          );
+          return null;
+        }
+        state = state.copyWith(
+          offlineQueue: updatedQueue,
+          errorMessage: null,
+          successMessage:
+              'Conflicted scan updated in-place & reset to Pending — ready to sync below.',
+        );
+        return updated;
+      } catch (e) {
+        if (!mounted) return null;
+        state = state.copyWith(
+          isSaving: false,
+          errorMessage: 'Failed to update conflicted queued scan: $e',
+        );
+        return null;
+      }
+    }
 
     try {
       final item = await _repository.enqueueOfflineScan(
@@ -403,6 +463,10 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   Future<void> deleteOfflineQueueItem(String id) async {
     try {
       await _repository.deleteOfflineScanQueueItem(id);
+      if (mounted && state.activeArchiveItemId == id && !state.hasScanResult) {
+        // The operator was repairing this queued scan — exit repair mode cleanly
+        resetScan();
+      }
       await loadOfflineQueue();
     } catch (_) {}
   }
@@ -446,6 +510,9 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
   Future<void> swapQueuedItemPages(String id) async {
     try {
       await _repository.swapOfflineQueueItemPages(id);
+      if (state.activeArchiveItemId == id && !state.hasScanResult) {
+        swapCapturedPages();
+      }
       final updatedQueue =
           await _fetchQueueSnapshot(campId: _scopedCampId);
       if (!mounted) return;
@@ -826,18 +893,66 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
     final Uint8List? p1Bytes = initialPhotos.page1;
     final Uint8List? p2Bytes = initialPhotos.page2;
 
-    state = state.copyWith(
+    if (item.isPhotoVerificationConflict) {
+      // Photo-level conflict (duplicate / mismatched / non-Yellow-Form / blank page):
+      // OCR already proved this photo pair is wrong, so skip Gemini entirely (0 API
+      // calls, works offline) and load both stored photos into the capture slots
+      // for in-place repair of THIS queue row.
+      List<OfflineScanQueueItem> latestQueue = state.offlineQueue;
+      if (!latestQueue.any((q) => q.id == item.id)) {
+        try {
+          latestQueue = await _fetchQueueSnapshot(campId: _scopedCampId);
+        } catch (_) {}
+      }
+      if (!mounted) return false;
+      final effectiveQueue = latestQueue.any((q) => q.id == item.id)
+          ? latestQueue
+          : <OfflineScanQueueItem>[item, ...latestQueue];
+      final hasP1 = p1Bytes != null && p1Bytes.isNotEmpty;
+      final hasP2 = p2Bytes != null && p2Bytes.isNotEmpty;
+      state = OcrScanState(
+        isProcessing: false,
+        isOfflineModeDetected: false,
+        offlineQueue: effectiveQueue,
+        engineMode: state.engineMode,
+        autoQueueDualPage: state.autoQueueDualPage,
+        isQueueSyncing: state.isQueueSyncing,
+        isBulkSyncPauseRequested: state.isBulkSyncPauseRequested,
+        bulkSyncStatusMessage: state.bulkSyncStatusMessage,
+        syncingQueueItemIds: state.syncingQueueItemIds,
+        bulkSyncCompletedCount: state.bulkSyncCompletedCount,
+        bulkSyncTotalCount: state.bulkSyncTotalCount,
+        page1ImageBytes: hasP1 ? p1Bytes : null,
+        page1ImagePath: item.page1ImagePath,
+        page2ImageBytes: hasP2 ? p2Bytes : null,
+        page2ImagePath: item.page2ImagePath,
+        activeInspectionPage: hasP1 ? 1 : (hasP2 ? 2 : 1),
+        activeArchiveItemId: item.id,
+        errorMessage: item.errorMessage ??
+            'Verification conflict — replace the wrong page photo, then update the queued scan.',
+      );
+      return false;
+    }
+
+    state = OcrScanState(
       isProcessing: true,
       processingStep: 'Processing queued offline scan...',
-      page1ImageBytes: p1Bytes,
+      offlineQueue: state.offlineQueue,
+      engineMode: state.engineMode,
+      autoQueueDualPage: state.autoQueueDualPage,
+      isQueueSyncing: state.isQueueSyncing,
+      isBulkSyncPauseRequested: state.isBulkSyncPauseRequested,
+      bulkSyncStatusMessage: state.bulkSyncStatusMessage,
+      syncingQueueItemIds: state.syncingQueueItemIds,
+      bulkSyncCompletedCount: state.bulkSyncCompletedCount,
+      bulkSyncTotalCount: state.bulkSyncTotalCount,
+      page1ImageBytes: (p1Bytes != null && p1Bytes.isNotEmpty) ? p1Bytes : null,
       page1ImagePath: item.page1ImagePath,
-      page2ImageBytes: p2Bytes,
+      page2ImageBytes: (p2Bytes != null && p2Bytes.isNotEmpty) ? p2Bytes : null,
       page2ImagePath: item.page2ImagePath,
       activeArchiveItemId: item.id,
       reviewingPatientUuid: item.committedPatientUuid,
       reviewingVisitId: item.committedVisitId,
-      errorMessage: null,
-      successMessage: null,
     );
     try {
       final extracted = await _repository.extractQueuedOfflineItem(item);
@@ -894,13 +1009,14 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         isProcessing: false,
         isOfflineModeDetected: false,
         offlineQueue: updatedQueue,
-        clearPage1: true,
-        clearPage2: true,
+        clearPage1Scan: true,
+        clearPage2Scan: true,
         clearScanResult: true,
         page1ImageBytes: p1Bytes,
         page1ImagePath: item.page1ImagePath,
         page2ImageBytes: p2Bytes,
         page2ImagePath: item.page2ImagePath,
+        activeArchiveItemId: item.id,
         errorMessage: verifyErr.message,
       );
       return false;
@@ -1346,6 +1462,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       }
     }
 
+    final repairingItem = state.activeRepairingQueueItem;
     state = OcrScanState(
       page1Scan: effHasNewP1 ? null : state.page1Scan,
       page2Scan: effHasNewP2 ? null : state.page2Scan,
@@ -1363,16 +1480,22 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       syncingQueueItemIds: state.syncingQueueItemIds,
       bulkSyncCompletedCount: state.bulkSyncCompletedCount,
       bulkSyncTotalCount: state.bulkSyncTotalCount,
+      // Keep in-place repair context so replacing a page updates the SAME queued row
+      activeArchiveItemId: repairingItem?.id,
+      reviewingPatientUuid: repairingItem != null ? state.reviewingPatientUuid : null,
+      reviewingVisitId: repairingItem != null ? state.reviewingVisitId : null,
       errorMessage: preVerifyError ?? offlinePreCheckWarning,
       successMessage: (preVerifyError != null || offlinePreCheckWarning != null)
           ? null
-          : ((nextHasP1 && nextHasP2)
-              ? (autoSwappedByFilename
-                  ? 'Auto-ordered Page 1 & Page 2! Ready to save to local queue or extract.'
-                  : 'Page 1 & Page 2 captured! Ready to save to local queue or extract.')
-              : (effHasNewP1
-                  ? 'Page 1 (Front) captured! Scan Page 2 (Back) next.'
-                  : 'Page 2 (Back) captured! Scan Page 1 (Front) next.')),
+          : (repairingItem != null
+              ? 'Photo replaced on queued scan — tap "Update Queued Scan & Clear Conflict" or Digitize now.'
+              : ((nextHasP1 && nextHasP2)
+                  ? (autoSwappedByFilename
+                      ? 'Auto-ordered Page 1 & Page 2! Ready to save to local queue or extract.'
+                      : 'Page 1 & Page 2 captured! Ready to save to local queue or extract.')
+                  : (effHasNewP1
+                      ? 'Page 1 (Front) captured! Scan Page 2 (Back) next.'
+                      : 'Page 2 (Back) captured! Scan Page 1 (Front) next.'))),
     );
 
     final effectiveCampId = (campId != null && campId.trim().isNotEmpty)
@@ -1380,6 +1503,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         : _scopedCampId;
     if (preVerifyError == null &&
         offlinePreCheckWarning == null &&
+        repairingItem == null &&
         nextHasP1 &&
         nextHasP2 &&
         state.autoQueueDualPage &&
