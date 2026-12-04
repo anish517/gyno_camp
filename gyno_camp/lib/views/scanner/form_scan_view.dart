@@ -1688,11 +1688,24 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 ref
                                     .read(syncStateProvider.notifier)
                                     .refreshPendingCounts();
-                                final conflictCount = ref
+                                final queue = ref
                                     .read(ocrScanProvider)
-                                    .offlineQueue
-                                    .where((i) => i.isConflict)
-                                    .length;
+                                    .offlineQueue;
+                                final conflictCount =
+                                    queue.where((i) => i.isConflict).length;
+                                final failedErrors = queue
+                                    .where((i) => i.status == 'failed')
+                                    .map(
+                                      (i) => (i.errorMessage ?? '')
+                                          .replaceFirst(
+                                            RegExp(r'^OcrServiceException:\s*'),
+                                            '',
+                                          )
+                                          .replaceAll(' (status: null)', '')
+                                          .trim(),
+                                    )
+                                    .where((s) => s.isNotEmpty)
+                                    .toList();
                                 final String syncMsg;
                                 if (count > 0 && conflictCount > 0) {
                                   syncMsg =
@@ -1703,6 +1716,9 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                 } else if (count > 0) {
                                   syncMsg =
                                       '✅ Extracted & synced $count offline scan(s)! Photos retained below for review & correction.';
+                                } else if (failedErrors.isNotEmpty) {
+                                  syncMsg =
+                                      '⚠️ Could not extract scans: ${failedErrors.first}';
                                 } else {
                                   syncMsg =
                                       'Could not extract scans yet — please check Internet connection.';

@@ -2371,13 +2371,15 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
         (s != null && s.trim().isNotEmpty) ? s.trim() : null;
     if ((orderedP1Bytes == null || orderedP1Bytes.isEmpty) &&
         ScanPhotoStorageService.isManagedPhotoPath(orderedP1Path)) {
-      orderedP1Bytes =
-          await ScanPhotoStorageService.readPhotoBytes(filePath: orderedP1Path);
+      orderedP1Bytes = await ScanPhotoStorageService.readPhotoBytes(
+        filePath: orderedP1Path,
+      );
     }
     if ((orderedP2Bytes == null || orderedP2Bytes.isEmpty) &&
         ScanPhotoStorageService.isManagedPhotoPath(orderedP2Path)) {
-      orderedP2Bytes =
-          await ScanPhotoStorageService.readPhotoBytes(filePath: orderedP2Path);
+      orderedP2Bytes = await ScanPhotoStorageService.readPhotoBytes(
+        filePath: orderedP2Path,
+      );
     }
 
     // Same explicit filename page-tag ordering guard used by enqueueOfflineScan
@@ -2469,10 +2471,7 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
     );
 
     // Clean up replaced managed photo files (never deletes a path still in use)
-    final stillUsed = <String>{
-      ?newP1Path,
-      ?newP2Path,
-    };
+    final stillUsed = <String>{?newP1Path, ?newP2Path};
     for (final old in <String?>[oldP1Path, oldP2Path]) {
       final cleanOld = nonEmpty(old);
       if (cleanOld == null || stillUsed.contains(cleanOld)) continue;
@@ -3255,6 +3254,37 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
 
       OcrScanResultModel? extracted;
       int rateLimitAttempts = 0;
+      int timeoutAttempts = 0;
+
+      Future<bool> waitAndRetry(Duration delay, String statusMsg) async {
+        await db.update(
+          DatabaseTables.tableOfflineScanQueue,
+          {
+            'status': 'pending',
+            'updated_at': DateTime.now().toIso8601String(),
+          },
+          where: 'id = ?',
+          whereArgs: [freshItem.id],
+        );
+        if (onProgress != null) {
+          await onProgress(
+            completedCount,
+            totalCount,
+            freshItem.id,
+            null,
+            statusMsg,
+          );
+        }
+        if (delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+        }
+        if (isCancelled?.call() ?? false) {
+          abortRemaining = true;
+          return false;
+        }
+        return true;
+      }
+
       while (true) {
         if (abortRemaining || (isCancelled?.call() ?? false)) {
           return;
@@ -3294,30 +3324,32 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
               message: 'No readable patient or clinical data was detected on this Yellow Form (blank or blurry photo). Preview the photo or fill manually before committing.',
             );
           }
-          await withCommitLock(() => commitVerifiedScan(
-            verifiedScan: extracted!,
-            campId: freshItem.campId,
-            campCode: freshItem.campCode,
-            userId: freshItem.createdByUserId.isNotEmpty
-                ? freshItem.createdByUserId
-                : (defaultUserId ?? 'usr-local'),
-            userName: freshItem.createdByUserName.isNotEmpty
-                ? freshItem.createdByUserName
-                : (defaultUserName ?? 'Field Staff'),
-            userRole: freshItem.createdByUserRole.isNotEmpty
-                ? freshItem.createdByUserRole
-                : (defaultUserRole ?? 'DATA_TAKER'),
-            deviceId: freshItem.deviceId.isNotEmpty
-                ? freshItem.deviceId
-                : (defaultDeviceId ?? 'dev-local'),
-            primaryDoctorName: extracted.examiningDoctor,
-            attendingDoctorNames: extracted.attendingDoctors,
-            primaryNurseName: extracted.examiningNurse,
-            attendingNurseNames: extracted.attendingNurses,
-            archiveItemId: freshItem.id,
-            fallbackScanDate: effectiveScanDate,
-            reviewStatus: 'needs_review',
-          ));
+          await withCommitLock(
+            () => commitVerifiedScan(
+              verifiedScan: extracted!,
+              campId: freshItem.campId,
+              campCode: freshItem.campCode,
+              userId: freshItem.createdByUserId.isNotEmpty
+                  ? freshItem.createdByUserId
+                  : (defaultUserId ?? 'usr-local'),
+              userName: freshItem.createdByUserName.isNotEmpty
+                  ? freshItem.createdByUserName
+                  : (defaultUserName ?? 'Field Staff'),
+              userRole: freshItem.createdByUserRole.isNotEmpty
+                  ? freshItem.createdByUserRole
+                  : (defaultUserRole ?? 'DATA_TAKER'),
+              deviceId: freshItem.deviceId.isNotEmpty
+                  ? freshItem.deviceId
+                  : (defaultDeviceId ?? 'dev-local'),
+              primaryDoctorName: extracted.examiningDoctor,
+              attendingDoctorNames: extracted.attendingDoctors,
+              primaryNurseName: extracted.examiningNurse,
+              attendingNurseNames: extracted.attendingNurses,
+              archiveItemId: freshItem.id,
+              fallbackScanDate: effectiveScanDate,
+              reviewStatus: 'needs_review',
+            ),
+          );
 
           processedCount++;
           completedCount++;
@@ -3404,31 +3436,23 @@ class OcrRepository implements IOcrRepository, IScalableOfflineScanRepository {
                             .clamp(3, 90),
                   );
             final waitSec = delay.inSeconds > 0 ? delay.inSeconds : 1;
-            await db.update(
-              DatabaseTables.tableOfflineScanQueue,
-              {
-                'status': 'pending',
-                'updated_at': DateTime.now().toIso8601String(),
-              },
-              where: 'id = ?',
-              whereArgs: [freshItem.id],
+            final shouldRetry = await waitAndRetry(
+              delay,
+              'Server busy / rate-limited — auto-resuming in ${waitSec}s (retry $rateLimitAttempts/3)...',
             );
-            if (onProgress != null) {
-              await onProgress(
-                completedCount,
-                totalCount,
-                freshItem.id,
-                null,
-                'Server busy / rate-limited — auto-resuming in ${waitSec}s (retry $rateLimitAttempts/3)...',
-              );
-            }
-            if (delay > Duration.zero) {
-              await Future<void>.delayed(delay);
-            }
-            if (isCancelled?.call() ?? false) {
-              abortRemaining = true;
-              return;
-            }
+            if (!shouldRetry) return;
+            continue;
+          }
+          if (ocrErr.isGatewayTimeout && timeoutAttempts < 1) {
+            timeoutAttempts++;
+            final delay = retryDelayOverride != null
+                ? retryDelayOverride(timeoutAttempts, 3)
+                : const Duration(seconds: 3);
+            final shouldRetry = await waitAndRetry(
+              delay,
+              'OCR server timed out — retrying once (1/1)...',
+            );
+            if (!shouldRetry) return;
             continue;
           }
 

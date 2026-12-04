@@ -28,6 +28,7 @@ class GeminiOcrException implements Exception {
   });
 
   bool get isRateLimitedOrBusy => statusCode == 429 || statusCode == 503;
+  bool get isGatewayTimeout => statusCode == 502 || statusCode == 504;
 
   @override
   String toString() => 'OcrServiceException: $message (status: $statusCode)';
@@ -143,7 +144,10 @@ class GeminiOcrService {
             HttpCentralApiService.markServerOnline(targetBaseUrl);
           }
         } on TimeoutException {
-          throw const GeminiOcrException('Form digitization timed out. Check the server connection and try again.');
+          throw const GeminiOcrException(
+            'Form digitization timed out. Check the server connection and try again.',
+            statusCode: 504,
+          );
         } catch (e) {
           if (kDebugMode) {
             debugPrint('[FormOCR] Network error: ${e.runtimeType}');
@@ -152,7 +156,9 @@ class GeminiOcrService {
         }
 
         if (response.statusCode != 200) {
-          var message = 'OCR service unavailable (status ${response.statusCode}).';
+          var message = response.statusCode == 504
+              ? 'OCR gateway timed out (status 504). Please retry.'
+              : 'OCR service unavailable (status ${response.statusCode}).';
           int? retryAfterSec = int.tryParse(
             response.headers['retry-after']?.trim() ?? '',
           );

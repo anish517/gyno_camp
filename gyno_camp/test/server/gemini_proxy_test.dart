@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -321,6 +322,63 @@ void main() {
         expect(prompt, isNot(contains('"surgeryDone"')));
         expect(prompt, isNot(contains('"surgeryType"')));
       }
+    });
+
+    test('fails over immediately on TimeoutException without retrying the slow model twice', () async {
+      final called = <String>[];
+      final proxy = GeminiProxy(
+        client: MockClient((request) async {
+          called.add(request.url.path);
+          if (request.url.path.contains('model-a')) {
+            throw TimeoutException('model-a stalled');
+          }
+          return _geminiOk('{"detectedPage":1,"pageNumber":1}');
+        }),
+        apiKeyProvider: () => 'SERVER_SIDE_KEY',
+        models: const ['model-a', 'model-b'],
+        retryDelay: (_) => Duration.zero,
+      );
+
+      final text = await proxy.extractText(
+        imageBase64: 'AAAA',
+        mimeType: 'image/jpeg',
+        pageNumber: 1,
+      );
+      expect(text, '{"detectedPage":1,"pageNumber":1}');
+      expect(called.where((p) => p.contains('model-a')).length, 1);
+      expect(called.where((p) => p.contains('model-b')).length, 1);
+    });
+
+    test('maps persistent upstream timeouts to structured 504 OCR_TIMEOUT inside deadline budget', () async {
+      final proxy = GeminiProxy(
+        client: MockClient((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+          return _geminiOk('{}');
+        }),
+        apiKeyProvider: () => 'SERVER_SIDE_KEY',
+        models: const ['model-a', 'model-b', 'model-c'],
+        requestTimeout: const Duration(milliseconds: 20),
+        totalDeadline: const Duration(milliseconds: 45),
+        retryDelay: (_) => Duration.zero,
+      );
+
+      expect(proxy.requestTimeout, const Duration(milliseconds: 20));
+      final defaultProxy = _proxy(MockClient((_) async => _geminiOk('{}')));
+      expect(defaultProxy.requestTimeout, const Duration(seconds: 35));
+      expect(defaultProxy.totalDeadline, const Duration(seconds: 95));
+
+      await expectLater(
+        proxy.extractText(
+          imageBase64: 'AAAA',
+          mimeType: 'image/jpeg',
+          pageNumber: 1,
+        ),
+        throwsA(
+          isA<GeminiProxyException>()
+              .having((e) => e.statusCode, 'statusCode', 504)
+              .having((e) => e.code, 'code', 'OCR_TIMEOUT'),
+        ),
+      );
     });
   });
 }

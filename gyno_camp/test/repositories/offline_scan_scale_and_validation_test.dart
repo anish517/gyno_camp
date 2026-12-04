@@ -11,6 +11,7 @@ import 'package:gyno_camp/core/utils/form_page_identifier.dart';
 import 'package:gyno_camp/repositories/audit_repository.dart';
 import 'package:gyno_camp/repositories/ocr_repository.dart';
 import 'package:gyno_camp/repositories/patient_repository.dart';
+import 'package:gyno_camp/viewmodels/ocr_scan_viewmodel.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -483,6 +484,123 @@ Thank you for shopping!
         finalQueue.firstWhere((i) => i.id == q2.id).committedPatientName,
         contains('Patient00002'),
       );
+    });
+
+    test('retries transient HTTP 504 once and surfaces explicit status-504 error if gateway keeps timing out', () async {
+      int transientCalls = 0;
+      final transientMock = MockClient((request) async {
+        transientCalls++;
+        if (transientCalls == 1) {
+          return http.Response('<html>504 Gateway Time-out</html>', 504);
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final pageNo = body['pageNumber'] as int;
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'text': jsonEncode({
+              'detectedPage': pageNo,
+              'formPageCode': '00777-P$pageNo',
+              'demographics': pageNo == 1
+                  ? {
+                      'patientTokenId': '00777',
+                      'firstName': 'Gita',
+                      'surname': 'Karki',
+                      'age': 40,
+                    }
+                  : {'patientTokenId': '00777'},
+              'obstetrics': {},
+              'vitals': pageNo == 2 ? {'systolicBp': 120, 'diastolicBp': 80} : {},
+              'popStaging': {},
+              'diagnoses': [],
+              'medications': [],
+              'counseling': [],
+            }),
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final repoTransient = OcrRepository(
+        databaseService: dbService,
+        patientRepository: patientRepo,
+        auditRepository: auditRepo,
+        geminiService: GeminiOcrService(
+          httpClient: transientMock,
+          baseUrl: 'http://213.163.200.92',
+          deviceFingerprint: 'fp-test',
+          deviceSecret: '0123456789abcdef0123456789abcdef',
+        ),
+      );
+
+      final qOk = await repoTransient.enqueueOfflineScan(
+        campId: 'camp-504',
+        campCode: '2',
+        page1Bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 7]),
+        page2Bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 8]),
+        userId: 'usr-1',
+        userName: 'Field Staff',
+        userRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+      final retryMsgs = <String>[];
+      final okCount = await repoTransient.syncAndProcessAllOfflineScansResumable(
+        campId: 'camp-504',
+        concurrency: 1,
+        retryDelayOverride: (_, _) => Duration.zero,
+        onProgress: (_, _, _, _, msg) {
+          if (msg != null) retryMsgs.add(msg);
+        },
+      );
+      expect(okCount, 1);
+      expect(retryMsgs.any((m) => m.contains('retrying once')), isTrue);
+      final qOkAfter = await repoTransient.getOfflineScanQueueItemById(qOk.id, includeImages: false);
+      expect(qOkAfter?.isCompleted, isTrue);
+
+      // Persistent 504 -> fails cleanly after 1 auto-retry and surfaces explicit 504 message
+      final persistentRepo = OcrRepository(
+        databaseService: dbService,
+        patientRepository: patientRepo,
+        auditRepository: auditRepo,
+        geminiService: GeminiOcrService(
+          httpClient: MockClient((_) async => http.Response('<html>504 Gateway Time-out</html>', 504)),
+          baseUrl: 'http://213.163.200.92',
+          deviceFingerprint: 'fp-test',
+          deviceSecret: '0123456789abcdef0123456789abcdef',
+        ),
+      );
+      final qFail = await persistentRepo.enqueueOfflineScan(
+        campId: 'camp-504-fail',
+        campCode: '2',
+        page1Bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 9]),
+        userId: 'usr-1',
+        userName: 'Field Staff',
+        userRole: 'DATA_TAKER',
+        deviceId: 'dev-1',
+      );
+      final failCount = await persistentRepo.syncAndProcessAllOfflineScansResumable(
+        campId: 'camp-504-fail',
+        concurrency: 1,
+        retryDelayOverride: (_, _) => Duration.zero,
+      );
+      expect(failCount, 0);
+      final qFailAfter = await persistentRepo.getOfflineScanQueueItemById(qFail.id, includeImages: false);
+      expect(qFailAfter?.status, 'failed');
+      expect(qFailAfter?.errorMessage, contains('504'));
+
+      final vm = OcrScanViewModel(
+        repository: persistentRepo,
+        patientRepository: patientRepo,
+      );
+      await vm.loadOfflineQueue(campId: 'camp-504-fail');
+      await vm.syncAllOfflineScans();
+      expect(vm.state.errorMessage, contains('504'));
+      expect(vm.state.errorMessage, isNot(contains('check Internet connection')));
+
+      await vm.processSingleOfflineQueueItem(vm.state.pendingOfflineQueue.single);
+      expect(vm.state.errorMessage, contains('HTTP 504'));
+      expect(vm.state.errorMessage, isNot(contains('check Internet connection')));
     });
   });
 }
