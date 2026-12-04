@@ -7,12 +7,24 @@ import 'package:crypto/crypto.dart';
 import 'package:mailer/mailer.dart';
 import 'package:mailer/smtp_server.dart';
 import 'package:postgres/postgres.dart';
+import 'claude_proxy.dart';
 import 'gemini_proxy.dart';
 
 final Map<String, String> _env = {};
 
 String _getEnv(String key, [String defaultValue = '']) {
   return _env[key] ?? Platform.environment[key] ?? defaultValue;
+}
+
+List<String>? _parseCsvEnv(String key) {
+  final raw = _getEnv(key).trim();
+  if (raw.isEmpty) return null;
+  final parsed = raw
+      .split(',')
+      .map((m) => m.trim())
+      .where((m) => m.isNotEmpty)
+      .toList();
+  return parsed.isNotEmpty ? parsed : null;
 }
 
 void _loadEnvFile() {
@@ -85,6 +97,7 @@ void main(List<String> args) async {
   final httpServer = await HttpServer.bind(host, port);
   print('✓ Central Cloud Sync API listening on http://${httpServer.address.address}:$port');
   print('✓ CORS Enabled: Ready for Chrome, Opera, and Android Tablets');
+  print('✓ OCR Provider: ${OcrProviderRouter.parse(_getEnv('OCR_PROVIDER', 'gemini')).name}');
   print('----------------------------------------------------');
 
   await for (final request in httpServer) {
@@ -116,19 +129,31 @@ class GynoCampSyncServer {
   final Map<String, String> _memDeletedEntities = {}; // id -> entity_type ('camp', 'user', 'lookup')
   final Map<String, Map<String, dynamic>> _memPasswordResetTokens = {}; // email -> token map
 
-  // Cloud OCR proxy (Gemini key lives ONLY in the server environment)
+  // Cloud OCR proxies (Gemini & Anthropic keys live ONLY in the server environment)
   late final GeminiProxy _gemini = GeminiProxy(
     apiKeyProvider: () => _getEnv('GEMINI_API_KEY'),
-    models: () {
-      final raw = _getEnv('GEMINI_OCR_MODELS').trim();
-      if (raw.isEmpty) return null;
-      final parsed = raw
-          .split(',')
-          .map((m) => m.trim())
-          .where((m) => m.isNotEmpty)
-          .toList();
-      return parsed.isNotEmpty ? parsed : null;
-    }(),
+    models: _parseCsvEnv('GEMINI_OCR_MODELS'),
+  );
+  late final GeminiProxy _geminiFallback = GeminiProxy(
+    apiKeyProvider: () => _getEnv('GEMINI_API_KEY'),
+    models: _parseCsvEnv('GEMINI_OCR_MODELS'),
+    totalDeadline: const Duration(seconds: 50),
+  );
+  late final OcrProvider _ocrProvider = OcrProviderRouter.parse(
+    _getEnv('OCR_PROVIDER', 'gemini'),
+  );
+  late final ClaudeProxy _claude = ClaudeProxy(
+    apiKeyProvider: () => _getEnv('ANTHROPIC_API_KEY'),
+    models: _parseCsvEnv('CLAUDE_OCR_MODELS'),
+    totalDeadline: _ocrProvider == OcrProvider.claudeThenGemini
+        ? const Duration(seconds: 45)
+        : const Duration(seconds: 90),
+  );
+  late final OcrProviderRouter _ocrRouter = OcrProviderRouter(
+    provider: _ocrProvider,
+    gemini: _gemini,
+    geminiFallback: _geminiFallback,
+    claude: _claude,
   );
   late final OcrRateLimiter _ocrLimiter = OcrRateLimiter(
     maxPerWindow: int.tryParse(_getEnv('OCR_MAX_PER_10MIN')) ?? 1200,
@@ -3289,17 +3314,22 @@ class GynoCampSyncServer {
       return;
     }
 
-    // 4. Call Gemini with the server-held key.
+    // 4. Call the configured Cloud OCR provider with server-held key(s).
     try {
-      final text = await _gemini.extractText(
+      final extraction = await _ocrRouter.extractTextWithMeta(
         imageBase64: imageBase64,
         mimeType: mimeType,
         pageNumber: pageNumber,
       );
       final ms = DateTime.now().difference(started).inMilliseconds;
+      final modelTag = extraction.model != null ? ' model=${extraction.model}' : '';
+      final fallbackTag = extraction.usedFallback ? ' (fallback)' : '';
       // Never log image bytes or extracted patient data.
-      print('✓ [ocr] device=$deviceId page=$pageNumber ok in ${ms}ms');
-      await _ocrReply(request, HttpStatus.ok, {'success': true, 'text': text});
+      print(
+        '✓ [ocr] device=$deviceId page=$pageNumber provider=${extraction.provider}'
+        '$modelTag$fallbackTag ok in ${ms}ms',
+      );
+      await _ocrReply(request, HttpStatus.ok, {'success': true, 'text': extraction.text});
     } on GeminiProxyException catch (e) {
       print('! [ocr] device=$deviceId page=$pageNumber failed: ${e.code}');
       await _ocrReply(request, e.statusCode, {'success': false, 'code': e.code, 'error': e.message});
