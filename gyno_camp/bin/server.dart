@@ -145,6 +145,7 @@ class GynoCampSyncServer {
   late final ClaudeProxy _claude = ClaudeProxy(
     apiKeyProvider: () => _getEnv('ANTHROPIC_API_KEY'),
     models: _parseCsvEnv('CLAUDE_OCR_MODELS'),
+    thinkingBudgetTokens: int.tryParse(_getEnv('CLAUDE_OCR_THINKING_BUDGET')),
     totalDeadline: _ocrProvider == OcrProvider.claudeThenGemini
         ? const Duration(seconds: 45)
         : const Duration(seconds: 90),
@@ -3323,11 +3324,12 @@ class GynoCampSyncServer {
       );
       final ms = DateTime.now().difference(started).inMilliseconds;
       final modelTag = extraction.model != null ? ' model=${extraction.model}' : '';
+      final modeTag = extraction.mode != null ? ' mode=${extraction.mode}' : '';
       final fallbackTag = extraction.usedFallback ? ' (fallback)' : '';
       // Never log image bytes or extracted patient data.
       print(
         '✓ [ocr] device=$deviceId page=$pageNumber provider=${extraction.provider}'
-        '$modelTag$fallbackTag ok in ${ms}ms',
+        '$modelTag$modeTag$fallbackTag ok in ${ms}ms',
       );
       await _ocrReply(request, HttpStatus.ok, {'success': true, 'text': extraction.text});
     } on GeminiProxyException catch (e) {

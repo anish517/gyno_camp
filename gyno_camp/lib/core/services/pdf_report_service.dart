@@ -5723,14 +5723,16 @@ class PdfReportService {
     final primary = PdfColor.fromHex('30026E'); // WFWSN Logo Royal Violet
     final dark = PdfColor.fromHex('0F172A'); // Deep slate ink for crisp yellow-paper print
     final inkMuted = PdfColor.fromHex('334155');
-    final lineRuleColor = PdfColor.fromHex('64748B');
+    final lineRuleColor = PdfColor.fromHex('94A3B8');
+    final combBaseColor = PdfColor.fromHex('64748B');
+    final combTickColor = PdfColor.fromHex('CBD5E1');
     final gray = PdfColor.fromHex('CBD5E1');
     const boxBg = PdfColors.white;
 
     const String dynamicTokenPrefix = '';
     const int dynamicTokenTotalBoxes = 5;
-    const double dynamicTokenBoxSize = 13.0;
-    const double dynamicTokenBoxMargin = 1.5;
+    const double dynamicTokenBoxSize = 15.2;
+    const double dynamicTokenBoxMargin = 0.0;
 
     // ── Resolve Doctor Information ──
     final bool showDoctor =
@@ -6036,14 +6038,16 @@ class PdfReportService {
       effectiveComplaints = effectiveComplaints.take(10).toList();
     }
 
-    // Helper: row of individual character boxes for a given value
+    // Helper: ICR-optimized open-top comb slots for handwritten & printed fields.
+    // Open tops prevent '7'/'T'/'E'/'Z' top strokes from fusing with dark box ceilings,
+    // while short light bottom comb ticks prevent vertical '|' walls from mimicking 'I'/'1'.
     pw.Widget buildCharBoxes(
       String value, {
       int minBoxes = 20,
       int? maxBoxes,
-      double boxSize = 16,
+      double boxSize = 15.0,
       double? boxHeight,
-      double boxMargin = 2,
+      double boxMargin = 0.0,
     }) {
       final cleanVal = value.trim().replaceAll(RegExp(r'\s+'), ' ');
       final chars = cleanVal.toUpperCase().split('');
@@ -6051,7 +6055,8 @@ class PdfReportService {
       if (maxBoxes != null && total > maxBoxes) {
         total = maxBoxes;
       }
-      final h = boxHeight ?? (boxSize + 3);
+      final h = boxHeight ?? (boxSize + 2.5);
+      final tickHeight = (h * 0.42).clamp(5.5, 8.0);
       return pw.Row(
         mainAxisSize: pw.MainAxisSize.min,
         children: List.generate(total, (i) {
@@ -6059,44 +6064,112 @@ class PdfReportService {
           if (rawChar == ' ') {
             return pw.SizedBox(width: 5);
           }
-          if (rawChar.isNotEmpty && rawChar != '□') {
-            return pw.Container(
-              width: boxSize,
-              height: h,
-              margin: pw.EdgeInsets.only(right: boxMargin),
-              decoration: pw.BoxDecoration(
-                color: boxBg,
-                border: pw.Border.all(
-                  color: lineRuleColor,
-                  width: 0.85,
-                ),
-                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(2)),
-              ),
-              alignment: pw.Alignment.center,
-              child: pw.Text(
-                rawChar,
-                style: pw.TextStyle(
-                  fontSize: boxSize * 0.72,
-                  fontWeight: pw.FontWeight.bold,
-                  color: dark,
-                ),
-              ),
-            );
-          }
+          final hasChar = rawChar.isNotEmpty && rawChar != '□';
           return pw.Container(
             width: boxSize,
             height: h,
-            margin: pw.EdgeInsets.only(right: boxMargin),
+            margin: boxMargin > 0 ? pw.EdgeInsets.only(right: boxMargin) : pw.EdgeInsets.zero,
             decoration: pw.BoxDecoration(
               color: boxBg,
-              border: pw.Border.all(
-                color: lineRuleColor,
-                width: 0.85,
+              border: pw.Border(
+                bottom: pw.BorderSide(
+                  color: combBaseColor,
+                  width: 0.85,
+                ),
               ),
-              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(2)),
+            ),
+            child: pw.Stack(
+              children: [
+                // Short light comb dividers rising from the bottom baseline (no top wall)
+                pw.Positioned(
+                  left: 0,
+                  bottom: 0,
+                  child: pw.Container(
+                    width: 0.6,
+                    height: tickHeight,
+                    color: combTickColor,
+                  ),
+                ),
+                if (i == total - 1 || boxMargin > 0)
+                  pw.Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: pw.Container(
+                      width: 0.6,
+                      height: tickHeight,
+                      color: combTickColor,
+                    ),
+                  ),
+                if (hasChar)
+                  pw.Center(
+                    child: pw.Text(
+                      rawChar,
+                      style: pw.TextStyle(
+                        fontSize: (boxSize * 0.68).clamp(8.5, 11.5),
+                        fontWeight: pw.FontWeight.bold,
+                        color: dark,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           );
         }),
+      );
+    }
+
+    // Helper: 4 crisp L-bracket registration corners to improve mobile document auto-crop
+    // and ensure outer margins keep clipboard clips away from left-edge checkboxes.
+    pw.Widget wrapWithCornerMarks(pw.Widget body) {
+      const double arm = 9.0;
+      const double thickness = 1.1;
+      final markColor = PdfColor.fromHex('334155');
+      pw.Widget corner({required bool top, required bool left}) => pw.Container(
+            width: arm,
+            height: arm,
+            decoration: pw.BoxDecoration(
+              border: pw.Border(
+                top: top
+                    ? pw.BorderSide(color: markColor, width: thickness)
+                    : pw.BorderSide.none,
+                bottom: !top
+                    ? pw.BorderSide(color: markColor, width: thickness)
+                    : pw.BorderSide.none,
+                left: left
+                    ? pw.BorderSide(color: markColor, width: thickness)
+                    : pw.BorderSide.none,
+                right: !left
+                    ? pw.BorderSide(color: markColor, width: thickness)
+                    : pw.BorderSide.none,
+              ),
+            ),
+          );
+
+      return pw.Container(
+        width: double.infinity,
+        height: double.infinity,
+        child: pw.Stack(
+          children: [
+            pw.Positioned(top: 0, left: 0, child: corner(top: true, left: true)),
+            pw.Positioned(top: 0, right: 0, child: corner(top: true, left: false)),
+            pw.Positioned(bottom: 0, left: 0, child: corner(top: false, left: true)),
+            pw.Positioned(bottom: 0, right: 0, child: corner(top: false, left: false)),
+            pw.Positioned(
+              top: 4,
+              bottom: 4,
+              left: 6,
+              right: 6,
+              child: pw.FittedBox(
+                fit: pw.BoxFit.scaleDown,
+                alignment: pw.Alignment.topCenter,
+                child: pw.SizedBox(
+                  width: 535,
+                  child: body,
+                ),
+              ),
+            ),
+          ],
+        ),
       );
     }
 
@@ -6203,12 +6276,12 @@ class PdfReportService {
       );
     }
 
-    // ── Standard Bikram Sambat (BS) Date Character Boxes Helper ──
+    // ── Standard Bikram Sambat (BS) Date Open-Top Comb Helper ──
     pw.Widget buildDateBsBoxes(
       DateTime? date, {
       bool hasData = false,
-      double boxSize = 10.0,
-      double boxHeight = 13.5,
+      double boxSize = 13.0,
+      double boxHeight = 16.0,
       double fontSize = 8.0,
     }) {
       final d = date ?? DateTime.now();
@@ -6226,10 +6299,9 @@ class PdfReportService {
             maxBoxes: 4,
             boxSize: boxSize,
             boxHeight: boxHeight,
-            boxMargin: 1.0,
           ),
           pw.Padding(
-            padding: const pw.EdgeInsets.symmetric(horizontal: 1.5),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 2.5),
             child: pw.Text('-', style: pw.TextStyle(fontSize: fontSize, fontWeight: pw.FontWeight.bold, color: dark)),
           ),
           buildCharBoxes(
@@ -6238,10 +6310,9 @@ class PdfReportService {
             maxBoxes: 2,
             boxSize: boxSize,
             boxHeight: boxHeight,
-            boxMargin: 1.0,
           ),
           pw.Padding(
-            padding: const pw.EdgeInsets.symmetric(horizontal: 1.5),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 2.5),
             child: pw.Text('-', style: pw.TextStyle(fontSize: fontSize, fontWeight: pw.FontWeight.bold, color: dark)),
           ),
           buildCharBoxes(
@@ -6250,9 +6321,8 @@ class PdfReportService {
             maxBoxes: 2,
             boxSize: boxSize,
             boxHeight: boxHeight,
-            boxMargin: 1.0,
           ),
-          pw.SizedBox(width: 2.5),
+          pw.SizedBox(width: 3.0),
           pw.Text('BS', style: pw.TextStyle(fontSize: fontSize, fontWeight: pw.FontWeight.bold, color: primary)),
         ],
       );
@@ -6266,20 +6336,20 @@ class PdfReportService {
     pdf.addPage(
       pw.Page(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        margin: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 15),
         build: (ctx) {
           // ── Professional Section Header with Slate Background & Left Accent Bar ──
           pw.Widget secHdr(
             String title, {
-            double topMargin = 2.5,
-            double bottomMargin = 3.0,
+            double topMargin = 1.5,
+            double bottomMargin = 2.5,
           }) {
             return pw.Container(
               width: double.infinity,
               margin: pw.EdgeInsets.only(top: topMargin, bottom: bottomMargin),
               padding: const pw.EdgeInsets.symmetric(
                 horizontal: 7,
-                vertical: 2.8,
+                vertical: 2.2,
               ),
               decoration: pw.BoxDecoration(
                 color: PdfColor.fromHex('F1F5F9'),
@@ -6304,7 +6374,7 @@ class PdfReportService {
               ),
               child: renderBilingualText(
                 title,
-                fontSize: 9.4,
+                fontSize: 9.0,
                 bold: true,
                 enColor: 0xFF0F172A,
                 neColor: 0xFF0F172A,
@@ -6312,19 +6382,23 @@ class PdfReportService {
             );
           }
 
-          // ── Standard Uniform Checkbox (Crisp 11.0 pt box, 8.2-8.4 pt text) ──
+          // ── ICR-Safe Uniform Checkbox (3:1 label-to-next-box vs box-to-label ratio) ──
           pw.Widget cb(
             String label,
             bool checked, {
             double? textWidth,
             double bottom = 0.0,
+            double rightSpacing = 11.0,
             bool isExpanded = false,
-            double boxSize = 11.0,
-            double fontSize = 8.2,
+            bool alignTop = false,
+            double boxSize = 11.5,
+            double fontSize = 8.0,
           }) => pw.Padding(
-            padding: pw.EdgeInsets.only(right: 6, bottom: bottom),
+            padding: pw.EdgeInsets.only(right: rightSpacing, bottom: bottom),
             child: pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              crossAxisAlignment: alignTop
+                  ? pw.CrossAxisAlignment.start
+                  : pw.CrossAxisAlignment.center,
               mainAxisSize: isExpanded
                   ? pw.MainAxisSize.max
                   : pw.MainAxisSize.min,
@@ -6332,7 +6406,7 @@ class PdfReportService {
                 pw.Container(
                   width: boxSize,
                   height: boxSize,
-                  margin: const pw.EdgeInsets.only(right: 4.0),
+                  margin: pw.EdgeInsets.only(right: 3.5, top: alignTop ? 0.5 : 0.0),
                   decoration: pw.BoxDecoration(
                     color: checked
                         ? PdfColor.fromHex('EDE9FF')
@@ -6342,7 +6416,7 @@ class PdfReportService {
                       width: 0.9,
                     ),
                     borderRadius: const pw.BorderRadius.all(
-                      pw.Radius.circular(2.0),
+                      pw.Radius.circular(1.8),
                     ),
                   ),
                   child: checked
@@ -6377,40 +6451,40 @@ class PdfReportService {
             ),
           );
 
-          // ── Standard Character Boxes Field ──
+          // ── ICR Open-Top Comb Character Field ──
           pw.Widget field(
             String labelEn,
             String labelNe,
             String value, {
             int minBoxes = 14,
             int? maxBoxes,
-            double boxSize = 12.2,
+            double boxSize = 14.5,
             double boxHeight = 16.0,
-            double boxMargin = 1.0,
-            double bottomPadding = 4.2,
+            double boxMargin = 0.0,
+            double bottomPadding = 2.2,
           }) => pw.Padding(
             padding: pw.EdgeInsets.only(bottom: bottomPadding),
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.SizedBox(
-                  height: 12.5,
+                  height: 11.0,
                   child: pw.Row(
                     crossAxisAlignment: pw.CrossAxisAlignment.center,
                     children: [
                       pw.Text(
                         '$labelEn: ',
                         style: pw.TextStyle(
-                          fontSize: 8.5,
+                          fontSize: 8.2,
                           fontWeight: pw.FontWeight.bold,
                           color: dark,
                         ),
                       ),
-                      ne(labelNe, size: 8.0, color: 0xFF1E293B),
+                      ne(labelNe, size: 7.8, color: 0xFF1E293B),
                     ],
                   ),
                 ),
-                pw.SizedBox(height: 1.5),
+                pw.SizedBox(height: 2.0),
                 buildCharBoxes(
                   value,
                   minBoxes: minBoxes,
@@ -6451,13 +6525,13 @@ class PdfReportService {
               currentTreatmentLevel.toLowerCase().contains('full') ||
               (!isCouncilLevel && currentTreatmentLevel.isNotEmpty);
 
-          // ── Triage Strip (Consultation & Date in BS boxes) ──
+          // ── Triage Strip (Consultation & Date in BS open-top comb slots) ──
           final triageStrip = pw.Container(
             width: double.infinity,
-            margin: const pw.EdgeInsets.only(top: 2.5, bottom: 2.0),
+            margin: const pw.EdgeInsets.only(top: 2.0, bottom: 2.0),
             padding: const pw.EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: 3.2,
+              horizontal: 7,
+              vertical: 2.8,
             ),
             decoration: pw.BoxDecoration(
               color: PdfColor.fromHex('F8FAFC'),
@@ -6476,45 +6550,46 @@ class PdfReportService {
                     pw.Text(
                       'CONSULTATION: ',
                       style: pw.TextStyle(
-                        fontSize: 8.5,
+                        fontSize: 8.2,
                         fontWeight: pw.FontWeight.bold,
                         color: primary,
                       ),
                     ),
-                    ne('परामर्श:', size: 8.2, bold: true, color: 0xFF30026E),
+                    ne('परामर्श:', size: 7.8, bold: true, color: 0xFF30026E),
                   ],
                 ),
-                pw.SizedBox(width: 10),
+                pw.SizedBox(width: 8),
                 cb(
                   'Counseling / काउन्सिलिङ',
                   isCouncilLevel,
-                  fontSize: 8.4,
-                  boxSize: 11.0,
+                  fontSize: 8.0,
+                  boxSize: 11.8,
+                  rightSpacing: 12.0,
                 ),
-                pw.SizedBox(width: 10),
                 cb(
                   'Gynocheckup / गाइनो जाँच',
                   isFullCheckUp,
-                  fontSize: 8.4,
-                  boxSize: 11.0,
+                  fontSize: 8.0,
+                  boxSize: 11.8,
+                  rightSpacing: 4.0,
                 ),
                 pw.Spacer(),
-                // ── Date in character boxes ending with BS ──
+                // ── Date in wide open-top comb slots ending with BS ──
                 pw.Row(
                   mainAxisSize: pw.MainAxisSize.min,
                   crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
                     renderBilingualText(
                       'Date: / मिति:',
-                      fontSize: 8.5,
+                      fontSize: 8.0,
                       bold: true,
                     ),
                     pw.SizedBox(width: 4),
                     buildDateBsBoxes(
                       intakeDate,
                       hasData: hasPatient,
-                      boxSize: 10.2,
-                      boxHeight: 14.0,
+                      boxSize: 13.0,
+                      boxHeight: 16.0,
                       fontSize: 8.0,
                     ),
                   ],
@@ -6523,145 +6598,133 @@ class PdfReportService {
             ),
           );
 
-          // ── Section A: Demographics (High-Legibility Grid) ──
+          // ── Section A: Demographics (ICR-Spaced Open-Top Comb Grid — Reclaimed Flex Width) ──
           final sectionA = pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               secHdr(
                 'SECTION A: PATIENT DEMOGRAPHICS / बिरामी विवरण',
-                topMargin: 2.0,
-                bottomMargin: 3.5,
+                topMargin: 1.5,
+                bottomMargin: 2.5,
               ),
-              // Row 1: First Name, Surname, Age
+              // Row 1: First Name (15), Surname (15), Age (2) — 14.8 pt slots (~5.0 mm inner!)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Expanded(
-                    flex: 41,
+                  pw.SizedBox(
+                    width: 222,
                     child: field(
                       'First Name',
                       'पहिलो नाम',
                       patient?.firstName ?? '',
                       minBoxes: 15,
                       maxBoxes: 15,
+                      boxSize: 14.8,
                     ),
                   ),
-                  pw.SizedBox(width: 6),
-                  pw.Expanded(
-                    flex: 41,
+                  pw.SizedBox(width: 10),
+                  pw.SizedBox(
+                    width: 222,
                     child: field(
                       'Surname',
                       'थर',
                       patient?.surname ?? '',
                       minBoxes: 15,
                       maxBoxes: 15,
+                      boxSize: 14.8,
                     ),
                   ),
-                  pw.SizedBox(width: 6),
+                  pw.SizedBox(width: 10),
                   pw.Expanded(
-                    flex: 18,
                     child: field(
                       'Age',
                       'उमेर (वर्ष)',
                       patient?.age != null ? '${patient!.age}' : '',
                       minBoxes: 2,
                       maxBoxes: 2,
+                      boxSize: 15.5,
                     ),
                   ),
                 ],
               ),
-              // Row 2: Mobile W (just below First Name / Surname), Ward, Contact Person, Contact Mobile
+              // Row 2: Mobile W (10), Contact Person (15), Contact Mobile (10) — 14.4 pt slots (~4.9 mm inner!)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Expanded(
-                    flex: 26,
+                  pw.SizedBox(
+                    width: 144,
                     child: field(
                       'Mobile W',
                       'महिलाको मोबाइल',
                       patient?.mobile ?? '',
                       minBoxes: 10,
                       maxBoxes: 10,
-                      boxSize: 12.0,
+                      boxSize: 14.4,
                     ),
                   ),
-                  pw.SizedBox(width: 5),
-                  pw.Expanded(
-                    flex: 10,
-                    child: field(
-                      'Ward',
-                      'वडा',
-                      patient?.ward ?? '',
-                      minBoxes: 2,
-                      maxBoxes: 2,
-                      boxSize: 12.0,
-                    ),
-                  ),
-                  pw.SizedBox(width: 5),
-                  pw.Expanded(
-                    flex: 38,
+                  pw.SizedBox(width: 15),
+                  pw.SizedBox(
+                    width: 216,
                     child: field(
                       'Contact Person',
                       'सम्पर्क व्यक्ति',
                       patient?.contactPerson ?? '',
                       minBoxes: 15,
                       maxBoxes: 15,
-                      boxSize: 12.0,
+                      boxSize: 14.4,
                     ),
                   ),
-                  pw.SizedBox(width: 5),
+                  pw.SizedBox(width: 16),
                   pw.Expanded(
-                    flex: 26,
                     child: field(
                       'Contact Mobile',
                       'सम्पर्क मोबाइल',
                       patient?.contactMobile ?? '',
                       minBoxes: 10,
                       maxBoxes: 10,
-                      boxSize: 12.0,
+                      boxSize: 14.4,
                     ),
                   ),
                 ],
               ),
-              // Row 3: Combined Relative Name (single box row) + Relation Type
+              // Row 3: Combined Relative Name (25 wide slots) + Relation Type (generous gap)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Expanded(
-                    flex: 73,
+                  pw.SizedBox(
+                    width: 355,
                     child: field(
                       'Relative Name',
                       'आफन्तको नाम',
                       patient?.spouseOrFatherName?.trim() ?? '',
-                      minBoxes: 26,
-                      maxBoxes: 28,
-                      boxSize: 12.0,
+                      minBoxes: 25,
+                      maxBoxes: 25,
+                      boxSize: 14.2,
                     ),
                   ),
-                  pw.SizedBox(width: 6),
+                  pw.SizedBox(width: 12),
                   pw.Expanded(
-                    flex: 27,
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.SizedBox(
-                          height: 12.5,
+                          height: 11.0,
                           child: pw.Row(
                             crossAxisAlignment: pw.CrossAxisAlignment.center,
                             children: [
                               pw.Text(
                                 'Relation: ',
                                 style: pw.TextStyle(
-                                  fontSize: 8.5,
+                                  fontSize: 8.2,
                                   fontWeight: pw.FontWeight.bold,
                                   color: dark,
                                 ),
                               ),
-                              ne('नाता', size: 8.0, color: 0xFF1E293B),
+                              ne('नाता', size: 7.8, color: 0xFF1E293B),
                             ],
                           ),
                         ),
-                        pw.SizedBox(height: 2.5),
+                        pw.SizedBox(height: 3.5),
                         pw.Row(
                           children: [
                             cb(
@@ -6670,17 +6733,18 @@ class PdfReportService {
                                   .toLowerCase()
                                   .contains('husband'),
                               bottom: 0,
-                              boxSize: 10.5,
+                              rightSpacing: 12.0,
+                              boxSize: 11.5,
                               fontSize: 8.0,
                             ),
-                            pw.SizedBox(width: 2),
                             cb(
                               'Father / बुबा',
                               (patient?.relationshipType ?? '')
                                   .toLowerCase()
                                   .contains('father'),
                               bottom: 0,
-                              boxSize: 10.5,
+                              rightSpacing: 0,
+                              boxSize: 11.5,
                               fontSize: 8.0,
                             ),
                           ],
@@ -6690,123 +6754,132 @@ class PdfReportService {
                   ),
                 ],
               ),
-              // Row 4: Marital Status & Marital Age
+              // Row 4: Marital Status (wide spacing) + Marital Age (2) + Ward (2)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Expanded(
-                    flex: 78,
+                  pw.SizedBox(
+                    width: 382,
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.SizedBox(
-                          height: 12.5,
+                          height: 11.0,
                           child: pw.Row(
                             crossAxisAlignment: pw.CrossAxisAlignment.center,
                             children: [
                               pw.Text(
                                 'Marital Status: ',
                                 style: pw.TextStyle(
-                                  fontSize: 8.5,
+                                  fontSize: 8.2,
                                   fontWeight: pw.FontWeight.bold,
                                   color: dark,
                                 ),
                               ),
-                              ne('वैवाहिक स्थिति', size: 8.0, color: 0xFF1E293B),
+                              ne('वैवाहिक स्थिति', size: 7.8, color: 0xFF1E293B),
                             ],
                           ),
                         ),
-                        pw.SizedBox(height: 2.5),
+                        pw.SizedBox(height: 3.5),
                         pw.Row(
                           children: [
                             cb(
                               'Married / विवाहित',
                               patient?.maritalStatus == 'married',
-                              fontSize: 8.2,
-                              boxSize: 11.0,
+                              fontSize: 7.8,
+                              boxSize: 11.4,
+                              rightSpacing: 8.5,
                             ),
-                            pw.SizedBox(width: 4),
                             cb(
                               'Unmarried / अविवाहित',
                               patient?.maritalStatus == 'unmarried',
-                              fontSize: 8.2,
-                              boxSize: 11.0,
+                              fontSize: 7.8,
+                              boxSize: 11.4,
+                              rightSpacing: 8.5,
                             ),
-                            pw.SizedBox(width: 4),
                             cb(
                               'Widow / एकल',
                               patient?.maritalStatus == 'widow',
-                              fontSize: 8.2,
-                              boxSize: 11.0,
+                              fontSize: 7.8,
+                              boxSize: 11.4,
+                              rightSpacing: 8.5,
                             ),
-                            pw.SizedBox(width: 4),
                             cb(
                               'Divorced / सम्बन्ध विच्छेद',
                               patient?.maritalStatus == 'divorced',
-                              fontSize: 8.2,
-                              boxSize: 11.0,
+                              fontSize: 7.8,
+                              boxSize: 11.4,
+                              rightSpacing: 0.0,
                             ),
                           ],
                         ),
                       ],
                     ),
                   ),
-                  pw.SizedBox(width: 8),
-                  pw.Expanded(
-                    flex: 22,
+                  pw.SizedBox(width: 6),
+                  pw.SizedBox(
+                    width: 84,
                     child: field(
                       'Marital Age',
                       'विवाह उमेर',
                       patient?.maritalAge?.toString() ?? '',
                       minBoxes: 2,
                       maxBoxes: 2,
+                      boxSize: 15.5,
+                    ),
+                  ),
+                  pw.SizedBox(width: 6),
+                  pw.Expanded(
+                    child: field(
+                      'Ward',
+                      'वडा',
+                      patient?.ward ?? '',
+                      minBoxes: 2,
+                      maxBoxes: 2,
+                      boxSize: 15.5,
                     ),
                   ),
                 ],
               ),
-              // Row 5: Dedicated Location Row with Character Boxes for Palika (15), District (14), and Province (10)
+              // Row 5: Dedicated Location Row — Palika (15), District (14), Province (10) @ 13.3 pt open-top comb
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Expanded(
-                    flex: 39,
+                  pw.SizedBox(
+                    width: 200,
                     child: field(
                       'Palika',
                       'गाउँ / न.पा.',
                       palikaVal,
                       minBoxes: 15,
                       maxBoxes: 15,
-                      boxSize: 11.8,
-                      boxMargin: 0.9,
-                      bottomPadding: 2.0,
+                      boxSize: 13.3,
+                      bottomPadding: 1.5,
                     ),
                   ),
-                  pw.SizedBox(width: 6),
-                  pw.Expanded(
-                    flex: 36,
+                  pw.SizedBox(width: 8),
+                  pw.SizedBox(
+                    width: 187,
                     child: field(
                       'District',
                       'जिल्ला',
                       patient?.district ?? '',
                       minBoxes: 14,
                       maxBoxes: 14,
-                      boxSize: 11.8,
-                      boxMargin: 0.9,
-                      bottomPadding: 2.0,
+                      boxSize: 13.3,
+                      bottomPadding: 1.5,
                     ),
                   ),
-                  pw.SizedBox(width: 6),
+                  pw.SizedBox(width: 7),
                   pw.Expanded(
-                    flex: 25,
                     child: field(
                       'Province',
                       'प्रदेश',
                       patient?.province ?? '',
                       minBoxes: 10,
                       maxBoxes: 10,
-                      boxSize: 11.8,
-                      boxMargin: 0.9,
-                      bottomPadding: 2.0,
+                      boxSize: 13.3,
+                      bottomPadding: 1.5,
                     ),
                   ),
                 ],
@@ -6869,10 +6942,12 @@ class PdfReportService {
                                 return cb(
                                   label,
                                   isChecked,
-                                  fontSize: 8.0,
-                                  boxSize: 10.5,
+                                  fontSize: 7.8,
+                                  boxSize: 11.5,
                                   isExpanded: true,
-                                  bottom: 2.5,
+                                  alignTop: true,
+                                  rightSpacing: 6.0,
+                                  bottom: 3.8,
                                 );
                               }
 
@@ -6880,7 +6955,7 @@ class PdfReportService {
                                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                                 children: [
                                   pw.Expanded(child: buildReasonCb(left)),
-                                  pw.SizedBox(width: 4),
+                                  pw.SizedBox(width: 6),
                                   pw.Expanded(
                                     child: right != null
                                         ? buildReasonCb(right)
@@ -6895,7 +6970,7 @@ class PdfReportService {
                     ),
                   ),
                   pw.SizedBox(width: 8),
-                  pw.Container(width: 0.7, height: 76, color: gray),
+                  pw.Container(width: 0.7, height: 74, color: gray),
                   pw.SizedBox(width: 8),
                   // Right: Consent & Signature / Thumbprint
                   pw.Expanded(
@@ -6914,14 +6989,14 @@ class PdfReportService {
                                   pw.Text(
                                     'Consent for Treatment:',
                                     style: pw.TextStyle(
-                                      fontSize: 8.2,
+                                      fontSize: 8.0,
                                       fontWeight: pw.FontWeight.bold,
                                       color: dark,
                                     ),
                                   ),
                                   ne(
                                     'उपचारको लागि सहमति',
-                                    size: 7.8,
+                                    size: 7.6,
                                     color: 0xFF1E293B,
                                   ),
                                 ],
@@ -6930,18 +7005,20 @@ class PdfReportService {
                             cb(
                               'YES',
                               patient?.consentTreatment == true,
-                              fontSize: 8.2,
-                              boxSize: 10.8,
+                              fontSize: 8.0,
+                              boxSize: 11.5,
+                              rightSpacing: 12.0,
                             ),
                             cb(
                               'NO',
                               patient?.consentTreatment == false,
-                              fontSize: 8.2,
-                              boxSize: 10.8,
+                              fontSize: 8.0,
+                              boxSize: 11.5,
+                              rightSpacing: 0.0,
                             ),
                           ],
                         ),
-                        pw.SizedBox(height: 4.0),
+                        pw.SizedBox(height: 7.0),
                         pw.Row(
                           crossAxisAlignment: pw.CrossAxisAlignment.center,
                           children: [
@@ -6953,14 +7030,14 @@ class PdfReportService {
                                   pw.Text(
                                     'Consent for Storage:',
                                     style: pw.TextStyle(
-                                      fontSize: 8.2,
+                                      fontSize: 8.0,
                                       fontWeight: pw.FontWeight.bold,
                                       color: dark,
                                     ),
                                   ),
                                   ne(
                                     'स्वास्थ्य विवरण सहमति',
-                                    size: 7.8,
+                                    size: 7.6,
                                     color: 0xFF1E293B,
                                   ),
                                 ],
@@ -6969,14 +7046,16 @@ class PdfReportService {
                             cb(
                               'YES',
                               patient?.consentStoreMedicalInfo == true,
-                              fontSize: 8.2,
-                              boxSize: 10.8,
+                              fontSize: 8.0,
+                              boxSize: 11.5,
+                              rightSpacing: 12.0,
                             ),
                             cb(
                               'NO',
                               patient?.consentStoreMedicalInfo == false,
-                              fontSize: 8.2,
-                              boxSize: 10.8,
+                              fontSize: 8.0,
+                              boxSize: 11.5,
+                              rightSpacing: 0.0,
                             ),
                           ],
                         ),
@@ -6987,14 +7066,14 @@ class PdfReportService {
                             pw.Text(
                               'Patient Sign / Thumb: ',
                               style: pw.TextStyle(
-                                fontSize: 8.0,
+                                fontSize: 7.9,
                                 fontWeight: pw.FontWeight.bold,
                                 color: dark,
                               ),
                             ),
                             pw.Expanded(
                               child: pw.Container(
-                                height: 22,
+                                height: 19,
                                 decoration: pw.BoxDecoration(
                                   border: pw.Border(
                                     bottom: pw.BorderSide(
@@ -7175,209 +7254,213 @@ class PdfReportService {
                 ? ClinicalConstants.infertilityDurations
                 : ClinicalConstants.anamnesisDurations;
 
-            return pw.Padding(
-              padding: const pw.EdgeInsets.only(bottom: 4.5),
+            return pw.Container(
+              margin: const pw.EdgeInsets.only(bottom: 2.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.4),
+              decoration: pw.BoxDecoration(
+                color: isTicked
+                    ? PdfColor.fromHex('F8FAFC')
+                    : PdfColors.white,
+                border: pw.Border.all(
+                  color: isTicked ? primary : PdfColor.fromHex('CBD5E1'),
+                  width: 0.65,
+                ),
+                borderRadius: const pw.BorderRadius.all(
+                  pw.Radius.circular(2.0),
+                ),
+              ),
               child: pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  // Left: Checkbox + Name
+                  // Left: Checkbox + Name (enclosed inside unified row card so left checkbox never drifts)
                   pw.SizedBox(
-                    width: 140,
+                    width: 122,
                     child: pw.Padding(
-                      padding: const pw.EdgeInsets.only(top: 1.5),
+                      padding: const pw.EdgeInsets.only(top: 0.5),
                       child: cb(
                         '$nameEn\n($nameNe)',
                         isTicked,
-                        fontSize: 8.3,
-                        boxSize: 10.5,
+                        fontSize: 8.0,
+                        boxSize: 11.4,
+                        rightSpacing: 2.0,
+                        alignTop: true,
                       ),
                     ),
                   ),
-                  pw.SizedBox(width: 4),
-                  // Right: Bordered Rectangle Box (Duration, Sub-options, Remarks)
+                  pw.Container(
+                    width: 0.6,
+                    height: (hasDuration && options.length >= 3)
+                        ? 42.0
+                        : ((hasDuration || options.length >= 3) ? 27.0 : 17.0),
+                    margin: const pw.EdgeInsets.symmetric(horizontal: 4.5),
+                    color: PdfColor.fromHex('CBD5E1'),
+                  ),
+                  // Right: Duration, Sub-options, Remarks with ICR spacing
                   pw.Expanded(
-                    child: pw.Container(
-                      padding: const pw.EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4.5,
-                      ),
-                      decoration: pw.BoxDecoration(
-                        color: isTicked
-                            ? PdfColor.fromHex('F8FAFC')
-                            : PdfColors.white,
-                        border: pw.Border.all(
-                          color: isTicked ? primary : PdfColor.fromHex('94A3B8'),
-                          width: 0.7,
-                        ),
-                        borderRadius: const pw.BorderRadius.all(
-                          pw.Radius.circular(2.0),
-                        ),
-                      ),
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: [
-                          if (hasDuration) ...[
-                            pw.Row(
-                              crossAxisAlignment: pw.CrossAxisAlignment.center,
-                              children: [
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        if (hasDuration) ...[
+                          pw.Row(
+                            crossAxisAlignment: pw.CrossAxisAlignment.center,
+                            children: [
+                              pw.Text(
+                                'since when: ',
+                                style: pw.TextStyle(
+                                  fontSize: 7.8,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: dark,
+                                ),
+                              ),
+                              ...durationList.map((d) {
+                                final checked =
+                                    isTicked && isDurationMatch(d, durVal);
+                                return cb(
+                                  d,
+                                  checked,
+                                  fontSize: 7.7,
+                                  boxSize: 11.0,
+                                  rightSpacing: 11.0,
+                                );
+                              }),
+                            ],
+                          ),
+                          pw.SizedBox(height: 3.5),
+                        ],
+                        if (options.length >= 3) ...[
+                          pw.Row(
+                            crossAxisAlignment: pw.CrossAxisAlignment.center,
+                            children: [
+                              if (optionPrefix != null)
                                 pw.Text(
-                                  'since when: ',
+                                  '$optionPrefix: ',
                                   style: pw.TextStyle(
-                                    fontSize: 8.0,
+                                    fontSize: 7.8,
                                     fontWeight: pw.FontWeight.bold,
                                     color: dark,
                                   ),
                                 ),
-                                ...durationList.map((d) {
-                                  final checked =
-                                      isTicked && isDurationMatch(d, durVal);
-                                  return pw.Padding(
-                                    padding: const pw.EdgeInsets.only(left: 2),
-                                    child: cb(
-                                      d,
-                                      checked,
-                                      fontSize: 8.0,
-                                      boxSize: 9.8,
+                              ...options.map((opt) {
+                                final checked =
+                                    isTicked && isOptionMatch(opt, selOpts);
+                                return cb(
+                                  opt,
+                                  checked,
+                                  fontSize: 7.7,
+                                  boxSize: 11.0,
+                                  rightSpacing: 10.5,
+                                );
+                              }),
+                            ],
+                          ),
+                          pw.SizedBox(height: 2.8),
+                          pw.Row(
+                            crossAxisAlignment: pw.CrossAxisAlignment.end,
+                            children: [
+                              pw.Text(
+                                'remarks: ',
+                                style: pw.TextStyle(
+                                  fontSize: 7.8,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: dark,
+                                ),
+                              ),
+                              pw.Expanded(
+                                child: pw.Container(
+                                  height: 14.5,
+                                  decoration: pw.BoxDecoration(
+                                    border: pw.Border(
+                                      bottom: pw.BorderSide(
+                                        color: lineRuleColor,
+                                        width: 0.65,
+                                      ),
                                     ),
-                                  );
-                                }),
-                              ],
-                            ),
-                            pw.SizedBox(height: 3.0),
-                          ],
-                          if (options.length >= 4) ...[
-                            pw.Row(
-                              crossAxisAlignment: pw.CrossAxisAlignment.center,
-                              children: [
-                                if (optionPrefix != null)
-                                  pw.Text(
-                                    '$optionPrefix: ',
+                                  ),
+                                  alignment: pw.Alignment.bottomLeft,
+                                  padding: const pw.EdgeInsets.only(
+                                    bottom: 1.0,
+                                  ),
+                                  child: pw.Text(
+                                    remVal,
                                     style: pw.TextStyle(
                                       fontSize: 8.0,
-                                      fontWeight: pw.FontWeight.bold,
-                                      color: dark,
+                                      color: primary,
+                                    ),
+                                    maxLines: 1,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else
+                          pw.Row(
+                            crossAxisAlignment: pw.CrossAxisAlignment.end,
+                            children: [
+                              if (options.isNotEmpty) ...[
+                                if (optionPrefix != null)
+                                  pw.Padding(
+                                    padding: const pw.EdgeInsets.only(bottom: 1.5),
+                                    child: pw.Text(
+                                      '$optionPrefix: ',
+                                      style: pw.TextStyle(
+                                        fontSize: 7.8,
+                                        fontWeight: pw.FontWeight.bold,
+                                        color: dark,
+                                      ),
                                     ),
                                   ),
                                 ...options.map((opt) {
                                   final checked =
                                       isTicked && isOptionMatch(opt, selOpts);
-                                  return pw.Padding(
-                                    padding: const pw.EdgeInsets.only(right: 4),
-                                    child: cb(
-                                      opt,
-                                      checked,
-                                      fontSize: 8.0,
-                                      boxSize: 9.8,
-                                    ),
+                                  return cb(
+                                    opt,
+                                    checked,
+                                    fontSize: 7.7,
+                                    boxSize: 11.0,
+                                    rightSpacing: 11.0,
+                                    bottom: 1.0,
                                   );
                                 }),
                               ],
-                            ),
-                            pw.SizedBox(height: 3.0),
-                            pw.Row(
-                              crossAxisAlignment: pw.CrossAxisAlignment.center,
-                              children: [
-                                pw.Text(
+                              pw.Padding(
+                                padding: const pw.EdgeInsets.only(bottom: 1.5),
+                                child: pw.Text(
                                   'remarks: ',
                                   style: pw.TextStyle(
-                                    fontSize: 8.0,
+                                    fontSize: 7.8,
                                     fontWeight: pw.FontWeight.bold,
                                     color: dark,
                                   ),
                                 ),
-                                pw.Expanded(
-                                  child: pw.Container(
-                                    height: 14.5,
-                                    decoration: pw.BoxDecoration(
-                                      border: pw.Border(
-                                        bottom: pw.BorderSide(
-                                          color: lineRuleColor,
-                                          width: 0.6,
-                                        ),
+                              ),
+                              pw.Expanded(
+                                child: pw.Container(
+                                  height: 15.0,
+                                  decoration: pw.BoxDecoration(
+                                    border: pw.Border(
+                                      bottom: pw.BorderSide(
+                                        color: lineRuleColor,
+                                        width: 0.65,
                                       ),
-                                    ),
-                                    alignment: pw.Alignment.bottomLeft,
-                                    padding: const pw.EdgeInsets.only(
-                                      bottom: 1.0,
-                                    ),
-                                    child: pw.Text(
-                                      remVal,
-                                      style: pw.TextStyle(
-                                        fontSize: 8.0,
-                                        color: primary,
-                                      ),
-                                      maxLines: 1,
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ] else
-                            pw.Row(
-                              crossAxisAlignment: pw.CrossAxisAlignment.center,
-                              children: [
-                                if (options.isNotEmpty) ...[
-                                  if (optionPrefix != null)
-                                    pw.Text(
-                                      '$optionPrefix: ',
-                                      style: pw.TextStyle(
-                                        fontSize: 8.0,
-                                        fontWeight: pw.FontWeight.bold,
-                                        color: dark,
-                                      ),
+                                  alignment: pw.Alignment.bottomLeft,
+                                  padding: const pw.EdgeInsets.only(
+                                    bottom: 1.0,
+                                  ),
+                                  child: pw.Text(
+                                    remVal,
+                                    style: pw.TextStyle(
+                                      fontSize: 8.0,
+                                      color: primary,
                                     ),
-                                  ...options.map((opt) {
-                                    final checked =
-                                        isTicked && isOptionMatch(opt, selOpts);
-                                    return pw.Padding(
-                                      padding: const pw.EdgeInsets.only(right: 4),
-                                      child: cb(
-                                        opt,
-                                        checked,
-                                        fontSize: 8.0,
-                                        boxSize: 9.8,
-                                      ),
-                                    );
-                                  }),
-                                  pw.SizedBox(width: 4),
-                                ],
-                                pw.Text(
-                                  'remarks: ',
-                                  style: pw.TextStyle(
-                                    fontSize: 8.0,
-                                    fontWeight: pw.FontWeight.bold,
-                                    color: dark,
+                                    maxLines: 1,
                                   ),
                                 ),
-                                pw.Expanded(
-                                  child: pw.Container(
-                                    height: 14.5,
-                                    decoration: pw.BoxDecoration(
-                                      border: pw.Border(
-                                        bottom: pw.BorderSide(
-                                          color: lineRuleColor,
-                                          width: 0.6,
-                                        ),
-                                      ),
-                                    ),
-                                    alignment: pw.Alignment.bottomLeft,
-                                    padding: const pw.EdgeInsets.only(
-                                      bottom: 1.0,
-                                    ),
-                                    child: pw.Text(
-                                      remVal,
-                                      style: pw.TextStyle(
-                                        fontSize: 8.0,
-                                        color: primary,
-                                      ),
-                                      maxLines: 1,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -7394,14 +7477,14 @@ class PdfReportService {
               ),
               // Anamnesis Date & Deliveries row
               pw.Padding(
-                padding: const pw.EdgeInsets.only(bottom: 4.5),
+                padding: const pw.EdgeInsets.only(bottom: 4.0),
                 child: pw.Row(
                   crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
                     pw.Text(
                       'Anamnesis Date: ',
                       style: pw.TextStyle(
-                        fontSize: 8.5,
+                        fontSize: 8.2,
                         fontWeight: pw.FontWeight.bold,
                         color: dark,
                       ),
@@ -7409,15 +7492,15 @@ class PdfReportService {
                     buildDateBsBoxes(
                       visit?.anamnesisDate ?? visit?.visitDate ?? intakeDate,
                       hasData: hasPatient,
-                      boxSize: 10.0,
-                      boxHeight: 13.5,
+                      boxSize: 13.0,
+                      boxHeight: 16.0,
                       fontSize: 8.0,
                     ),
-                    pw.SizedBox(width: 10),
+                    pw.SizedBox(width: 12),
                     pw.Text(
                       'NR deliveries: ',
                       style: pw.TextStyle(
-                        fontSize: 8.5,
+                        fontSize: 8.2,
                         fontWeight: pw.FontWeight.bold,
                         color: dark,
                       ),
@@ -7426,15 +7509,14 @@ class PdfReportService {
                       visit?.deliveries?.toString() ?? '',
                       minBoxes: 2,
                       maxBoxes: 2,
-                      boxSize: 12.2,
-                      boxHeight: 15.5,
-                      boxMargin: 1.0,
+                      boxSize: 14.8,
+                      boxHeight: 16.0,
                     ),
-                    pw.SizedBox(width: 10),
+                    pw.SizedBox(width: 12),
                     pw.Text(
                       'NR living children: ',
                       style: pw.TextStyle(
-                        fontSize: 8.5,
+                        fontSize: 8.2,
                         fontWeight: pw.FontWeight.bold,
                         color: dark,
                       ),
@@ -7443,15 +7525,14 @@ class PdfReportService {
                       visit?.livingChildren?.toString() ?? '',
                       minBoxes: 2,
                       maxBoxes: 2,
-                      boxSize: 12.2,
-                      boxHeight: 15.5,
-                      boxMargin: 1.0,
+                      boxSize: 14.8,
+                      boxHeight: 16.0,
                     ),
-                    pw.SizedBox(width: 10),
+                    pw.SizedBox(width: 12),
                     pw.Text(
                       'NR abortion: ',
                       style: pw.TextStyle(
-                        fontSize: 8.5,
+                        fontSize: 8.2,
                         fontWeight: pw.FontWeight.bold,
                         color: dark,
                       ),
@@ -7460,9 +7541,8 @@ class PdfReportService {
                       visit?.abortions?.toString() ?? '',
                       minBoxes: 2,
                       maxBoxes: 2,
-                      boxSize: 12.2,
-                      boxHeight: 15.5,
-                      boxMargin: 1.0,
+                      boxSize: 14.8,
+                      boxHeight: 16.0,
                     ),
                   ],
                 ),
@@ -7539,15 +7619,11 @@ class PdfReportService {
             ],
           );
 
-          // Return full page layout with FittedBox ensuring strictly 1 physical page
-          return pw.FittedBox(
-            fit: pw.BoxFit.scaleDown,
-            alignment: pw.Alignment.topCenter,
-            child: pw.SizedBox(
-              width: 559,
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
+          // Return full page layout framed by 4 corner L-brackets (zero shrink target)
+          return wrapWithCornerMarks(
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
                   // Page 1 Header Strip
                   pw.Row(
                     crossAxisAlignment: pw.CrossAxisAlignment.center,
@@ -7555,7 +7631,7 @@ class PdfReportService {
                       if (logo != null)
                         pw.Padding(
                           padding: const pw.EdgeInsets.only(right: 8),
-                          child: pw.Image(logo, width: 34, height: 34),
+                          child: pw.Image(logo, width: 30, height: 30),
                         ),
                       pw.Expanded(
                         child: pw.Column(
@@ -7742,10 +7818,10 @@ class PdfReportService {
                               minBoxes: dynamicTokenTotalBoxes,
                               maxBoxes: dynamicTokenTotalBoxes,
                               boxSize: dynamicTokenBoxSize,
-                              boxHeight: 15.5,
+                              boxHeight: 17.0,
                               boxMargin: dynamicTokenBoxMargin,
                             ),
-                            pw.SizedBox(width: 3),
+                            pw.SizedBox(width: 4),
                             pw.Container(
                               padding: const pw.EdgeInsets.symmetric(
                                 horizontal: 4,
@@ -7771,15 +7847,14 @@ class PdfReportService {
                     ],
                   ),
                   triageStrip,
-                  pw.SizedBox(height: 5),
+                  pw.SizedBox(height: 3.5),
                   sectionA,
-                  pw.SizedBox(height: 5),
+                  pw.SizedBox(height: 3.5),
                   sectionB,
-                  pw.SizedBox(height: 5),
+                  pw.SizedBox(height: 3.5),
                   station1,
                 ],
               ),
-            ),
           );
         },
       ),
@@ -7793,10 +7868,10 @@ class PdfReportService {
     pdf.addPage(
       pw.Page(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        margin: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 15),
         build: (ctx) {
-          const fs = 8.4;
-          const fsSmall = 8.2;
+          const fs = 8.2;
+          const fsSmall = 8.0;
 
           pw.TextStyle bold({double size = fs}) => pw.TextStyle(
             fontSize: size,
@@ -7809,10 +7884,10 @@ class PdfReportService {
           pw.Widget secHdr(String title) {
             return pw.Container(
               width: double.infinity,
-              margin: const pw.EdgeInsets.only(top: 2.5, bottom: 3.0),
+              margin: const pw.EdgeInsets.only(top: 1.5, bottom: 2.2),
               padding: const pw.EdgeInsets.symmetric(
                 horizontal: 7,
-                vertical: 2.8,
+                vertical: 2.0,
               ),
               decoration: pw.BoxDecoration(
                 color: PdfColor.fromHex('F1F5F9'),
@@ -7837,7 +7912,7 @@ class PdfReportService {
               ),
               child: renderBilingualText(
                 title,
-                fontSize: 9.4,
+                fontSize: 9.0,
                 bold: true,
                 enColor: 0xFF0F172A,
                 neColor: 0xFF0F172A,
@@ -7850,10 +7925,10 @@ class PdfReportService {
             bool checked, {
             double? textWidth,
             double bottom = 0.0,
-            double rightSpacing = 6.0,
+            double rightSpacing = 12.0,
             bool isExpanded = false,
-            double boxSize = 10.8,
-            double fontSize = 8.4,
+            double boxSize = 11.4,
+            double fontSize = 8.2,
           }) => pw.Padding(
             padding: pw.EdgeInsets.only(right: rightSpacing, bottom: bottom),
             child: pw.Row(
@@ -7865,7 +7940,7 @@ class PdfReportService {
                 pw.Container(
                   width: boxSize,
                   height: boxSize,
-                  margin: const pw.EdgeInsets.only(right: 4.0),
+                  margin: const pw.EdgeInsets.only(right: 3.5),
                   decoration: pw.BoxDecoration(
                     color: checked
                         ? PdfColor.fromHex('EDE9FF')
@@ -7875,7 +7950,7 @@ class PdfReportService {
                       width: 0.9,
                     ),
                     borderRadius: const pw.BorderRadius.all(
-                      pw.Radius.circular(2.0),
+                      pw.Radius.circular(1.8),
                     ),
                   ),
                   child: checked
@@ -7920,22 +7995,28 @@ class PdfReportService {
                 remarks.trim().isNotEmpty &&
                 remarks.trim().toLowerCase() != 'normal';
             return pw.Padding(
-              padding: const pw.EdgeInsets.only(bottom: 3.0),
+              padding: const pw.EdgeInsets.only(bottom: 2.0),
               child: pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
                   pw.SizedBox(
-                    width: 55,
-                    child: pw.Text(label, style: bold(size: fs)),
+                    width: 52,
+                    child: pw.Padding(
+                      padding: const pw.EdgeInsets.only(bottom: 2.0),
+                      child: pw.Text(label, style: bold(size: fs)),
+                    ),
                   ),
-                  cb(
-                    'normal or',
-                    isNormal && !hasNotes,
-                    bottom: 0,
-                    boxSize: 10.8,
-                    fontSize: 8.4,
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 1.5),
+                    child: cb(
+                      'normal or',
+                      isNormal && !hasNotes,
+                      bottom: 0,
+                      rightSpacing: 10.0,
+                      boxSize: 11.4,
+                      fontSize: 8.2,
+                    ),
                   ),
-                  pw.SizedBox(width: 6),
                   pw.Expanded(
                     child: pw.Container(
                       height: 16.5,
@@ -7943,7 +8024,7 @@ class PdfReportService {
                         border: pw.Border(
                           bottom: pw.BorderSide(
                             color: lineRuleColor,
-                            width: 0.6,
+                            width: 0.65,
                           ),
                         ),
                       ),
@@ -7961,7 +8042,12 @@ class PdfReportService {
             );
           }
 
-          final tone = (visit?.pelvicFloorTone ?? '').toLowerCase();
+          final toneTokens = (visit?.pelvicFloorTone ?? '')
+              .toLowerCase()
+              .split(RegExp(r'[,/;+&]+'))
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toSet();
 
           // ECG Status detection
           final ecgText = (visit?.ecgNotes ?? '').toLowerCase().trim();
@@ -7985,7 +8071,7 @@ class PdfReportService {
               secHdr(
                 'STATION 2: POP & PHYSICAL EXAMINATION / शारीरिक जाँच तथा पाठेघर खस्ने अवस्था',
               ),
-              // Row 1: Exam Date, Uterus Inside, Pelvic Floor Tone
+              // Row 1A: Exam Date + Uterus Inside (uncrowded, ICR-spaced)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
@@ -7993,53 +8079,65 @@ class PdfReportService {
                   buildDateBsBoxes(
                     visit?.examDate ?? visit?.visitDate ?? intakeDate,
                     hasData: hasPatient,
-                    boxSize: 10.0,
-                    boxHeight: 13.5,
+                    boxSize: 12.8,
+                    boxHeight: 15.5,
                     fontSize: 8.0,
                   ),
-                  pw.SizedBox(width: 8),
+                  pw.SizedBox(width: 24),
                   pw.Text('uterus inside: ', style: bold(size: fsSmall)),
                   cb(
                     'yes',
                     visit?.uterusInside == true,
                     bottom: 0,
-                    boxSize: 10.2,
+                    rightSpacing: 16.0,
+                    boxSize: 11.4,
                     fontSize: 8.2,
                   ),
                   cb(
                     'no',
                     visit?.uterusInside == false,
                     bottom: 0,
-                    boxSize: 10.2,
+                    rightSpacing: 0.0,
+                    boxSize: 11.4,
                     fontSize: 8.2,
                   ),
-                  pw.SizedBox(width: 8),
+                ],
+              ),
+              pw.SizedBox(height: 3.5),
+              // Row 1B: Dedicated Pelvic Floor Muscle row with 16 pt horizontal gaps
+              pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
                   pw.Text('pelvic floor muscle: ', style: bold(size: fsSmall)),
+                  pw.SizedBox(width: 4),
                   cb(
                     'normal',
-                    tone == 'normal',
+                    toneTokens.contains('normal'),
                     bottom: 0,
-                    boxSize: 10.2,
+                    rightSpacing: 16.0,
+                    boxSize: 11.4,
                     fontSize: 8.2,
                   ),
                   cb(
                     'weak',
-                    tone == 'weak',
+                    toneTokens.contains('weak'),
                     bottom: 0,
-                    boxSize: 10.2,
+                    rightSpacing: 16.0,
+                    boxSize: 11.4,
                     fontSize: 8.2,
                   ),
                   cb(
                     'hypertonic',
-                    tone == 'hypertonic' || tone == 'torn',
+                    toneTokens.contains('hypertonic') || toneTokens.contains('torn'),
                     bottom: 0,
-                    boxSize: 10.2,
+                    rightSpacing: 0.0,
+                    boxSize: 11.4,
                     fontSize: 8.2,
                   ),
                 ],
               ),
               pw.SizedBox(height: 2.5),
-              // 4 Anatomical Examination Lines matching Physical Form
+              // 4 Anatomical Examination Lines matching Physical Form (taller writing zones)
               examLine(
                 label: 'vulva',
                 isNormal:
@@ -8068,83 +8166,101 @@ class PdfReportService {
                     visit!.uterusRemarks!.toLowerCase().contains('normal'),
                 remarks: visit?.uterusRemarks,
               ),
-              pw.SizedBox(height: 3.0),
+              pw.SizedBox(height: 2.5),
               pw.Text(
                 'POP Compartment Staging (Baden-Walker / POP-Q - Tick one stage per compartment):',
-                style: bold(size: 8.0),
+                style: bold(size: 7.7),
               ),
-              pw.SizedBox(height: 2.5),
-              // POP Staging Rows (Anterior, Middle, Posterior)
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
-                children: [
-                  pw.SizedBox(
-                    width: 96,
-                    child: pw.Text(
-                      'POP anterior wall:',
-                      style: bold(size: fsSmall),
-                    ),
+              pw.SizedBox(height: 2.0),
+              // POP Staging Rows (Anterior, Middle, Posterior) with zebra tint & generous 4.5 pt vertical gaps
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.2),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border(
+                    bottom: pw.BorderSide(color: gray, width: 0.5),
                   ),
-                  ...[0, 1, 2, 3].map(
-                    (s) => cb(
-                      'stage $s',
-                      visit?.popAnteriorStage == s,
-                      textWidth: 34.0,
-                      bottom: 0,
-                      rightSpacing: 8.0,
-                      boxSize: 10.5,
-                      fontSize: 8.4,
+                ),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    pw.SizedBox(
+                      width: 96,
+                      child: pw.Text(
+                        'POP anterior wall:',
+                        style: bold(size: fsSmall),
+                      ),
                     ),
-                  ),
-                ],
+                    ...[0, 1, 2, 3].map(
+                      (s) => cb(
+                        'stage $s',
+                        visit?.popAnteriorStage == s,
+                        textWidth: 36.0,
+                        bottom: 0,
+                        rightSpacing: 14.0,
+                        boxSize: 11.4,
+                        fontSize: 8.2,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              pw.SizedBox(height: 3.0),
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
-                children: [
-                  pw.SizedBox(
-                    width: 96,
-                    child: pw.Text(
-                      'POP middle part:',
-                      style: bold(size: fsSmall),
-                    ),
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.2),
+                decoration: pw.BoxDecoration(
+                  color: PdfColor.fromHex('F8FAFC'),
+                  border: pw.Border(
+                    bottom: pw.BorderSide(color: gray, width: 0.5),
                   ),
-                  ...[0, 1, 2, 3, 4].map(
-                    (s) => cb(
-                      'stage $s',
-                      visit?.popMiddleStage == s,
-                      textWidth: 34.0,
-                      bottom: 0,
-                      rightSpacing: 8.0,
-                      boxSize: 10.5,
-                      fontSize: 8.4,
+                ),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    pw.SizedBox(
+                      width: 96,
+                      child: pw.Text(
+                        'POP middle part:',
+                        style: bold(size: fsSmall),
+                      ),
                     ),
-                  ),
-                ],
+                    ...[0, 1, 2, 3, 4].map(
+                      (s) => cb(
+                        'stage $s',
+                        visit?.popMiddleStage == s,
+                        textWidth: 36.0,
+                        bottom: 0,
+                        rightSpacing: 14.0,
+                        boxSize: 11.4,
+                        fontSize: 8.2,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              pw.SizedBox(height: 3.0),
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
-                children: [
-                  pw.SizedBox(
-                    width: 96,
-                    child: pw.Text(
-                      'POP posterior wall:',
-                      style: bold(size: fsSmall),
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.2),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    pw.SizedBox(
+                      width: 96,
+                      child: pw.Text(
+                        'POP posterior wall:',
+                        style: bold(size: fsSmall),
+                      ),
                     ),
-                  ),
-                  ...[0, 1, 2, 3].map(
-                    (s) => cb(
-                      'stage $s',
-                      visit?.popPosteriorStage == s,
-                      textWidth: 34.0,
-                      bottom: 0,
-                      rightSpacing: 8.0,
-                      boxSize: 10.5,
-                      fontSize: 8.4,
+                    ...[0, 1, 2, 3].map(
+                      (s) => cb(
+                        'stage $s',
+                        visit?.popPosteriorStage == s,
+                        textWidth: 36.0,
+                        bottom: 0,
+                        rightSpacing: 14.0,
+                        boxSize: 11.4,
+                        fontSize: 8.2,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           );
@@ -8156,7 +8272,7 @@ class PdfReportService {
               secHdr(
                 'STATION 3: POINT-OF-CARE LABS, VITALS & ECG / प्रयोगशाला, सूचक तथा ईसीजी',
               ),
-              // Row 1: Lab Date, Full Urine Dipstick & Pregnancy Test Options
+              // Row 1: Lab Date, Full Urine Dipstick & Pregnancy Test Options (3:1 horizontal gaps)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
@@ -8164,59 +8280,62 @@ class PdfReportService {
                   buildDateBsBoxes(
                     visit?.labTestDate ?? visit?.visitDate ?? intakeDate,
                     hasData: hasPatient,
-                    boxSize: 10.0,
-                    boxHeight: 13.5,
+                    boxSize: 12.8,
+                    boxHeight: 15.5,
                     fontSize: 8.0,
                   ),
-                  pw.SizedBox(width: 8),
+                  pw.SizedBox(width: 12),
                   pw.Text('urine test: ', style: bold(size: fsSmall)),
                   cb(
                     'normal',
                     (visit?.urineTest ?? '').toLowerCase().contains('normal'),
                     bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                    rightSpacing: 12.0,
+                    boxSize: 11.4,
+                    fontSize: 8.2,
                   ),
                   cb(
                     'pos',
                     (visit?.urineTest ?? '').toLowerCase().contains('pos') ||
                         (visit?.urineTest ?? '').toLowerCase().contains('+'),
                     bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                    rightSpacing: 14.0,
+                    boxSize: 11.4,
+                    fontSize: 8.2,
                   ),
-                  pw.SizedBox(width: 10),
                   pw.Text('pregnancy test: ', style: bold(size: fsSmall)),
                   cb(
                     'neg',
                     (visit?.pregnancyTest ?? '').toLowerCase().startsWith('neg'),
                     bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                    rightSpacing: 12.0,
+                    boxSize: 11.4,
+                    fontSize: 8.2,
                   ),
                   cb(
                     'pos',
                     (visit?.pregnancyTest ?? '').toLowerCase().startsWith('pos'),
                     bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                    rightSpacing: 0.0,
+                    boxSize: 11.4,
+                    fontSize: 8.2,
                   ),
                 ],
               ),
-              pw.SizedBox(height: 3.0),
-              // Row 2: Vitals & Blood Glucose with printed units
+              pw.SizedBox(height: 3.5),
+              // Row 2: Vitals & Blood Glucose with wider, taller writing areas & light '/' separator
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
                   pw.Text('blood pressure: ', style: bold(size: fsSmall)),
                   pw.Container(
-                    width: 58,
-                    height: 15.5,
+                    width: 72,
+                    height: 17.5,
                     decoration: pw.BoxDecoration(
                       border: pw.Border(
                         bottom: pw.BorderSide(
                           color: lineRuleColor,
-                          width: 0.6,
+                          width: 0.65,
                         ),
                       ),
                     ),
@@ -8227,24 +8346,24 @@ class PdfReportService {
                           ? '${visit.systolicBp} / ${visit.diastolicBp ?? "-"}'
                           : '/',
                       style: pw.TextStyle(
-                        fontSize: 8.2,
+                        fontSize: 8.4,
                         color: (visit != null && visit.systolicBp != null)
                             ? primary
-                            : inkMuted,
+                            : PdfColor.fromHex('94A3B8'),
                       ),
                     ),
                   ),
-                  pw.Text(' mmHg', style: pw.TextStyle(fontSize: 7.8, color: inkMuted)),
-                  pw.SizedBox(width: 9),
+                  pw.Text(' mmHg', style: pw.TextStyle(fontSize: 7.6, color: inkMuted)),
+                  pw.SizedBox(width: 10),
                   pw.Text('pulse: ', style: bold(size: fsSmall)),
                   pw.Container(
-                    width: 36,
-                    height: 15.5,
+                    width: 44,
+                    height: 17.5,
                     decoration: pw.BoxDecoration(
                       border: pw.Border(
                         bottom: pw.BorderSide(
                           color: lineRuleColor,
-                          width: 0.6,
+                          width: 0.65,
                         ),
                       ),
                     ),
@@ -8252,20 +8371,20 @@ class PdfReportService {
                     padding: const pw.EdgeInsets.only(bottom: 1.0),
                     child: pw.Text(
                       visit?.pulse != null ? '${visit!.pulse}' : '',
-                      style: pw.TextStyle(fontSize: 8.2, color: primary),
+                      style: pw.TextStyle(fontSize: 8.4, color: primary),
                     ),
                   ),
-                  pw.Text(' bpm', style: pw.TextStyle(fontSize: 7.8, color: inkMuted)),
-                  pw.SizedBox(width: 9),
+                  pw.Text(' bpm', style: pw.TextStyle(fontSize: 7.6, color: inkMuted)),
+                  pw.SizedBox(width: 10),
                   pw.Text('SpO2: ', style: bold(size: fsSmall)),
                   pw.Container(
-                    width: 34,
-                    height: 15.5,
+                    width: 40,
+                    height: 17.5,
                     decoration: pw.BoxDecoration(
                       border: pw.Border(
                         bottom: pw.BorderSide(
                           color: lineRuleColor,
-                          width: 0.6,
+                          width: 0.65,
                         ),
                       ),
                     ),
@@ -8273,20 +8392,20 @@ class PdfReportService {
                     padding: const pw.EdgeInsets.only(bottom: 1.0),
                     child: pw.Text(
                       visit?.spo2 != null ? '${visit!.spo2}' : '',
-                      style: pw.TextStyle(fontSize: 8.2, color: primary),
+                      style: pw.TextStyle(fontSize: 8.4, color: primary),
                     ),
                   ),
-                  pw.Text(' %', style: pw.TextStyle(fontSize: 7.8, color: inkMuted)),
-                  pw.SizedBox(width: 9),
+                  pw.Text(' %', style: pw.TextStyle(fontSize: 7.6, color: inkMuted)),
+                  pw.SizedBox(width: 10),
                   pw.Text('blood glucose: ', style: bold(size: fsSmall)),
                   pw.Container(
-                    width: 40,
-                    height: 15.5,
+                    width: 46,
+                    height: 17.5,
                     decoration: pw.BoxDecoration(
                       border: pw.Border(
                         bottom: pw.BorderSide(
                           color: lineRuleColor,
-                          width: 0.6,
+                          width: 0.65,
                         ),
                       ),
                     ),
@@ -8294,49 +8413,66 @@ class PdfReportService {
                     padding: const pw.EdgeInsets.only(bottom: 1.0),
                     child: pw.Text(
                       visit?.glucose != null ? '${visit!.glucose}' : '',
-                      style: pw.TextStyle(fontSize: 8.2, color: primary),
+                      style: pw.TextStyle(fontSize: 8.4, color: primary),
                     ),
                   ),
-                  pw.Text(' mg/dL', style: pw.TextStyle(fontSize: 7.8, color: inkMuted)),
+                  pw.Text(' mg/dL', style: pw.TextStyle(fontSize: 7.6, color: inkMuted)),
                 ],
               ),
               pw.SizedBox(height: 3.5),
               // Row 3: ECG Examination
               pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
-                  pw.Text('ECG: ', style: bold(size: fsSmall)),
-                  cb(
-                    'Normal Sinus',
-                    isEcgNormal,
-                    bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 1.5),
+                    child: pw.Text('ECG: ', style: bold(size: fsSmall)),
                   ),
-                  cb(
-                    'Abnormal',
-                    isEcgAbnormal,
-                    bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 1.0),
+                    child: cb(
+                      'Normal Sinus',
+                      isEcgNormal,
+                      bottom: 0,
+                      rightSpacing: 12.0,
+                      boxSize: 11.4,
+                      fontSize: 8.2,
+                    ),
                   ),
-                  cb(
-                    'Not Done',
-                    isEcgNotDone,
-                    bottom: 0,
-                    boxSize: 10.5,
-                    fontSize: 8.4,
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 1.0),
+                    child: cb(
+                      'Abnormal',
+                      isEcgAbnormal,
+                      bottom: 0,
+                      rightSpacing: 12.0,
+                      boxSize: 11.4,
+                      fontSize: 8.2,
+                    ),
                   ),
-                  pw.SizedBox(width: 8),
-                  pw.Text('ECG Notes: ', style: bold(size: fsSmall)),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 1.0),
+                    child: cb(
+                      'Not Done',
+                      isEcgNotDone,
+                      bottom: 0,
+                      rightSpacing: 10.0,
+                      boxSize: 11.4,
+                      fontSize: 8.2,
+                    ),
+                  ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 1.5),
+                    child: pw.Text('ECG Notes: ', style: bold(size: fsSmall)),
+                  ),
                   pw.Expanded(
                     child: pw.Container(
-                      height: 15.5,
+                      height: 17.0,
                       decoration: pw.BoxDecoration(
                         border: pw.Border(
                           bottom: pw.BorderSide(
                             color: lineRuleColor,
-                            width: 0.6,
+                            width: 0.65,
                           ),
                         ),
                       ),
@@ -8354,7 +8490,29 @@ class PdfReportService {
             ],
           );
 
-          // ── STATION 4: CONFIRMED DIAGNOSES ──
+          // ── STATION 4: CONFIRMED DIAGNOSES (3 Balanced Columns × 7 Rows with Vertical Dividers) ──
+          pw.Widget buildDiagCol(List<String> items) {
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: List.generate(items.length, (idx) {
+                final d = items[idx];
+                final isChecked =
+                    visit?.diagnoses.any(
+                      (diag) => diag.toLowerCase().contains(d.toLowerCase()),
+                    ) ??
+                    false;
+                return cb(
+                  d,
+                  isChecked,
+                  bottom: idx == items.length - 1 ? 0.0 : 2.8,
+                  rightSpacing: 2.0,
+                  fontSize: 8.1,
+                  boxSize: 11.0,
+                );
+              }),
+            );
+          }
+
           final station4 = pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
@@ -8367,31 +8525,31 @@ class PdfReportService {
                   buildDateBsBoxes(
                     visit?.conclusionDate ?? visit?.visitDate ?? intakeDate,
                     hasData: hasPatient,
-                    boxSize: 10.0,
-                    boxHeight: 13.5,
+                    boxSize: 12.6,
+                    boxHeight: 15.5,
                     fontSize: 8.0,
                   ),
-                  pw.SizedBox(width: 10),
+                  pw.SizedBox(width: 8),
                   pw.Text('highest POP stage: ', style: bold(size: fsSmall)),
                   ...[0, 1, 2, 3, 4].map(
                     (s) => cb(
                       'stage $s',
                       visit?.highestPopStage == s,
                       bottom: 0,
-                      rightSpacing: 8.0,
-                      boxSize: 10.5,
-                      fontSize: 8.4,
+                      rightSpacing: s == 4 ? 0.0 : 8.5,
+                      boxSize: 11.0,
+                      fontSize: 8.0,
                     ),
                   ),
                 ],
               ),
               pw.SizedBox(height: 3.0),
-              // 4-Column Diagnosis Grid with all 21 diagnoses matching physical Yellow Form
+              // 3-Column Diagnosis Grid (21 diagnoses = 7 rows × 3 cols) with crisp vertical column dividers
               pw.Container(
                 width: double.infinity,
                 padding: const pw.EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 5,
+                  horizontal: 8,
+                  vertical: 4.5,
                 ),
                 decoration: pw.BoxDecoration(
                   border: pw.Border.all(
@@ -8405,129 +8563,56 @@ class PdfReportService {
                 child: pw.Row(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
-                    // Col 1 (6 diagnoses)
+                    // Col 1 (7 diagnoses)
                     pw.Expanded(
-                      flex: 24,
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children:
-                            [
-                              'atrophy vagina',
-                              'bacterial vaginosis',
-                              'candid infection',
-                              'trichomonas',
-                              'PID',
-                              'cervicitis',
-                            ].map((d) {
-                              final isChecked =
-                                  visit?.diagnoses.any(
-                                    (diag) => diag.toLowerCase().contains(
-                                      d.toLowerCase(),
-                                    ),
-                                  ) ??
-                                  false;
-                              return cb(
-                                d,
-                                isChecked,
-                                bottom: 2.2,
-                                fontSize: 8.2,
-                                boxSize: 10.0,
-                              );
-                            }).toList(),
-                      ),
+                      flex: 32,
+                      child: buildDiagCol(const [
+                        'atrophy vagina',
+                        'bacterial vaginosis',
+                        'candid infection',
+                        'trichomonas',
+                        'PID',
+                        'cervicitis',
+                        'cervical polyp',
+                      ]),
                     ),
-                    pw.SizedBox(width: 4),
-                    // Col 2 (6 diagnoses)
-                    pw.Expanded(
-                      flex: 24,
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children:
-                            [
-                              'cervical polyp',
-                              'cervical carcinoma',
-                              'condylomata',
-                              'fistula',
-                              'infertility',
-                              'myoma',
-                            ].map((d) {
-                              final isChecked =
-                                  visit?.diagnoses.any(
-                                    (diag) => diag.toLowerCase().contains(
-                                      d.toLowerCase(),
-                                    ),
-                                  ) ??
-                                  false;
-                              return cb(
-                                d,
-                                isChecked,
-                                bottom: 2.2,
-                                fontSize: 8.2,
-                                boxSize: 10.0,
-                              );
-                            }).toList(),
-                      ),
+                    pw.Container(
+                      width: 0.6,
+                      height: 92,
+                      margin: const pw.EdgeInsets.symmetric(horizontal: 6),
+                      color: gray,
                     ),
-                    pw.SizedBox(width: 4),
-                    // Col 3 (5 diagnoses — wider flex for long floor muscle labels)
+                    // Col 2 (7 diagnoses)
                     pw.Expanded(
-                      flex: 30,
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children:
-                            [
-                              'cystitis',
-                              'stress incontinence',
-                              'urge incontinence',
-                              'weak pelvic floor muscle',
-                              'hypertonic pelvic floor muscle',
-                            ].map((d) {
-                              final isChecked =
-                                  visit?.diagnoses.any(
-                                    (diag) => diag.toLowerCase().contains(
-                                      d.toLowerCase(),
-                                    ),
-                                  ) ??
-                                  false;
-                              return cb(
-                                d,
-                                isChecked,
-                                bottom: 2.2,
-                                fontSize: 8.2,
-                                boxSize: 10.0,
-                              );
-                            }).toList(),
-                      ),
+                      flex: 32,
+                      child: buildDiagCol(const [
+                        'cervical carcinoma',
+                        'condylomata',
+                        'fistula',
+                        'infertility',
+                        'myoma',
+                        'cystitis',
+                        'lichen sclerosis',
+                      ]),
                     ),
-                    pw.SizedBox(width: 4),
-                    // Col 4 (4 diagnoses)
+                    pw.Container(
+                      width: 0.6,
+                      height: 92,
+                      margin: const pw.EdgeInsets.symmetric(horizontal: 6),
+                      color: gray,
+                    ),
+                    // Col 3 (7 diagnoses — wider flex for pelvic floor muscle labels)
                     pw.Expanded(
-                      flex: 22,
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children:
-                            [
-                              'lichen sclerosis',
-                              'ovarian tumor',
-                              'menstrual disorder',
-                              'pregnancy',
-                            ].map((d) {
-                              final isChecked =
-                                  visit?.diagnoses.any(
-                                    (diag) => diag.toLowerCase().contains(
-                                      d.toLowerCase(),
-                                    ),
-                                  ) ??
-                                  false;
-                              return cb(
-                                d,
-                                isChecked,
-                                bottom: 2.2,
-                                fontSize: 8.2,
-                                boxSize: 10.0,
-                              );
-                            }).toList(),
-                      ),
+                      flex: 36,
+                      child: buildDiagCol(const [
+                        'stress incontinence',
+                        'urge incontinence',
+                        'ovarian tumor',
+                        'menstrual disorder',
+                        'weak pelvic floor muscle',
+                        'hypertonic pelvic floor muscle',
+                        'pregnancy',
+                      ]),
                     ),
                   ],
                 ),
@@ -8539,12 +8624,12 @@ class PdfReportService {
                   pw.Text('Other: ', style: bold(size: fsSmall)),
                   pw.Expanded(
                     child: pw.Container(
-                      height: 15.5,
+                      height: 17.0,
                       decoration: pw.BoxDecoration(
                         border: pw.Border(
                           bottom: pw.BorderSide(
                             color: lineRuleColor,
-                            width: 0.6,
+                            width: 0.65,
                           ),
                         ),
                       ),
@@ -8573,11 +8658,17 @@ class PdfReportService {
           );
 
           // ── STATION 5: TREATMENT & PRESCRIPTIONS ──
+          final pessarySizeClean = ClinicalConstants.formatPessarySize(
+            visit?.pessarySize,
+            includeUnit: false,
+            fallback: '',
+          );
+
           final station5 = pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               secHdr('STATION 5: TREATMENT & PRESCRIPTIONS / उपचार तथा औषधि'),
-              // Row 1: Treatment Date + Pessary options
+              // Row 1: Treatment Date + Pessary options + dedicated 2-digit comb slots for pessary size
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
@@ -8585,8 +8676,8 @@ class PdfReportService {
                   buildDateBsBoxes(
                     visit?.treatmentDate ?? visit?.visitDate ?? intakeDate,
                     hasData: hasPatient,
-                    boxSize: 10.0,
-                    boxHeight: 13.5,
+                    boxSize: 12.8,
+                    boxHeight: 15.5,
                     fontSize: 8.0,
                   ),
                   pw.SizedBox(width: 8),
@@ -8595,8 +8686,9 @@ class PdfReportService {
                     'ring',
                     (visit?.pessaryType ?? '').toLowerCase() == 'ring',
                     bottom: 0,
-                    fontSize: 8.2,
-                    boxSize: 10.2,
+                    rightSpacing: 9.0,
+                    fontSize: 8.0,
+                    boxSize: 11.2,
                   ),
                   cb(
                     'ring with support',
@@ -8604,45 +8696,31 @@ class PdfReportService {
                       'support',
                     ),
                     bottom: 0,
-                    fontSize: 8.2,
-                    boxSize: 10.2,
+                    rightSpacing: 9.0,
+                    fontSize: 8.0,
+                    boxSize: 11.2,
                   ),
                   cb(
                     'ring with knob',
                     (visit?.pessaryType ?? '').toLowerCase().contains('knob'),
                     bottom: 0,
-                    fontSize: 8.2,
-                    boxSize: 10.2,
+                    rightSpacing: 8.0,
+                    fontSize: 8.0,
+                    boxSize: 11.2,
                   ),
-                  pw.SizedBox(width: 2),
                   pw.Text('size: ', style: bold(size: fsSmall)),
-                  pw.Container(
-                    width: 30,
-                    height: 15.0,
-                    decoration: pw.BoxDecoration(
-                      border: pw.Border(
-                        bottom: pw.BorderSide(
-                          color: lineRuleColor,
-                          width: 0.6,
-                        ),
-                      ),
-                    ),
-                    alignment: pw.Alignment.bottomCenter,
-                    padding: const pw.EdgeInsets.only(bottom: 1.0),
-                    child: pw.Text(
-                      ClinicalConstants.formatPessarySize(
-                        visit?.pessarySize,
-                        includeUnit: false,
-                        fallback: '',
-                      ),
-                      style: pw.TextStyle(fontSize: 8.2, color: primary),
-                    ),
+                  buildCharBoxes(
+                    pessarySizeClean,
+                    minBoxes: 2,
+                    maxBoxes: 2,
+                    boxSize: 13.5,
+                    boxHeight: 15.5,
                   ),
                   pw.Text(' mm', style: normal(size: fsSmall)),
                 ],
               ),
-              pw.SizedBox(height: 3.0),
-              // Row 2: Dedicated row for spec counseling
+              pw.SizedBox(height: 4.2),
+              // Row 2: Dedicated row for spec counseling (generous 4.2 pt vertical separation)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
@@ -8662,8 +8740,9 @@ class PdfReportService {
                               ) ??
                               false,
                           bottom: 0,
-                          fontSize: 8.2,
-                          boxSize: 10.0,
+                          rightSpacing: 11.0,
+                          fontSize: 8.0,
+                          boxSize: 11.2,
                         ),
                         cb(
                           'POP',
@@ -8674,8 +8753,9 @@ class PdfReportService {
                               ) ??
                               false,
                           bottom: 0,
-                          fontSize: 8.2,
-                          boxSize: 10.0,
+                          rightSpacing: 11.0,
+                          fontSize: 8.0,
+                          boxSize: 11.2,
                         ),
                         cb(
                           'stress incontinence',
@@ -8684,8 +8764,9 @@ class PdfReportService {
                               ) ??
                               false,
                           bottom: 0,
-                          fontSize: 8.2,
-                          boxSize: 10.0,
+                          rightSpacing: 11.0,
+                          fontSize: 8.0,
+                          boxSize: 11.2,
                         ),
                         cb(
                           'urge incontinence',
@@ -8694,8 +8775,9 @@ class PdfReportService {
                               ) ??
                               false,
                           bottom: 0,
-                          fontSize: 8.2,
-                          boxSize: 10.0,
+                          rightSpacing: 11.0,
+                          fontSize: 8.0,
+                          boxSize: 11.2,
                         ),
                         cb(
                           'abdominal pain',
@@ -8704,15 +8786,16 @@ class PdfReportService {
                               ) ??
                               false,
                           bottom: 0,
-                          fontSize: 8.2,
-                          boxSize: 10.0,
+                          rightSpacing: 0.0,
+                          fontSize: 8.0,
+                          boxSize: 11.2,
                         ),
                       ],
                     ),
                   ),
                 ],
               ),
-              pw.SizedBox(height: 3.0),
+              pw.SizedBox(height: 4.2),
               // Row 3: Referral Surgery
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
@@ -8724,8 +8807,9 @@ class PdfReportService {
                       'scheer',
                     ),
                     bottom: 0,
-                    fontSize: 8.2,
-                    boxSize: 10.2,
+                    rightSpacing: 16.0,
+                    fontSize: 8.1,
+                    boxSize: 11.4,
                   ),
                   cb(
                     'Model Hospital',
@@ -8733,8 +8817,9 @@ class PdfReportService {
                       'model',
                     ),
                     bottom: 0,
-                    fontSize: 8.2,
-                    boxSize: 10.2,
+                    rightSpacing: 16.0,
+                    fontSize: 8.1,
+                    boxSize: 11.4,
                   ),
                   cb(
                     'loc government',
@@ -8745,16 +8830,17 @@ class PdfReportService {
                           'local',
                         ),
                     bottom: 0,
-                    fontSize: 8.2,
-                    boxSize: 10.2,
+                    rightSpacing: 0.0,
+                    fontSize: 8.1,
+                    boxSize: 11.4,
                   ),
                 ],
               ),
-              pw.SizedBox(height: 3.5),
-              // 2-Column Medication Grid (All 10 formulary medications)
+              pw.SizedBox(height: 4.0),
+              // 2-Column Medication Grid (All 10 formulary medications with center column divider)
               pw.Container(
                 width: double.infinity,
-                padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
+                padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
                 decoration: pw.BoxDecoration(
                   border: pw.Border.all(
                     color: PdfColor.fromHex('94A3B8'),
@@ -8770,69 +8856,80 @@ class PdfReportService {
                     pw.Expanded(
                       child: pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: ClinicalConstants.defaultMedications
-                            .take(5)
-                            .map((m) {
-                              final isChecked =
-                                  visit?.medications.any(
-                                    (med) => med.toLowerCase().contains(
-                                      m.toLowerCase().split(' ').first,
-                                    ),
-                                  ) ??
-                                  false;
-                              return cb(
-                                m,
-                                isChecked,
-                                bottom: 4.5,
-                                fontSize: 8.4,
-                                boxSize: 10.5,
-                              );
-                            })
-                            .toList(),
+                        children: () {
+                          final leftMeds = ClinicalConstants.defaultMedications
+                              .take(5)
+                              .toList();
+                          return List.generate(leftMeds.length, (idx) {
+                            final m = leftMeds[idx];
+                            final isChecked =
+                                visit?.medications.any(
+                                  (med) => med.toLowerCase().contains(
+                                    m.toLowerCase().split(' ').first,
+                                  ),
+                                ) ??
+                                false;
+                            return cb(
+                              m,
+                              isChecked,
+                              bottom: idx == leftMeds.length - 1 ? 0.0 : 3.0,
+                              fontSize: 8.2,
+                              boxSize: 11.0,
+                            );
+                          });
+                        }(),
                       ),
                     ),
-                    pw.SizedBox(width: 12),
+                    pw.Container(
+                      width: 0.6,
+                      height: 64,
+                      margin: const pw.EdgeInsets.symmetric(horizontal: 10),
+                      color: gray,
+                    ),
                     pw.Expanded(
                       child: pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: ClinicalConstants.defaultMedications
-                            .skip(5)
-                            .take(5)
-                            .map((m) {
-                              final isChecked =
-                                  visit?.medications.any(
-                                    (med) => med.toLowerCase().contains(
-                                      m.toLowerCase().split(' ').first,
-                                    ),
-                                  ) ??
-                                  false;
-                              return cb(
-                                m,
-                                isChecked,
-                                bottom: 4.5,
-                                fontSize: 8.4,
-                                boxSize: 10.5,
-                              );
-                            })
-                            .toList(),
+                        children: () {
+                          final rightMeds = ClinicalConstants.defaultMedications
+                              .skip(5)
+                              .take(5)
+                              .toList();
+                          return List.generate(rightMeds.length, (idx) {
+                            final m = rightMeds[idx];
+                            final isChecked =
+                                visit?.medications.any(
+                                  (med) => med.toLowerCase().contains(
+                                    m.toLowerCase().split(' ').first,
+                                  ),
+                                ) ??
+                                false;
+                            return cb(
+                              m,
+                              isChecked,
+                              bottom: idx == rightMeds.length - 1 ? 0.0 : 3.0,
+                              fontSize: 8.2,
+                              boxSize: 11.0,
+                            );
+                          });
+                        }(),
                       ),
                     ),
                   ],
                 ),
               ),
-              pw.SizedBox(height: 3.0),
+              pw.SizedBox(height: 2.5),
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
                   pw.Text('other medication: ', style: bold(size: fsSmall)),
                   pw.Expanded(
                     child: pw.Container(
-                      height: 15.5,
+                      height: 16.5,
                       decoration: pw.BoxDecoration(
                         border: pw.Border(
                           bottom: pw.BorderSide(
                             color: lineRuleColor,
-                            width: 0.6,
+                            width: 0.65,
                           ),
                         ),
                       ),
@@ -8848,6 +8945,21 @@ class PdfReportService {
               ),
             ],
           );
+
+          final bool hasNurseChecklist = showNurse &&
+              !blankNurseLines &&
+              (allNursesChecklist ||
+                  (effectiveNurses.length > 1 &&
+                      nurse == null &&
+                      (visit == null || visit.attendingNurseNames.length > 1)));
+          final bool hasDoctorChecklist = showDoctor &&
+              !blankDoctorLines &&
+              (allDoctorsChecklist ||
+                  (effectiveDoctors.length > 1 &&
+                      doctor == null &&
+                      (visit == null || visit.attendingDoctorNames.length > 1)));
+          final bool hasClinicianChecklist =
+              hasNurseChecklist || hasDoctorChecklist;
 
           // ── STATION 6: DISCHARGE & CONTINUITY OF CARE ──
           final followUpDest = visit?.followUpDestination;
@@ -8871,13 +8983,13 @@ class PdfReportService {
                   buildDateBsBoxes(
                     visit?.outtakeDate ?? visit?.visitDate ?? intakeDate,
                     hasData: hasPatient,
-                    boxSize: 10.0,
-                    boxHeight: 13.5,
+                    boxSize: 12.8,
+                    boxHeight: 15.5,
                     fontSize: 8.0,
                   ),
                 ],
               ),
-              pw.SizedBox(height: 4.0),
+              pw.SizedBox(height: 3.5),
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
@@ -8888,15 +9000,15 @@ class PdfReportService {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text('follow up: ', style: bold(size: fsSmall)),
-                        pw.SizedBox(height: 4),
+                        pw.SizedBox(height: 3.5),
                         cb(
                           'Health Post (स्वास्थ्य चौकी)',
                           (followUpDest ?? '').toLowerCase().contains(
                             'health post',
                           ),
-                          bottom: 5.5,
-                          fontSize: 8.4,
-                          boxSize: 10.8,
+                          bottom: 4.5,
+                          fontSize: 8.2,
+                          boxSize: 11.2,
                         ),
                         cb(
                           'GynaeSupport Nurse (गाइने नर्स)',
@@ -8906,9 +9018,9 @@ class PdfReportService {
                               (followUpDest ?? '').toLowerCase().contains(
                                 'nurse',
                               ),
-                          bottom: 5.5,
-                          fontSize: 8.4,
-                          boxSize: 10.8,
+                          bottom: 4.5,
+                          fontSize: 8.2,
+                          boxSize: 11.2,
                         ),
                         pw.Row(
                           crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -8917,17 +9029,18 @@ class PdfReportService {
                               'Hospital: ',
                               isHospitalFollowUp,
                               bottom: 0,
-                              fontSize: 8.4,
-                              boxSize: 10.8,
+                              rightSpacing: 4.0,
+                              fontSize: 8.2,
+                              boxSize: 11.2,
                             ),
                             pw.Expanded(
                               child: pw.Container(
-                                height: 15.5,
+                                height: 17.0,
                                 decoration: pw.BoxDecoration(
                                   border: pw.Border(
                                     bottom: pw.BorderSide(
                                       color: lineRuleColor,
-                                      width: 0.6,
+                                      width: 0.65,
                                     ),
                                   ),
                                 ),
@@ -8946,13 +9059,13 @@ class PdfReportService {
                             ),
                           ],
                         ),
-                        pw.SizedBox(height: 5.0),
+                        pw.SizedBox(height: 4.5),
                         cb(
                           'no follow up needed',
                           visit?.followUpNeeded == false,
                           bottom: 0,
-                          fontSize: 8.4,
-                          boxSize: 10.8,
+                          fontSize: 8.2,
+                          boxSize: 11.2,
                         ),
                       ],
                     ),
@@ -8967,10 +9080,10 @@ class PdfReportService {
                           ? visit!.outtakeNotes!.trim()
                           : (visit?.followUpNotes?.trim() ?? '');
                       return pw.Container(
-                        height: 88,
+                        height: hasClinicianChecklist ? 56 : 68,
                         padding: const pw.EdgeInsets.symmetric(
                           horizontal: 6.0,
-                          vertical: 4.5,
+                          vertical: 4.0,
                         ),
                         decoration: pw.BoxDecoration(
                           border: pw.Border.all(
@@ -8986,24 +9099,24 @@ class PdfReportService {
                           children: [
                             pw.Text(
                               'Clinical Notes / Outtake Remarks:',
-                              style: bold(size: 8.2),
+                              style: bold(size: 8.0),
                             ),
-                            pw.SizedBox(height: 3),
+                            pw.SizedBox(height: 2.5),
                             pw.Expanded(
                               child: notesStr.isNotEmpty
                                   ? pw.Text(
                                       notesStr,
                                       style: pw.TextStyle(
-                                        fontSize: 8.2,
+                                        fontSize: 8.0,
                                         color: primary,
                                       ),
-                                      maxLines: 5,
+                                      maxLines: 4,
                                     )
                                   : pw.Column(
                                       mainAxisAlignment:
                                           pw.MainAxisAlignment.spaceEvenly,
                                       children: List.generate(
-                                        4,
+                                        3,
                                         (_) => pw.Container(
                                           height: 0.55,
                                           color: PdfColor.fromHex('CBD5E1'),
@@ -9021,36 +9134,39 @@ class PdfReportService {
             ],
           );
 
-          // ── Signatures Block (Outreach Team Signatures) ──
+          // ── Signatures Block (Outreach Team Signatures — Left-Aligned Checklists, Zero Page Shrink) ──
+          final double sigGap = hasClinicianChecklist ? 7.0 : 15.0;
+          final bool compactDocList = effectiveDoctors.length > 3;
+          final bool compactNurseList = effectiveNurses.length > 3;
           final signaturesBlock = pw.Padding(
-            padding: const pw.EdgeInsets.only(top: 6.0, bottom: 0.0),
+            padding: const pw.EdgeInsets.only(top: 2.0, bottom: 0.0),
             child: pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 // 1. Data Entry Operator
                 pw.SizedBox(
-                  width: 145,
+                  width: hasClinicianChecklist ? 108 : 138,
                   child: pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      pw.SizedBox(height: 22.0), // Clear pen signing zone
+                      pw.SizedBox(height: sigGap),
                       pw.Container(
-                        width: 120,
+                        width: hasClinicianChecklist ? 98 : 118,
                         height: 0.8,
                         color: PdfColor.fromHex('1E293B'),
                       ),
-                      pw.SizedBox(height: 3.5),
+                      pw.SizedBox(height: 3.0),
                       pw.Text(
                         'Data Entry Operator',
-                        style: bold(size: 8.4),
+                        style: bold(size: 8.2),
                       ),
                       pw.SizedBox(height: 1.5),
                       if (hasPatient)
                         pw.Text(
                           'Name & Date: ${dateFormatter.format(intakeDate)}',
                           style: pw.TextStyle(
-                            fontSize: 7.8,
+                            fontSize: 7.6,
                             color: inkMuted,
                           ),
                         )
@@ -9061,7 +9177,7 @@ class PdfReportService {
                             pw.Text(
                               'Name & Date: ',
                               style: pw.TextStyle(
-                                fontSize: 7.8,
+                                fontSize: 7.6,
                                 color: inkMuted,
                               ),
                             ),
@@ -9084,36 +9200,38 @@ class PdfReportService {
                   ),
                 ),
                 if (showNurse) ...[
-                  pw.SizedBox(width: 10),
-                  // 2. Attending Nurse
-                  pw.SizedBox(
-                    width: 195,
+                  pw.SizedBox(width: 8),
+                  // 2. Attending Nurse (left-aligned checklist so boxes align vertically)
+                  pw.Expanded(
+                    flex: 48,
                     child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.center,
+                      crossAxisAlignment: hasNurseChecklist
+                          ? pw.CrossAxisAlignment.start
+                          : pw.CrossAxisAlignment.center,
                       children: [
-                        pw.SizedBox(height: 22.0), // Clear pen signing zone
+                        pw.SizedBox(height: sigGap),
                         pw.Container(
-                          width: 130,
+                          width: 125,
                           height: 0.8,
                           color: PdfColor.fromHex('1E293B'),
                         ),
-                        pw.SizedBox(height: 3.5),
+                        pw.SizedBox(height: 3.0),
                         if (blankNurseLines) ...[
-                          pw.Text('Attending Nurse', style: bold(size: 8.4)),
+                          pw.Text('Attending Nurse', style: bold(size: 8.2)),
                           pw.Text(
                             'Signature & NNC No.',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
-                        ] else if (allNursesChecklist || (effectiveNurses.length > 1 && nurse == null && (visit == null || visit.attendingNurseNames.length > 1))) ...[
-                          pw.Text('Attending Nurse (Tick on Paper):', style: bold(size: 8.0)),
+                        ] else if (hasNurseChecklist) ...[
+                          pw.Text('Attending Nurse (Tick on Paper):', style: bold(size: 7.6)),
                           pw.SizedBox(height: 2.0),
                           pw.Wrap(
-                            alignment: pw.WrapAlignment.center,
+                            alignment: pw.WrapAlignment.start,
                             spacing: 4,
-                            runSpacing: 2,
+                            runSpacing: 2.5,
                             children: effectiveNurses.map((n) {
                               final label = n.hasRegistration
                                   ? '${n.displayName} (${n.registrationNumber})'
@@ -9125,48 +9243,55 @@ class PdfReportService {
                                     return vLow.isNotEmpty &&
                                         (vLow.contains(nLow) || nLow.contains(vLow));
                                   });
-                              return cb(label, isNurseSelected, bottom: 0, boxSize: 9.8, fontSize: 7.8);
+                              return cb(
+                                label,
+                                isNurseSelected,
+                                bottom: 0,
+                                rightSpacing: 4.0,
+                                boxSize: compactNurseList ? 9.8 : 10.4,
+                                fontSize: compactNurseList ? 7.0 : 7.4,
+                              );
                             }).toList(),
                           ),
                         ] else if (nurse != null) ...[
-                          pw.Text(sanitizeText(nurse.displayName), style: bold(size: 8.4)),
+                          pw.Text(sanitizeText(nurse.displayName), style: bold(size: 8.2)),
                           pw.Text(
                             nurse.hasRegistration
                                 ? 'NNC No: ${nurse.registrationNumber}'
                                 : 'Attending Nurse Signature',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
                         ] else if (visit != null &&
                             visit.primaryNurseName != null &&
                             visit.primaryNurseName!.isNotEmpty) ...[
-                          pw.Text(sanitizeText(visit.primaryNurseName!), style: bold(size: 8.4)),
+                          pw.Text(sanitizeText(visit.primaryNurseName!), style: bold(size: 8.2)),
                           pw.Text(
                             'Attending Nurse Signature',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
                         ] else if (effectiveNurses.isNotEmpty) ...[
-                          pw.Text(sanitizeText(effectiveNurses.first.displayName), style: bold(size: 8.4)),
+                          pw.Text(sanitizeText(effectiveNurses.first.displayName), style: bold(size: 8.2)),
                           pw.Text(
                             effectiveNurses.first.hasRegistration
                                 ? 'NNC No: ${effectiveNurses.first.registrationNumber}'
                                 : 'Attending Nurse Signature',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
                         ] else ...[
-                          pw.Text('Attending Nurse', style: bold(size: 8.4)),
+                          pw.Text('Attending Nurse', style: bold(size: 8.2)),
                           pw.Text(
                             'Signature & NNC No.',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
@@ -9176,36 +9301,38 @@ class PdfReportService {
                   ),
                 ],
                 if (showDoctor) ...[
-                  pw.SizedBox(width: 10),
-                  // 3. Examining Doctor
-                  pw.SizedBox(
-                    width: 199,
+                  pw.SizedBox(width: 8),
+                  // 3. Examining Doctor (left-aligned checklist eliminates ragged right alignment)
+                  pw.Expanded(
+                    flex: 52,
                     child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
+                      crossAxisAlignment: hasDoctorChecklist
+                          ? pw.CrossAxisAlignment.start
+                          : pw.CrossAxisAlignment.end,
                       children: [
-                        pw.SizedBox(height: 22.0), // Clear pen signing zone
+                        pw.SizedBox(height: sigGap),
                         pw.Container(
-                          width: 130,
+                          width: 125,
                           height: 0.8,
                           color: PdfColor.fromHex('1E293B'),
                         ),
-                        pw.SizedBox(height: 3.5),
+                        pw.SizedBox(height: 3.0),
                         if (blankDoctorLines) ...[
-                          pw.Text('Examining Doctor', style: bold(size: 8.4)),
+                          pw.Text('Examining Doctor', style: bold(size: 8.2)),
                           pw.Text(
                             'Signature & NMC No.',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
-                        ] else if (allDoctorsChecklist || (effectiveDoctors.length > 1 && doctor == null && (visit == null || visit.attendingDoctorNames.length > 1))) ...[
-                          pw.Text('Examining Doctor (Tick on Paper):', style: bold(size: 8.0)),
+                        ] else if (hasDoctorChecklist) ...[
+                          pw.Text('Examining Doctor (Tick on Paper):', style: bold(size: 7.6)),
                           pw.SizedBox(height: 2.0),
                           pw.Wrap(
-                            alignment: pw.WrapAlignment.end,
+                            alignment: pw.WrapAlignment.start,
                             spacing: 4,
-                            runSpacing: 2,
+                            runSpacing: 2.5,
                             children: effectiveDoctors.map((p) {
                               final label = p.hasNmc ? '${p.displayName} (${p.nmcNumber})' : p.displayName;
                               final isDocSelected = visit != null &&
@@ -9218,17 +9345,24 @@ class PdfReportService {
                                     return vLow.isNotEmpty &&
                                         (vLow.contains(pLow) || pLow.contains(vLow));
                                   });
-                              return cb(label, isDocSelected, bottom: 0, boxSize: 9.8, fontSize: 7.8);
+                              return cb(
+                                label,
+                                isDocSelected,
+                                bottom: 0,
+                                rightSpacing: 4.0,
+                                boxSize: compactDocList ? 9.8 : 10.4,
+                                fontSize: compactDocList ? 7.0 : 7.4,
+                              );
                             }).toList(),
                           ),
                         ] else if (doctor != null) ...[
-                          pw.Text(sanitizeText(doctor.displayName), style: bold(size: 8.4)),
+                          pw.Text(sanitizeText(doctor.displayName), style: bold(size: 8.2)),
                           pw.Text(
                             doctor.hasNmc
                                 ? 'NMC No: ${doctor.nmcNumber}'
                                 : 'Examining Doctor Signature',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
@@ -9240,13 +9374,13 @@ class PdfReportService {
                             return pw.Column(
                               crossAxisAlignment: pw.CrossAxisAlignment.end,
                               children: [
-                                pw.Text(sanitizeText(doc.displayName), style: bold(size: 8.4)),
+                                pw.Text(sanitizeText(doc.displayName), style: bold(size: 8.2)),
                                 pw.Text(
                                   doc.hasNmc
                                       ? 'NMC No: ${doc.nmcNumber}'
                                       : 'Examining Doctor Signature',
                                   style: pw.TextStyle(
-                                    fontSize: 7.8,
+                                    fontSize: 7.6,
                                     color: inkMuted,
                                   ),
                                 ),
@@ -9254,22 +9388,22 @@ class PdfReportService {
                             );
                           }(),
                         ] else if (effectiveDoctors.isNotEmpty) ...[
-                          pw.Text(sanitizeText(effectiveDoctors.first.displayName), style: bold(size: 8.4)),
+                          pw.Text(sanitizeText(effectiveDoctors.first.displayName), style: bold(size: 8.2)),
                           pw.Text(
                             effectiveDoctors.first.hasNmc
                                 ? 'NMC No: ${effectiveDoctors.first.nmcNumber}'
                                 : 'Examining Doctor Signature',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
                         ] else ...[
-                          pw.Text('Examining Doctor', style: bold(size: 8.4)),
+                          pw.Text('Examining Doctor', style: bold(size: 8.2)),
                           pw.Text(
                             'Signature & NMC No.',
                             style: pw.TextStyle(
-                              fontSize: 7.8,
+                              fontSize: 7.6,
                               color: inkMuted,
                             ),
                           ),
@@ -9282,15 +9416,11 @@ class PdfReportService {
             ),
           );
 
-          // Return full page layout with FittedBox ensuring strictly 1 physical page
-          return pw.FittedBox(
-            fit: pw.BoxFit.scaleDown,
-            alignment: pw.Alignment.topCenter,
-            child: pw.SizedBox(
-              width: 559,
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
+          // Return full page layout framed by 4 corner L-brackets (zero shrink target)
+          return wrapWithCornerMarks(
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
                   // Page 2 Top Token Strip (no logo/heading/subtitle; keep Token + P2 alignment)
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.end,
@@ -9441,10 +9571,10 @@ class PdfReportService {
                               minBoxes: dynamicTokenTotalBoxes,
                               maxBoxes: dynamicTokenTotalBoxes,
                               boxSize: dynamicTokenBoxSize,
-                              boxHeight: 15.5,
+                              boxHeight: 17.0,
                               boxMargin: dynamicTokenBoxMargin,
                             ),
-                            pw.SizedBox(width: 3),
+                            pw.SizedBox(width: 4),
                             pw.Container(
                               padding: const pw.EdgeInsets.symmetric(
                                 horizontal: 4,
@@ -9469,21 +9599,20 @@ class PdfReportService {
                         ),
                     ],
                   ),
-                  pw.SizedBox(height: 6.5),
+                  pw.SizedBox(height: 2.5),
                   station2,
-                  pw.SizedBox(height: 7.0),
+                  pw.SizedBox(height: 3.0),
                   station3,
-                  pw.SizedBox(height: 7.0),
+                  pw.SizedBox(height: 3.0),
                   station4,
-                  pw.SizedBox(height: 7.0),
+                  pw.SizedBox(height: 3.0),
                   station5,
-                  pw.SizedBox(height: 7.0),
+                  pw.SizedBox(height: 3.0),
                   station6,
-                  pw.SizedBox(height: 7.0),
+                  pw.SizedBox(height: 3.0),
                   signaturesBlock,
                 ],
               ),
-            ),
           );
         },
       ),

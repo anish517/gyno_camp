@@ -1517,7 +1517,13 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                   spacing: 8,
                   runSpacing: 8,
                   children: ['normal', 'weak', 'hypertonic'].map((tone) {
-                    final isSelected = state.pelvicFloorTone?.toLowerCase().trim() == tone;
+                    final activeTones = (state.pelvicFloorTone ?? '')
+                        .toLowerCase()
+                        .split(RegExp(r'[,/;+&]+'))
+                        .map((s) => s.trim())
+                        .where((s) => s.isNotEmpty)
+                        .toSet();
+                    final isSelected = activeTones.contains(tone);
                     return ChoiceChip(
                       label: Text(NepaliLocalizationService.formatBilingualLabel(tone), style: const TextStyle(fontSize: 12)),
                       selected: isSelected,
@@ -1526,10 +1532,27 @@ class _ClinicalAssessmentViewState extends ConsumerState<ClinicalAssessmentView>
                         color: isSelected ? AppTheme.primaryTeal : const Color(0xFF334155),
                         fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                       ),
-                      onSelected: (sel) => vm.updateExam(
-                        pelvicFloorTone: sel ? tone : null,
-                        clearPelvicFloorTone: !sel,
-                      ),
+                      onSelected: (sel) {
+                        final next = Set<String>.from(activeTones);
+                        if (tone == 'normal') {
+                          next.clear();
+                          if (sel) next.add('normal');
+                        } else {
+                          next.remove('normal');
+                          if (sel) {
+                            next.add(tone);
+                          } else {
+                            next.remove(tone);
+                          }
+                        }
+                        final ordered = ['normal', 'weak', 'hypertonic']
+                            .where(next.contains)
+                            .join(', ');
+                        vm.updateExam(
+                          pelvicFloorTone: ordered.isEmpty ? null : ordered,
+                          clearPelvicFloorTone: ordered.isEmpty,
+                        );
+                      },
                     );
                   }).toList(),
                 ),

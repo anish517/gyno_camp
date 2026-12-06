@@ -193,35 +193,38 @@ class OcrFormService {
               }
             }
 
-            final rawNext = rawLayoutLines[r + 1];
-            final normNextFull = normalizeOcrText(rawNext).trim();
-            if (normNextFull.isEmpty || _isLabel(normNextFull) || isNoiseOrSeparator(normNextFull)) {
-              continue;
-            }
-
-            final beforeCurrent = rawLine.substring(0, rawIdx);
-            final lineAfterCurrent = rawLine.substring(rawIdx + label.length);
-            final hasPrevCol = headerStemRegex.hasMatch(beforeCurrent);
-            final nextHeaderCol = headerStemRegex.firstMatch(lineAfterCurrent);
-
-            if (hasPrevCol || nextHeaderCol != null) {
-              if (rawNext.length <= max(0, rawIdx - 4)) {
+            for (int offset = 1; offset <= 2 && r + offset < rawLayoutLines.length; offset++) {
+              final rawNext = rawLayoutLines[r + offset];
+              final normNextFull = normalizeOcrText(rawNext).trim();
+              if (normNextFull.isEmpty || _isLabel(normNextFull) || isNoiseOrSeparator(normNextFull)) {
+                if (_isLabel(normNextFull)) break;
                 continue;
               }
-              final colStart = max(0, rawIdx - 4).clamp(0, rawNext.length);
-              final colEnd = nextHeaderCol != null
-                  ? (rawIdx + label.length + nextHeaderCol.start - 1).clamp(colStart, rawNext.length)
-                  : rawNext.length;
-              final rawSlice = rawNext.substring(colStart, colEnd);
-              final normCol = normalizeOcrText(rawSlice).trim();
-              final colVal = normCol.split(RegExp(r'\s{3,}')).first.trim();
-              if (colVal.isNotEmpty && !isNoiseOrSeparator(colVal) && !_isLabel(colVal)) {
-                return colVal;
+
+              final beforeCurrent = rawLine.substring(0, rawIdx);
+              final lineAfterCurrent = rawLine.substring(rawIdx + label.length);
+              final hasPrevCol = headerStemRegex.hasMatch(beforeCurrent);
+              final nextHeaderCol = headerStemRegex.firstMatch(lineAfterCurrent);
+
+              if (hasPrevCol || nextHeaderCol != null) {
+                if (rawNext.length <= max(0, rawIdx - 4)) {
+                  continue;
+                }
+                final colStart = max(0, rawIdx - 4).clamp(0, rawNext.length);
+                final colEnd = nextHeaderCol != null
+                    ? (rawIdx + label.length + nextHeaderCol.start - 1).clamp(colStart, rawNext.length)
+                    : rawNext.length;
+                final rawSlice = rawNext.substring(colStart, colEnd);
+                final normCol = normalizeOcrText(rawSlice).trim();
+                final colVal = normCol.split(RegExp(r'\s{3,}')).first.trim();
+                if (colVal.isNotEmpty && !isNoiseOrSeparator(colVal) && !_isLabel(colVal)) {
+                  return colVal;
+                }
+                // Column box is blank on this offset line; try r+2 if r+1 was only checkboxes on the left!
+                continue;
+              } else {
+                return normNextFull;
               }
-              // Column box is blank on this multi-column row; do NOT return neighboring columns!
-              continue;
-            } else {
-              return normNextFull;
             }
           }
         }
@@ -2172,7 +2175,9 @@ class OcrFormService {
           medications.add('Ring Pessary');
         }
 
-        final s5Text = s5Lines.join('\n');
+        final s5Text = s5Lines
+            .join('\n')
+            .replaceAll(RegExp(r'(?<=\d)[ \t]+(?=\d)'), '');
         final sizeMatch = RegExp(r'(?:size|साइज|sz)[:\s]*(\d{2,3})', caseSensitive: false).firstMatch(s5Text);
         final mmMatch = RegExp(r'(\d{2,3})\s*(?:mm|मिमी)', caseSensitive: false).firstMatch(s5Text);
         if (sizeMatch != null) {

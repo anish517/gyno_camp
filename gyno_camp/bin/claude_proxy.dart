@@ -16,17 +16,19 @@ enum OcrProvider {
   claudeThenGemini,
 }
 
-/// Extracted JSON response paired with which upstream provider served it.
+/// Extracted JSON response paired with which upstream provider/model/mode served it.
 class OcrExtractionResult {
   final String text;
   final String provider;
   final String? model;
+  final String? mode;
   final bool usedFallback;
 
   const OcrExtractionResult({
     required this.text,
     required this.provider,
     this.model,
+    this.mode,
     this.usedFallback = false,
   });
 }
@@ -66,14 +68,16 @@ class OcrProviderRouter {
   }) async {
     switch (provider) {
       case OcrProvider.gemini:
-        final text = await gemini.extractText(
+        final gRes = await gemini.extractTextWithMeta(
           imageBase64: imageBase64,
           mimeType: mimeType,
           pageNumber: pageNumber,
         );
         return OcrExtractionResult(
-          text: text,
+          text: gRes.text,
           provider: 'gemini',
+          model: gRes.model,
+          mode: gRes.mode,
           usedFallback: false,
         );
 
@@ -88,14 +92,16 @@ class OcrProviderRouter {
         final fallbackProxy = geminiFallback ?? gemini;
         if (!claude.isConfigured) {
           print('! [ocr] ANTHROPIC_API_KEY not configured — using Gemini fallback');
-          final text = await fallbackProxy.extractText(
+          final gRes = await fallbackProxy.extractTextWithMeta(
             imageBase64: imageBase64,
             mimeType: mimeType,
             pageNumber: pageNumber,
           );
           return OcrExtractionResult(
-            text: text,
+            text: gRes.text,
             provider: 'gemini',
+            model: gRes.model,
+            mode: gRes.mode,
             usedFallback: true,
           );
         }
@@ -109,14 +115,16 @@ class OcrProviderRouter {
           // Propagate client input validation errors directly without wasting a Gemini call.
           if (e.code.startsWith('BAD_')) rethrow;
           print('! [ocr] Claude failed (${e.code}) — falling back to Gemini');
-          final text = await fallbackProxy.extractText(
+          final gRes = await fallbackProxy.extractTextWithMeta(
             imageBase64: imageBase64,
             mimeType: mimeType,
             pageNumber: pageNumber,
           );
           return OcrExtractionResult(
-            text: text,
+            text: gRes.text,
             provider: 'gemini',
+            model: gRes.model,
+            mode: gRes.mode,
             usedFallback: true,
           );
         }
@@ -150,6 +158,7 @@ class ClaudeProxy {
   final Duration requestTimeout;
   final Duration totalDeadline;
   final int maxTokens;
+  final int? thinkingBudgetTokens;
   final Duration Function(int attempt) retryDelay;
 
   static final Uri _messagesEndpoint = Uri.parse('https://api.anthropic.com/v1/messages');
@@ -170,11 +179,23 @@ class ClaudeProxy {
     this.requestTimeout = const Duration(seconds: 30),
     this.totalDeadline = const Duration(seconds: 45),
     this.maxTokens = 16000,
+    int? thinkingBudgetTokens,
     Duration Function(int attempt)? retryDelay,
   })  : _client = client ?? http.Client(),
         _apiKeyProvider = apiKeyProvider ?? _readApiKeyFromEnvironment,
         models = models ?? _readModelsFromEnvironment() ?? defaultModels,
+        thinkingBudgetTokens = _normalizeThinkingBudget(
+          thinkingBudgetTokens ?? _readThinkingBudgetFromEnvironment(),
+        ),
         retryDelay = retryDelay ?? ((attempt) => Duration(milliseconds: attempt * 1500));
+
+  static int? _readThinkingBudgetFromEnvironment() =>
+      int.tryParse(Platform.environment['CLAUDE_OCR_THINKING_BUDGET']?.trim() ?? '');
+
+  static int? _normalizeThinkingBudget(int? raw) {
+    if (raw == null || raw < 1024) return null;
+    return raw;
+  }
 
   static String? _readApiKeyFromEnvironment() => Platform.environment['ANTHROPIC_API_KEY'];
 
@@ -281,6 +302,7 @@ class ClaudeProxy {
       text: parsed.validJsonText!,
       provider: 'claude',
       model: attempt.model,
+      mode: attempt.mode,
       usedFallback: false,
     );
   }
@@ -305,11 +327,22 @@ class ClaudeProxy {
     required String imageBase64,
     required String mimeType,
     required bool includeSchema,
+    required bool includeThinking,
   }) {
+    final useThinking = includeThinking && thinkingBudgetTokens != null;
+    final effectiveMaxTokens = useThinking && maxTokens <= thinkingBudgetTokens!
+        ? thinkingBudgetTokens! + 8192
+        : maxTokens;
     return jsonEncode({
       'model': model,
-      'max_tokens': maxTokens,
-      'temperature': 0,
+      'max_tokens': effectiveMaxTokens,
+      if (useThinking)
+        'thinking': {
+          'type': 'enabled',
+          'budget_tokens': thinkingBudgetTokens,
+        }
+      else
+        'temperature': 0,
       if (includeSchema)
         'output_config': {
           'format': {
@@ -346,9 +379,9 @@ class ClaudeProxy {
       if (rawDecoded == null) return null;
       final oriented = img.bakeOrientation(rawDecoded);
       for (final step in const [
-        (maxDim: 2000, quality: 88),
-        (maxDim: 1568, quality: 80),
-        (maxDim: 1280, quality: 72),
+        (maxDim: 2000, quality: 90),
+        (maxDim: 1568, quality: 84),
+        (maxDim: 1280, quality: 76),
       ]) {
         final target = (oriented.width > step.maxDim || oriented.height > step.maxDim)
             ? img.copyResize(
@@ -369,7 +402,7 @@ class ClaudeProxy {
     }
   }
 
-  Future<({http.Response response, String model})> _sendWithRetryAndFailover({
+  Future<({http.Response response, String model, String mode})> _sendWithRetryAndFailover({
     required Map<String, String> headers,
     required String promptText,
     required String imageBase64,
@@ -377,6 +410,7 @@ class ClaudeProxy {
   }) async {
     http.Response? lastResponse;
     String lastModel = models.isNotEmpty ? models.first : '';
+    String lastMode = thinkingBudgetTokens != null ? 'schema+thinking' : 'schema';
     Object? lastError;
     var sawTimeout = false;
     final deadlineAt = DateTime.now().add(totalDeadline);
@@ -390,6 +424,7 @@ class ClaudeProxy {
       lastModel = model;
       var attempts = 0;
       var useSchema = true;
+      var useThinking = thinkingBudgetTokens != null;
 
       while (attempts < 2) {
         final remaining = deadlineAt.difference(DateTime.now());
@@ -398,12 +433,18 @@ class ClaudeProxy {
             remaining < requestTimeout ? remaining : requestTimeout;
         attempts++;
 
+        final activeMode = useSchema
+            ? (useThinking ? 'schema+thinking' : 'schema')
+            : (useThinking ? 'prompt-json+thinking' : 'prompt-json');
+        lastMode = activeMode;
+
         final body = _encodeRequestBody(
           model: model,
           promptText: promptText,
           imageBase64: activeBase64,
           mimeType: activeMime,
           includeSchema: useSchema,
+          includeThinking: useThinking,
         );
 
         try {
@@ -414,11 +455,11 @@ class ClaudeProxy {
           if (res.statusCode == 200) {
             final parsed = _parseModelJsonResponse(res.body);
             if (parsed.validJsonText != null && parsed.stopReason != 'max_tokens') {
-              return (response: res, model: model);
+              return (response: res, model: model, mode: activeMode);
             }
             lastResponse = res;
             print(
-              '! [ocr] Claude model $model returned incomplete/non-JSON output '
+              '! [ocr] Claude model $model ($activeMode) returned incomplete/non-JSON output '
               '(stopReason=${parsed.stopReason ?? "unknown"}, empty=${parsed.isEmptyCandidate}) — retrying/failing over',
             );
             if (attempts < 2) {
@@ -442,12 +483,21 @@ class ClaudeProxy {
                       lowerBody.contains('invalid') ||
                       lowerBody.contains('api-key') ||
                       lowerBody.contains('api_key')))) {
-            return (response: res, model: model);
+            return (response: res, model: model, mode: activeMode);
           }
 
           // Model alias not found — fail over immediately to next model.
           if (res.statusCode == 404 || lowerBody.contains('not_found_error')) {
             break;
+          }
+
+          // Thinking rejected by model/endpoint -> drop thinking cleanly and keep schema.
+          if (res.statusCode == 400 &&
+              useThinking &&
+              (lowerBody.contains('thinking') || lowerBody.contains('budget_tokens'))) {
+            useThinking = false;
+            attempts--;
+            continue;
           }
 
           // Schema rejected by model/endpoint -> degrade gracefully to prompt-only JSON.
@@ -507,7 +557,7 @@ class ClaudeProxy {
           }
 
           print('! [ocr] Claude model $model returned ${res.statusCode} — not retryable');
-          return (response: res, model: model);
+          return (response: res, model: model, mode: activeMode);
         } on TimeoutException catch (e) {
           lastError = e;
           sawTimeout = true;
@@ -530,7 +580,9 @@ class ClaudeProxy {
       }
     }
 
-    if (lastResponse != null) return (response: lastResponse, model: lastModel);
+    if (lastResponse != null) {
+      return (response: lastResponse, model: lastModel, mode: lastMode);
+    }
     if (sawTimeout) {
       print('! [ocr] Claude upstream timeout across failover chain');
       throw const GeminiProxyException(
@@ -762,6 +814,7 @@ const Map<String, dynamic> _yellowFormJsonSchema = {
     'examiningNurse': _nullableString,
     'attendingNurses': _stringList,
     'clinicalNotes': _nullableString,
+    'uncertainFields': _stringList,
     'rawSummary': _nullableString,
   },
   'required': [
@@ -795,6 +848,7 @@ const Map<String, dynamic> _yellowFormJsonSchema = {
     'examiningNurse',
     'attendingNurses',
     'clinicalNotes',
+    'uncertainFields',
     'rawSummary',
   ],
 };
