@@ -778,15 +778,59 @@ class OcrFormService {
 
       // ── Province, District & Municipality ──
       String normalizeProvinceName(String raw) {
-        final compact = raw.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+        var s = raw.trim();
+        if (s.isEmpty) return '';
+        const devDigits = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+        for (int i = 0; i < devDigits.length; i++) {
+          s = s.replaceAll(devDigits[i], i.toString());
+        }
+        final compact = s.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
         if (compact.isEmpty) return '';
+        const aliases = <String, String>{
+          '1': 'koshi', 'p1': 'koshi', 'prov1': 'koshi', 'province1': 'koshi', 'kosi': 'koshi',
+          '2': 'madhesh', 'p2': 'madhesh', 'prov2': 'madhesh', 'province2': 'madhesh', 'madhes': 'madhesh', 'madesh': 'madhesh',
+          '3': 'bagmati', 'p3': 'bagmati', 'prov3': 'bagmati', 'province3': 'bagmati', 'bagamati': 'bagmati',
+          '4': 'gandaki', 'p4': 'gandaki', 'prov4': 'gandaki', 'province4': 'gandaki',
+          '5': 'lumbini', 'p5': 'lumbini', 'prov5': 'lumbini', 'province5': 'lumbini',
+          '6': 'karnali', 'p6': 'karnali', 'prov6': 'karnali', 'province6': 'karnali',
+          '7': 'sudurpashchim', 'p7': 'sudurpashchim', 'prov7': 'sudurpashchim', 'province7': 'sudurpashchim',
+          'sudurpasch': 'sudurpashchim', 'sudurpaschim': 'sudurpashchim', 'sudurpashc': 'sudurpashchim',
+          'sudarpasch': 'sudurpashchim', 'sudarpaschim': 'sudurpashchim', 'sudarpashchim': 'sudurpashchim',
+          'farwest': 'sudurpashchim', 'farwestern': 'sudurpashchim',
+        };
+        final mapped = aliases[compact] ?? compact;
+        if (mapped.startsWith('sudur') || mapped.startsWith('sudar')) {
+          return 'Sudurpashchim';
+        }
         for (final p in ClinicalConstants.nepalProvinces) {
           final pLow = p.toLowerCase();
-          if (pLow == compact || (compact.length >= 4 && pLow.startsWith(compact))) {
+          if (pLow == mapped || (mapped.length >= 4 && pLow.startsWith(mapped))) {
             return p;
           }
         }
         return raw.trim();
+      }
+
+      // Check new single-row 7-checkbox Province strip first (e.g. "Province /  Koshi ... X Sudurpashchim")
+      String? provinceFromCheckboxStrip;
+      bool sawProvinceCheckboxStrip = false;
+      for (final line in lines) {
+        final low = line.toLowerCase();
+        if (low.contains('koshi') && low.contains('bagmati') && low.contains('sudurpashchim')) {
+          sawProvinceCheckboxStrip = true;
+          for (final prov in ClinicalConstants.nepalProvinces) {
+            final pLow = prov.toLowerCase();
+            final re = RegExp(
+              r'(?:\[\s*[xX✓✔•*+\#1\-]\s*\]|[☑☒✓✔•]|(?:^|\s)[xX✓✔])\s*' + RegExp.escape(pLow) + r'\b',
+              caseSensitive: false,
+            );
+            if (re.hasMatch(line)) {
+              provinceFromCheckboxStrip = prov;
+              break;
+            }
+          }
+          break;
+        }
       }
 
       String normalizeDistrictName(String raw, String? provHint) {
@@ -808,7 +852,9 @@ class OcrFormService {
         return raw.trim();
       }
 
-      final provinceValue = findValueForLabel(['province', 'प्रदेश']);
+      final provinceValue = sawProvinceCheckboxStrip
+          ? provinceFromCheckboxStrip
+          : findValueForLabel(['province', 'प्रदेश']);
       final normalizedProvHint = (provinceValue != null && provinceValue.isNotEmpty)
           ? normalizeProvinceName(provinceValue)
           : null;
@@ -842,7 +888,18 @@ class OcrFormService {
       } else {
         demographics['province'] = '';
       }
-      confidences['location'] = (districtValue != null) ? 0.92 : 0.0;
+      final parsedDistStr = demographics['district']?.toString() ?? '';
+      final parsedProvStr = demographics['province']?.toString() ?? '';
+      final expectedProvForDist = parsedDistStr.isNotEmpty ? NepalGeodata.provinceOf(parsedDistStr) : '';
+      final provDistConflict = parsedProvStr.isNotEmpty &&
+          expectedProvForDist.isNotEmpty &&
+          expectedProvForDist.toLowerCase() != parsedProvStr.toLowerCase();
+      if (provDistConflict) {
+        confidences['province'] = 0.55;
+        confidences['location'] = 0.55;
+      } else {
+        confidences['location'] = (districtValue != null || parsedProvStr.isNotEmpty) ? 0.92 : 0.0;
+      }
 
       // ── Consents (Check explicit YES / NO checkboxes on Consent lines first, then legacy fallback) ──
       bool? parseConsentLine(List<String> lineKeywords) {
@@ -2667,6 +2724,8 @@ class OcrFormService {
     if (lower.startsWith('station') ||
         lower.startsWith('camp') ||
         lower.startsWith('date') ||
+        lower.startsWith('province /') ||
+        (lower.contains('koshi') && lower.contains('bagmati') && lower.contains('sudurpashchim')) ||
         lower == 'doctor' ||
         lower == 'dr.' ||
         lower == 'dr' ||

@@ -6459,9 +6459,9 @@ class PdfReportService {
             int minBoxes = 14,
             int? maxBoxes,
             double boxSize = 14.5,
-            double boxHeight = 16.0,
+            double boxHeight = 15.5,
             double boxMargin = 0.0,
-            double bottomPadding = 2.2,
+            double bottomPadding = 2.0,
           }) => pw.Padding(
             padding: pw.EdgeInsets.only(bottom: bottomPadding),
             child: pw.Column(
@@ -6754,12 +6754,12 @@ class PdfReportService {
                   ),
                 ],
               ),
-              // Row 4: Marital Status (wide spacing) + Marital Age (2) + Ward (2)
+              // Row 4: Marital Status (generous 13 pt spacing) + Marital Age (2)
               pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.SizedBox(
-                    width: 382,
+                    width: 430,
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
@@ -6780,34 +6780,34 @@ class PdfReportService {
                             ],
                           ),
                         ),
-                        pw.SizedBox(height: 3.5),
+                        pw.SizedBox(height: 3.0),
                         pw.Row(
                           children: [
                             cb(
                               'Married / विवाहित',
                               patient?.maritalStatus == 'married',
-                              fontSize: 7.8,
+                              fontSize: 7.9,
                               boxSize: 11.4,
-                              rightSpacing: 8.5,
+                              rightSpacing: 13.0,
                             ),
                             cb(
                               'Unmarried / अविवाहित',
                               patient?.maritalStatus == 'unmarried',
-                              fontSize: 7.8,
+                              fontSize: 7.9,
                               boxSize: 11.4,
-                              rightSpacing: 8.5,
+                              rightSpacing: 13.0,
                             ),
                             cb(
                               'Widow / एकल',
                               patient?.maritalStatus == 'widow',
-                              fontSize: 7.8,
+                              fontSize: 7.9,
                               boxSize: 11.4,
-                              rightSpacing: 8.5,
+                              rightSpacing: 13.0,
                             ),
                             cb(
                               'Divorced / सम्बन्ध विच्छेद',
                               patient?.maritalStatus == 'divorced',
-                              fontSize: 7.8,
+                              fontSize: 7.9,
                               boxSize: 11.4,
                               rightSpacing: 0.0,
                             ),
@@ -6816,9 +6816,8 @@ class PdfReportService {
                       ],
                     ),
                   ),
-                  pw.SizedBox(width: 6),
-                  pw.SizedBox(
-                    width: 84,
+                  pw.SizedBox(width: 12),
+                  pw.Expanded(
                     child: field(
                       'Marital Age',
                       'विवाह उमेर',
@@ -6828,8 +6827,27 @@ class PdfReportService {
                       boxSize: 15.5,
                     ),
                   ),
-                  pw.SizedBox(width: 6),
-                  pw.Expanded(
+                ],
+              ),
+              // Row 5: Grouped Geographic Address Row — Palika (16), Ward (2), District (14) @ 15.2 pt (~5.2 mm inner!)
+              pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.SizedBox(
+                    width: 244,
+                    child: field(
+                      'Palika',
+                      'गाउँ / न.पा.',
+                      palikaVal,
+                      minBoxes: 16,
+                      maxBoxes: 16,
+                      boxSize: 15.2,
+                      bottomPadding: 2.0,
+                    ),
+                  ),
+                  pw.SizedBox(width: 10),
+                  pw.SizedBox(
+                    width: 58,
                     child: field(
                       'Ward',
                       'वडा',
@@ -6837,52 +6855,69 @@ class PdfReportService {
                       minBoxes: 2,
                       maxBoxes: 2,
                       boxSize: 15.5,
+                      bottomPadding: 2.0,
                     ),
                   ),
-                ],
-              ),
-              // Row 5: Dedicated Location Row — Palika (15), District (14), Province (10) @ 13.3 pt open-top comb
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.SizedBox(
-                    width: 200,
-                    child: field(
-                      'Palika',
-                      'गाउँ / न.पा.',
-                      palikaVal,
-                      minBoxes: 15,
-                      maxBoxes: 15,
-                      boxSize: 13.3,
-                      bottomPadding: 1.5,
-                    ),
-                  ),
-                  pw.SizedBox(width: 8),
-                  pw.SizedBox(
-                    width: 187,
+                  pw.SizedBox(width: 10),
+                  pw.Expanded(
                     child: field(
                       'District',
                       'जिल्ला',
                       patient?.district ?? '',
                       minBoxes: 14,
                       maxBoxes: 14,
-                      boxSize: 13.3,
-                      bottomPadding: 1.5,
-                    ),
-                  ),
-                  pw.SizedBox(width: 7),
-                  pw.Expanded(
-                    child: field(
-                      'Province',
-                      'प्रदेश',
-                      patient?.province ?? '',
-                      minBoxes: 10,
-                      maxBoxes: 10,
-                      boxSize: 13.3,
-                      bottomPadding: 1.5,
+                      boxSize: 15.2,
+                      bottomPadding: 2.0,
                     ),
                   ),
                 ],
+              ),
+              // Row 6: Compact Single-Row Province Checkboxes (always unticked on blank forms!)
+              pw.Padding(
+                padding: const pw.EdgeInsets.only(top: 1.0, bottom: 1.5),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    pw.Text(
+                      'Province / ',
+                      style: pw.TextStyle(
+                        fontSize: 8.1,
+                        fontWeight: pw.FontWeight.bold,
+                        color: dark,
+                      ),
+                    ),
+                    ne('प्रदेश:', size: 7.7, bold: true, color: 0xFF1E293B),
+                    pw.SizedBox(width: 7),
+                    ...() {
+                      final patProvNorm = (patient?.province ?? '')
+                          .toLowerCase()
+                          .replaceAll(RegExp(r'[^a-z0-9]'), '');
+                      final provinces = ClinicalConstants.nepalProvinces;
+                      return List.generate(provinces.length, (idx) {
+                        final prov = provinces[idx];
+                        final pNorm = prov.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+                        final isChecked = hasPatient &&
+                            patProvNorm.isNotEmpty &&
+                            (patProvNorm == pNorm ||
+                                pNorm.startsWith(patProvNorm) ||
+                                patProvNorm.startsWith(pNorm) ||
+                                (pNorm == 'sudurpashchim' &&
+                                    (patProvNorm.contains('sudur') ||
+                                        patProvNorm.contains('sudar') ||
+                                        patProvNorm == '7' ||
+                                        patProvNorm == 'p7' ||
+                                        patProvNorm == 'province7')));
+                        return cb(
+                          prov,
+                          isChecked,
+                          fontSize: 7.8,
+                          boxSize: 11.2,
+                          rightSpacing: idx == provinces.length - 1 ? 0.0 : 13.0,
+                        );
+                      });
+                    }(),
+                  ],
+                ),
               ),
             ],
           );
@@ -7255,8 +7290,8 @@ class PdfReportService {
                 : ClinicalConstants.anamnesisDurations;
 
             return pw.Container(
-              margin: const pw.EdgeInsets.only(bottom: 2.5),
-              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.4),
+              margin: const pw.EdgeInsets.only(bottom: 2.0),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.2),
               decoration: pw.BoxDecoration(
                 color: isTicked
                     ? PdfColor.fromHex('F8FAFC')
@@ -7847,11 +7882,11 @@ class PdfReportService {
                     ],
                   ),
                   triageStrip,
-                  pw.SizedBox(height: 3.5),
+                  pw.SizedBox(height: 2.5),
                   sectionA,
-                  pw.SizedBox(height: 3.5),
+                  pw.SizedBox(height: 2.5),
                   sectionB,
-                  pw.SizedBox(height: 3.5),
+                  pw.SizedBox(height: 2.5),
                   station1,
                 ],
               ),
