@@ -273,9 +273,87 @@ class GeminiOcrService {
     return decoded;
   }
 
+  /// Fast zero-decode JPEG EXIF Orientation header check (~0.1 ms).
+  /// Returns true when the JPEG carries a non-upright EXIF Orientation tag (2..8),
+  /// meaning `img.bakeOrientation` MUST run before sending to Vision LLMs even when
+  /// the image is small enough for the fast path.
+  @visibleForTesting
+  static bool hasNonNormalExifOrientation(Uint8List bytes) {
+    // Must start with JPEG SOI (0xFF 0xD8)
+    if (bytes.length < 12 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
+      return false;
+    }
+    int offset = 2;
+    while (offset + 4 <= bytes.length) {
+      if (bytes[offset] != 0xFF) break;
+      final marker = bytes[offset + 1];
+      // Start of Scan (0xDA) or End of Image (0xD9) — no EXIF APP1 ahead
+      if (marker == 0xDA || marker == 0xD9) break;
+      // Standalone markers without length
+      if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) {
+        offset += 2;
+        continue;
+      }
+      final segLen = (bytes[offset + 2] << 8) | bytes[offset + 3];
+      if (segLen < 2 || offset + 2 + segLen > bytes.length) break;
+
+      // APP1 marker (0xE1) starting with "Exif\0\0"
+      if (marker == 0xE1 && segLen >= 16) {
+        final exifStart = offset + 4;
+        if (bytes[exifStart] == 0x45 && // 'E'
+            bytes[exifStart + 1] == 0x78 && // 'x'
+            bytes[exifStart + 2] == 0x69 && // 'i'
+            bytes[exifStart + 3] == 0x66 && // 'f'
+            bytes[exifStart + 4] == 0x00 &&
+            bytes[exifStart + 5] == 0x00) {
+          final tiffStart = exifStart + 6;
+          if (tiffStart + 8 > bytes.length) return false;
+          final bool littleEndian;
+          if (bytes[tiffStart] == 0x49 && bytes[tiffStart + 1] == 0x49) {
+            littleEndian = true; // 'II'
+          } else if (bytes[tiffStart] == 0x4D && bytes[tiffStart + 1] == 0x4D) {
+            littleEndian = false; // 'MM'
+          } else {
+            return false;
+          }
+          int readU16(int pos) => littleEndian
+              ? (bytes[pos] | (bytes[pos + 1] << 8))
+              : ((bytes[pos] << 8) | bytes[pos + 1]);
+          int readU32(int pos) => littleEndian
+              ? (bytes[pos] |
+                  (bytes[pos + 1] << 8) |
+                  (bytes[pos + 2] << 16) |
+                  (bytes[pos + 3] << 24))
+              : ((bytes[pos] << 24) |
+                  (bytes[pos + 1] << 16) |
+                  (bytes[pos + 2] << 8) |
+                  bytes[pos + 3]);
+
+          final ifdOffset = readU32(tiffStart + 4);
+          final ifdPos = tiffStart + ifdOffset;
+          if (ifdPos + 2 > bytes.length) return false;
+          final entryCount = readU16(ifdPos);
+          for (var i = 0; i < entryCount; i++) {
+            final entryPos = ifdPos + 2 + i * 12;
+            if (entryPos + 12 > bytes.length) break;
+            final tag = readU16(entryPos);
+            if (tag == 0x0112) {
+              // Orientation tag (SHORT, 2 bytes stored in value offset field)
+              final orientation = readU16(entryPos + 8);
+              return orientation >= 2 && orientation <= 8;
+            }
+          }
+          return false;
+        }
+      }
+      offset += 2 + segLen;
+    }
+    return false;
+  }
+
   /// Public helper for compressing and base64-encoding scan images for local SQLite storage.
-  /// On Android/iOS/Desktop (native isolates), compresses > 350 KB images off the UI thread
-  /// so each page stays well below Android's 2 MB SQLite CursorWindow limit.
+  /// On Android/iOS/Desktop (native isolates), compresses > 1.2 MB images or EXIF-rotated
+  /// camera photos off the UI thread so every queued page is upright and crisp for Vision OCR.
   /// On Flutter Web (no native isolates and no Android CursorWindow limit), skips pure-Dart
   /// software decode/re-encode so the browser main thread never freezes on commit.
   Future<({String base64, String mimeType})> prepareImageForStorage(Uint8List bytes) async {
@@ -285,11 +363,11 @@ class GeminiOcrService {
         bytes[2] == 0x4E &&
         bytes[3] == 0x47;
     final defaultMime = isPng ? 'image/png' : 'image/jpeg';
+    final needsOrientationBake = !isPng && hasNonNormalExifOrientation(bytes);
 
-    // Fast path: on Web (single-threaded JS, no Android 2MB CursorWindow limit) or
-    // when already compact (<= 1.2 MB raw -> safely streamed via 800 KB SUBSTR chunks on Android),
+    // Fast path: on Web (single-threaded JS) or when already upright & compact (<= 1.2 MB),
     // encode directly (< 2 ms) without degrading handwriting stroke sharpness.
-    if (kIsWeb || bytes.length <= 1200000) {
+    if (kIsWeb || (bytes.length <= 1200000 && !needsOrientationBake)) {
       return (base64: base64Encode(bytes), mimeType: defaultMime);
     }
 
@@ -309,9 +387,11 @@ class GeminiOcrService {
     return (base64: base64Encode(bytes), mimeType: defaultMime);
   }
 
-  /// Scales image down if larger than 1600px to ensure fast mobile upload.
-  /// For already-compressed images (<= 2.5 MB), skips pure-Dart software decoding
-  /// to avoid locking the UI thread and freezing animations.
+  /// Prepares an image for cloud Vision OCR (Gemini & Claude):
+  /// - Always bakes non-normal EXIF rotation tags (even on <= 3.5 MB phone photos) so
+  ///   portrait camera captures never arrive sideways at the Vision model.
+  /// - Preserves full original sharpness when upright and <= 3.5 MB.
+  /// - Resizes > 3.5 MB photos cleanly to <= 2400px JPEG q=90 off the UI thread.
   Future<({String base64, String mimeType})> _prepareImage(Uint8List bytes) async {
     final isPng = bytes.length > 4 &&
         bytes[0] == 0x89 &&
@@ -319,14 +399,15 @@ class GeminiOcrService {
         bytes[2] == 0x4E &&
         bytes[3] == 0x47;
     final defaultMime = isPng ? 'image/png' : 'image/jpeg';
+    final needsOrientationBake = !isPng && hasNonNormalExifOrientation(bytes);
 
-    // Fast path: if already <= 3.5 MB, avoid software decompression entirely to preserve
-    // full handwriting & checkbox sharpness for Gemini Vision.
-    if (bytes.length <= 3500000) {
+    // Fast path: if already upright AND <= 3.5 MB, avoid software recompression entirely
+    // to preserve maximum handwriting & checkbox sharpness.
+    if (bytes.length <= 3500000 && !needsOrientationBake) {
       return (base64: base64Encode(bytes), mimeType: defaultMime);
     }
 
-    // Heavy path: for very large images (> 3.5 MB), resize to 2200px max dimension.
+    // Heavy / orientation-bake path: bake EXIF orientation and cap at 2400px JPEG q=90.
     // On native platforms, offload to a background isolate (compute) to keep UI thread fluid.
     if (!kIsWeb) {
       try {
@@ -346,15 +427,15 @@ class GeminiOcrService {
         final rawDecoded = img.decodeImage(bytes);
         if (rawDecoded != null) {
           final decoded = img.bakeOrientation(rawDecoded);
-          if (decoded.width > 2200 || decoded.height > 2200) {
-            final resized = img.copyResize(
-              decoded,
-              width: decoded.width > decoded.height ? 2200 : null,
-              height: decoded.height >= decoded.width ? 2200 : null,
-            );
-            final compressedJpg = img.encodeJpg(resized, quality: 88);
-            return (base64: base64Encode(compressedJpg), mimeType: 'image/jpeg');
-          }
+          final target = (decoded.width > 2400 || decoded.height > 2400)
+              ? img.copyResize(
+                  decoded,
+                  width: decoded.width > decoded.height ? 2400 : null,
+                  height: decoded.height >= decoded.width ? 2400 : null,
+                )
+              : decoded;
+          final compressedJpg = img.encodeJpg(target, quality: 90);
+          return (base64: base64Encode(compressedJpg), mimeType: 'image/jpeg');
         }
       } catch (e) {
         if (kDebugMode) {
@@ -1114,9 +1195,13 @@ class GeminiOcrService {
     final cleanPelvicTone = () {
       final s = cleanNullableText(rawPop['pelvicFloorTone']).toLowerCase();
       if (s.isEmpty) return null;
-      if (s.contains('hypertonic') || s.contains('tight')) return 'hypertonic';
-      if (s.contains('weak') || s.contains('lax')) return 'weak';
-      if (s.contains('normal')) return 'normal';
+      final hasWeak = s.contains('weak') || s.contains('lax');
+      final hasHyper = s.contains('hypertonic') || s.contains('tight');
+      final hasNormal = s.contains('normal');
+      if (hasWeak && hasHyper) return 'weak, hypertonic';
+      if (hasHyper) return 'hypertonic';
+      if (hasWeak) return 'weak';
+      if (hasNormal) return 'normal';
       return s;
     }();
 
@@ -1216,7 +1301,52 @@ class GeminiOcrService {
     if (followUp != null && followUp.isNotEmpty) confidences['followUpDestination'] = 0.95;
     if (treatmentLevel != null) confidences['treatmentLevel'] = 0.95;
 
-    final overallConf = confidences.isNotEmpty ? 0.96 : 0.50;
+    // Apply model-reported uncertainFields to flag borderline handwriting/checkbox reads
+    // as LOW (0.55) in the verification UI instead of masking them behind synthetic 96% green.
+    final rawUncertain = parsedData['uncertainFields'];
+    final Set<String> uncertainDateKeys = <String>{};
+    if (rawUncertain is List) {
+      for (final rawKey in rawUncertain) {
+        var key = rawKey?.toString().trim() ?? '';
+        if (key.isEmpty || key.toLowerCase() == 'null') continue;
+        // Strip optional section prefixes like "demographics.firstName" or "popStaging.anteriorStage"
+        final dotIdx = key.lastIndexOf('.');
+        if (dotIdx >= 0 && dotIdx < key.length - 1) {
+          key = key.substring(dotIdx + 1).trim();
+        }
+        if (key.isEmpty) continue;
+        confidences[key] = 0.55;
+        final lower = key.toLowerCase();
+        if (lower == 'firstname' || lower == 'surname' || lower == 'name') {
+          confidences['name'] = 0.55;
+        } else if (lower == 'relativename' || lower == 'relativesurname') {
+          confidences['relative'] = 0.55;
+        } else if (lower == 'province' || lower == 'district' || lower == 'municipality' || lower == 'palika') {
+          confidences['location'] = 0.55;
+        } else if (lower == 'systolicbp' || lower == 'diastolicbp' || lower == 'bp') {
+          confidences['bp'] = 0.55;
+        } else if (lower == 'urinetest' || lower == 'pregnancytest' || lower == 'labs') {
+          confidences['labs'] = 0.55;
+        } else if (lower == 'consenttreatment' || lower == 'consentstoremedicalinfo') {
+          confidences['consent'] = 0.55;
+        } else if (lower == 'anteriorstage' ||
+            lower == 'middlestage' ||
+            lower == 'posteriorstage' ||
+            lower == 'highestpopstage' ||
+            lower == 'popstaging') {
+          confidences['popStaging'] = 0.55;
+        } else if (lower.contains('date')) {
+          uncertainDateKeys.add(key);
+        }
+      }
+    }
+
+    final overallConf = confidences.isEmpty
+        ? 0.50
+        : double.parse(
+            (confidences.values.reduce((a, b) => a + b) / confidences.length)
+                .toStringAsFixed(2),
+          );
 
     // Construct readable rawText for clinical inspection & verification
     final buffer = StringBuffer();
@@ -1337,12 +1467,12 @@ class GeminiOcrService {
       }
     }
     if (intakeDate != null && intakeDate.isNotEmpty) {
-      confidences['date'] = 0.96;
+      confidences['date'] = uncertainDateKeys.isNotEmpty ? 0.55 : 0.96;
       demographics['intakeDate'] = intakeDate;
       demographics['date'] = intakeDate;
       buffer.writeln('Date: $intakeDate BS');
     } else if (stationDates.isNotEmpty) {
-      confidences['date'] = 0.96;
+      confidences['date'] = uncertainDateKeys.isNotEmpty ? 0.55 : 0.96;
     }
     if (anamnesisDate != null && anamnesisDate.isNotEmpty) {
       demographics['anamnesisDate'] = anamnesisDate;
@@ -1501,44 +1631,45 @@ class GeminiOcrService {
   }
 }
 
-/// Top-level worker function for offloading software image resizing to a background isolate.
+/// Top-level worker function for offloading EXIF baking & high-res image resizing to a background isolate.
 Uint8List? _resizeImageIsolate(Uint8List bytes) {
   try {
     final rawDecoded = img.decodeImage(bytes);
     if (rawDecoded == null) return null;
     // Bake EXIF orientation before resizing/encoding so phone camera scans stay upright
     final decoded = img.bakeOrientation(rawDecoded);
-    if (decoded.width > 2200 || decoded.height > 2200) {
+    if (decoded.width > 2400 || decoded.height > 2400) {
       final resized = img.copyResize(
         decoded,
-        width: decoded.width > decoded.height ? 2200 : null,
-        height: decoded.height >= decoded.width ? 2200 : null,
+        width: decoded.width > decoded.height ? 2400 : null,
+        height: decoded.height >= decoded.width ? 2400 : null,
       );
-      return Uint8List.fromList(img.encodeJpg(resized, quality: 88));
+      return Uint8List.fromList(img.encodeJpg(resized, quality: 90));
     }
-    return Uint8List.fromList(img.encodeJpg(decoded, quality: 88));
+    return Uint8List.fromList(img.encodeJpg(decoded, quality: 90));
   } catch (_) {}
   return null;
 }
 
-/// Compresses large scan images (> 1.2 MB) into high-clarity JPEG bytes (2048px max
-/// dimension at 85% quality) so fine handwritten strokes and checkboxes remain crisp
-/// for Gemini Vision while SQLite streams large Base64 safely in 800 KB chunks.
+/// Compresses large or EXIF-rotated scan images into high-clarity upright JPEG bytes
+/// (2400px max dimension at 90% quality, stepping down to 84% only if > 1.5 MB) so fine
+/// handwritten strokes and checkboxes remain razor-sharp for Gemini & Claude Vision while
+/// SQLite streams Base64 safely in 800 KB chunks.
 Uint8List? _compressForSqliteStorageIsolate(Uint8List bytes) {
   try {
     final rawDecoded = img.decodeImage(bytes);
     if (rawDecoded == null) return null;
     final decoded = img.bakeOrientation(rawDecoded);
-    final img.Image target = (decoded.width > 2048 || decoded.height > 2048)
+    final img.Image target = (decoded.width > 2400 || decoded.height > 2400)
         ? img.copyResize(
             decoded,
-            width: decoded.width > decoded.height ? 2048 : null,
-            height: decoded.height >= decoded.width ? 2048 : null,
+            width: decoded.width > decoded.height ? 2400 : null,
+            height: decoded.height >= decoded.width ? 2400 : null,
           )
         : decoded;
-    var jpg = Uint8List.fromList(img.encodeJpg(target, quality: 85));
-    if (jpg.length > 1100000) {
-      jpg = Uint8List.fromList(img.encodeJpg(target, quality: 76));
+    var jpg = Uint8List.fromList(img.encodeJpg(target, quality: 90));
+    if (jpg.length > 1500000) {
+      jpg = Uint8List.fromList(img.encodeJpg(target, quality: 84));
     }
     return jpg;
   } catch (_) {

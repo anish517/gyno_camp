@@ -2011,8 +2011,14 @@ class _PatientFollowUpFormViewState
                       'label': 'Hypertonic (कडा / तनावग्रस्त)',
                     },
                   ].map((t) {
-                    final isSelected =
-                        _pelvicFloorTone?.toLowerCase() == t['key'];
+                    final activeTones = (_pelvicFloorTone ?? '')
+                        .toLowerCase()
+                        .split(RegExp(r'[,/;+&]+'))
+                        .map((s) => s.trim())
+                        .where((s) => s.isNotEmpty)
+                        .toSet();
+                    final key = t['key']!;
+                    final isSelected = activeTones.contains(key);
                     return ChoiceChip(
                       showCheckmark: false,
                       label: Text(t['label']!),
@@ -2025,9 +2031,24 @@ class _PatientFollowUpFormViewState
                             : FontWeight.w500,
                         fontSize: 11.5,
                       ),
-                      onSelected: (sel) => setState(
-                        () => _pelvicFloorTone = sel ? t['key'] : null,
-                      ),
+                      onSelected: (sel) => setState(() {
+                        final next = Set<String>.from(activeTones);
+                        if (key == 'normal') {
+                          next.clear();
+                          if (sel) next.add('normal');
+                        } else {
+                          next.remove('normal');
+                          if (sel) {
+                            next.add(key);
+                          } else {
+                            next.remove(key);
+                          }
+                        }
+                        final ordered = ['normal', 'weak', 'hypertonic']
+                            .where(next.contains)
+                            .join(', ');
+                        _pelvicFloorTone = ordered.isEmpty ? null : ordered;
+                      }),
                     );
                   }).toList(),
             ),

@@ -6792,10 +6792,14 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                             'label': 'Hypertonic (कडा / तनावग्रस्त)',
                           },
                         ].map((t) {
-                          final isSelected =
-                              (pop['pelvicFloorTone'] as String?)
-                                  ?.toLowerCase() ==
-                              t['val'];
+                          final activeTones = ((pop['pelvicFloorTone'] as String?) ?? '')
+                              .toLowerCase()
+                              .split(RegExp(r'[,/;+&]+'))
+                              .map((s) => s.trim())
+                              .where((s) => s.isNotEmpty)
+                              .toSet();
+                          final val = t['val']!;
+                          final isSelected = activeTones.contains(val);
                           return ChoiceChip(
                             label: Text(t['label']!),
                             selected: isSelected,
@@ -6811,10 +6815,27 @@ class _FormScanViewState extends ConsumerState<FormScanView>
                                   : FontWeight.normal,
                               fontSize: 12,
                             ),
-                            onSelected: (sel) => vm.updatePopStage(
-                              'pelvicFloorTone',
-                              sel ? t['val'] : null,
-                            ),
+                            onSelected: (sel) {
+                              final next = Set<String>.from(activeTones);
+                              if (val == 'normal') {
+                                next.clear();
+                                if (sel) next.add('normal');
+                              } else {
+                                next.remove('normal');
+                                if (sel) {
+                                  next.add(val);
+                                } else {
+                                  next.remove(val);
+                                }
+                              }
+                              final ordered = ['normal', 'weak', 'hypertonic']
+                                  .where(next.contains)
+                                  .join(', ');
+                              vm.updatePopStage(
+                                'pelvicFloorTone',
+                                ordered.isEmpty ? null : ordered,
+                              );
+                            },
                           );
                         }).toList(),
                   ),

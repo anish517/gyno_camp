@@ -111,6 +111,7 @@ void main() {
       expect(parts[0]['text'], contains('Target Page: Page 2'));
       expect(parts[1]['inline_data']['mime_type'], 'image/png');
       expect(parts[1]['inline_data']['data'], 'AAAA');
+      expect(body['generationConfig']['temperature'], 0.0);
       expect(body['generationConfig']['responseMimeType'], 'application/json');
       expect(body['generationConfig']['mediaResolution'], 'MEDIA_RESOLUTION_HIGH');
       expect(body['generationConfig']['maxOutputTokens'], 32768);
@@ -379,6 +380,44 @@ void main() {
               .having((e) => e.code, 'code', 'OCR_TIMEOUT'),
         ),
       );
+    });
+
+    test('extractTextWithMeta reports exact winning model and degraded mode', () async {
+      var calls = 0;
+      final proxy = _proxy(MockClient((req) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response('{"error":{"message":"thinkingConfig not supported"}}', 400);
+        }
+        return _geminiOk('{"detectedPage":1,"uncertainFields":[]}');
+      }));
+
+      final meta = await proxy.extractTextWithMeta(
+        imageBase64: 'AAAA',
+        mimeType: 'image/jpeg',
+        pageNumber: 1,
+      );
+      expect(meta.model, 'model-a');
+      expect(meta.mode, 'highRes');
+      expect(meta.text, '{"detectedPage":1,"uncertainFields":[]}');
+    });
+
+    test('prompt aligns exact Section B printed labels, 3-col Station 4 order, open-top comb slots, and uncertainFields', () {
+      final proxy = _proxy(MockClient((_) async => _geminiOk('{}')));
+      final p1 = proxy.buildPrompt(1);
+      final p2 = proxy.buildPrompt(2);
+
+      expect(p1, contains('ACTIVE TARGET PAGE FOCUS: This upload is expected to be PAGE 1 (FRONT)'));
+      expect(p2, contains('ACTIVE TARGET PAGE FOCUS: This upload is expected to be PAGE 2 (BACK)'));
+      expect(p1, contains('"discharge and or itching (योनी स्राव / चिलाउने)"'));
+      expect(p1, contains('"pain (तल्लो पेट / कम्मर दुखाई)"'));
+      expect(p1, contains('"checkup (सामान्य जाँच)"'));
+      expect(p1, contains('open-top ICR comb slots'));
+      expect(p2, contains('Col 1: "atrophy vagina", "bacterial vaginosis"'));
+      expect(p2, contains('Col 2: "cervical carcinoma", "condylomata"'));
+      expect(p2, contains('Col 3: "stress incontinence", "urge incontinence"'));
+      expect(p2, contains('"uncertainFields":'));
+      expect(p2, contains('"weak, hypertonic"'));
     });
   });
 }
