@@ -54,22 +54,30 @@ ClaudeProxy _claudeProxy(
 );
 
 String _buildOversizedNoisyJpegBase64() {
-  // Non-8x8 3x3 mosaic at 2100x2100 & quality 98 guarantees clear shrinkage after resize.
+  // Overlapping rectangles on a 2100x2100 canvas at quality 99 stay well below
+  // maxImageBase64Chars (8 MB) while reliably shrinking when resized to <= 2000px.
   final image = img.Image(width: 2100, height: 2100);
+  img.fill(image, color: img.ColorRgb8(245, 240, 220));
   final rng = Random(42);
-  for (var y = 0; y < image.height; y += 3) {
-    for (var x = 0; x < image.width; x += 3) {
-      final r = rng.nextInt(255);
-      final g = rng.nextInt(255);
-      final b = rng.nextInt(255);
-      for (var dy = 0; dy < 3 && y + dy < image.height; dy++) {
-        for (var dx = 0; dx < 3 && x + dx < image.width; dx++) {
-          image.setPixelRgb(x + dx, y + dy, r, g, b);
-        }
-      }
-    }
+  for (var i = 0; i < 400; i++) {
+    final x1 = rng.nextInt(1900);
+    final y1 = rng.nextInt(1900);
+    final w = 40 + rng.nextInt(200);
+    final h = 40 + rng.nextInt(200);
+    img.fillRect(
+      image,
+      x1: x1,
+      y1: y1,
+      x2: x1 + w,
+      y2: y1 + h,
+      color: img.ColorRgb8(
+        rng.nextInt(255),
+        rng.nextInt(255),
+        rng.nextInt(255),
+      ),
+    );
   }
-  return base64Encode(img.encodeJpg(image, quality: 98));
+  return base64Encode(img.encodeJpg(image, quality: 99));
 }
 
 void main() {
@@ -648,7 +656,10 @@ void main() {
           final body = jsonDecode(req.body) as Map<String, dynamic>;
           seenPayloads.add(body);
           if (body.containsKey('thinking')) {
-            return http.Response('{"error":{"message":"thinking budget_tokens unsupported"}}', 400);
+            return http.Response(
+              '{"error":{"message":"thinking budget_tokens unsupported"}}',
+              400,
+            );
           }
           return _claudeOk('{"detectedPage":2,"uncertainFields":[]}');
         }),
@@ -666,7 +677,10 @@ void main() {
       expect(res.model, 'claude-model-a');
       expect(res.mode, 'schema');
       expect(seenPayloads.length, 2);
-      expect(seenPayloads[0]['thinking'], {'type': 'enabled', 'budget_tokens': 2048});
+      expect(seenPayloads[0]['thinking'], {
+        'type': 'enabled',
+        'budget_tokens': 2048,
+      });
       expect(seenPayloads[0].containsKey('temperature'), isFalse);
       expect(seenPayloads[1].containsKey('thinking'), isFalse);
       expect(seenPayloads[1]['temperature'], 0);

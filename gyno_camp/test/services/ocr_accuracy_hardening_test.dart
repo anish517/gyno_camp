@@ -162,6 +162,67 @@ void main() {
       expect(result.getConfidenceTier('surname'), 'HIGH');
       expect(result.overallConfidence, lessThan(0.95));
     });
+
+    test('normalizes Sudurpashchim spelling/truncation/numeric/Devanagari aliases and flags District-vs-Province conflict', () async {
+      final rawImg = img.Image(width: 40, height: 40);
+      final jpg = Uint8List.fromList(img.encodeJpg(rawImg, quality: 90));
+
+      Future<dynamic> runCase(String rawProvince, String rawDistrict) async {
+        final service = GeminiOcrService(
+          baseUrl: 'http://localhost:8080',
+          deviceFingerprint: 'dev-test',
+          deviceSecret: 'secret',
+          httpClient: MockClient((_) async {
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode({
+                  'success': true,
+                  'text': jsonEncode({
+                    'pageNumber': 1,
+                    'detectedPage': 1,
+                    'demographics': {
+                      'firstName': 'GITA',
+                      'surname': 'BISTA',
+                      'province': rawProvince,
+                      'district': rawDistrict,
+                      'municipality': 'Dhangadhi',
+                      'ward': '08',
+                    },
+                    'uncertainFields': <String>[],
+                  }),
+                }),
+              ),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }),
+        );
+        return service.extractFromBytes(jpg, pageNumber: 1);
+      }
+
+      for (final variant in [
+        'SUDARPASCH',
+        'SUDARPASCHIM',
+        'SUDURPASHC',
+        '7',
+        'P7',
+        '७',
+        'सुदूरपश्चिम',
+      ]) {
+        final res = await runCase(variant, 'Kailali');
+        expect(res.demographics['province'], 'Sudurpashchim', reason: 'Variant "$variant" must map to Sudurpashchim');
+        expect(res.fieldConfidences['location'], 0.95, reason: 'Matching Kailali+Sudurpashchim stays HIGH');
+      }
+
+      // Conflict case: Bagmati ticked on paper while District is Kailali (Sudurpashchim)
+      // Must preserve visibly ticked 'Bagmati' AND flag province + location as LOW (0.55)
+      final conflictRes = await runCase('Bagmati', 'Kailali');
+      expect(conflictRes.demographics['province'], 'Bagmati');
+      expect(conflictRes.demographics['district'], 'Kailali');
+      expect(conflictRes.fieldConfidences['province'], 0.55);
+      expect(conflictRes.fieldConfidences['location'], 0.55);
+      expect(conflictRes.getConfidenceTier('province'), 'LOW');
+    });
   });
 
   group('Redesigned Yellow Blank Form PDF Geometry (Zero FittedBox Shrink)', () {

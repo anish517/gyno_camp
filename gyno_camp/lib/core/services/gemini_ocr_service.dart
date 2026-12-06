@@ -717,27 +717,77 @@ class GeminiOcrService {
       return prev[b.length];
     }
 
-    // Normalize Province (case-insensitive + 10-box prefix + phonetic aliases + 1-2 char fuzzy match)
+    // Normalize Province (case-insensitive + 10-box truncation + phonetic/numeric/Devanagari aliases + fuzzy match)
     String normProvince(String? raw) {
       if (raw == null || raw.trim().isEmpty || raw.trim().toLowerCase() == 'null') return '';
-      var clean = raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+      var str = raw.trim();
+      const devDigits = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+      for (int i = 0; i < devDigits.length; i++) {
+        str = str.replaceAll(devDigits[i], i.toString());
+      }
+      // Direct Devanagari province name match
+      if (str.contains('कोशी') || str.contains('कोसी')) return 'Koshi';
+      if (str.contains('मधेश') || str.contains('मधेस')) return 'Madhesh';
+      if (str.contains('बागमती') || str.contains('वागमती')) return 'Bagmati';
+      if (str.contains('गण्डकी')) return 'Gandaki';
+      if (str.contains('लुम्बिनी')) return 'Lumbini';
+      if (str.contains('कर्णाली')) return 'Karnali';
+      if (str.contains('सुदूर') || str.contains('सुदुर')) return 'Sudurpashchim';
+
+      var clean = str.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
       if (clean.isEmpty) return '';
       const provAliases = <String, String>{
-        'province1': 'koshi',
+        '1': 'koshi',
+        'p1': 'koshi',
         'prov1': 'koshi',
+        'province1': 'koshi',
+        'kosi': 'koshi',
+        '2': 'madhesh',
+        'p2': 'madhesh',
+        'prov2': 'madhesh',
+        'province2': 'madhesh',
         'madhes': 'madhesh',
         'madesh': 'madhesh',
-        'province2': 'madhesh',
-        'bagamati': 'bagmati',
+        'mades': 'madhesh',
+        '3': 'bagmati',
+        'p3': 'bagmati',
+        'prov3': 'bagmati',
         'province3': 'bagmati',
+        'bagamati': 'bagmati',
+        'wagmati': 'bagmati',
+        '4': 'gandaki',
+        'p4': 'gandaki',
+        'prov4': 'gandaki',
         'province4': 'gandaki',
+        '5': 'lumbini',
+        'p5': 'lumbini',
+        'prov5': 'lumbini',
         'province5': 'lumbini',
+        '6': 'karnali',
+        'p6': 'karnali',
+        'prov6': 'karnali',
         'province6': 'karnali',
+        '7': 'sudurpashchim',
+        'p7': 'sudurpashchim',
+        'prov7': 'sudurpashchim',
         'province7': 'sudurpashchim',
-        'sudurpaschim': 'sudurpashchim',
+        'sudurpashc': 'sudurpashchim',
+        'sudurpashch': 'sudurpashchim',
         'sudurpasch': 'sudurpashchim',
+        'sudurpaschim': 'sudurpashchim',
+        'sudarpasch': 'sudurpashchim',
+        'sudarpaschim': 'sudurpashchim',
+        'sudarpashc': 'sudurpashchim',
+        'sudarpashchim': 'sudurpashchim',
+        'sudur': 'sudurpashchim',
+        'sudar': 'sudurpashchim',
+        'farwest': 'sudurpashchim',
+        'farwestern': 'sudurpashchim',
       };
       clean = provAliases[clean] ?? clean;
+      if (clean.startsWith('sudur') || clean.startsWith('sudar')) {
+        return 'Sudurpashchim';
+      }
       for (final p in ClinicalConstants.nepalProvinces) {
         final pLow = p.toLowerCase();
         if (pLow == clean || (clean.length >= 4 && pLow.startsWith(clean))) return p;
@@ -857,8 +907,15 @@ class GeminiOcrService {
 
     var normProv = normProvince(rawDemo['province']?.toString());
     final normDist = normDistrict(rawDemo['district']?.toString(), normProv);
+    bool provinceDistrictMismatch = false;
     if (normProv.isEmpty && normDist.isNotEmpty) {
       normProv = NepalGeodata.provinceOf(normDist);
+    } else if (normProv.isNotEmpty && normDist.isNotEmpty) {
+      final expectedProv = NepalGeodata.provinceOf(normDist);
+      if (expectedProv.isNotEmpty &&
+          expectedProv.toLowerCase() != normProv.toLowerCase()) {
+        provinceDistrictMismatch = true;
+      }
     }
     // Section B does not exist on Page 2; prevent Station 2/4 findings from hallucinating intake reasons.
     final normalizedReasons = isConfirmedPage2
@@ -1263,7 +1320,11 @@ class GeminiOcrService {
 
     // Populate composite Tab-5 verification confidence keys so valid Gemini fields don't show LOW 50%
     if (normProv.isNotEmpty || normDist.isNotEmpty || normMuni.isNotEmpty) {
-      confidences['location'] = 0.95;
+      confidences['location'] = provinceDistrictMismatch ? 0.55 : 0.95;
+    }
+    if (provinceDistrictMismatch) {
+      confidences['province'] = 0.55;
+      confidences['location'] = 0.55;
     }
     if (demographics['consentTreatment'] != null || demographics['consentStoreMedicalInfo'] != null) {
       confidences['consent'] = 0.98;

@@ -536,7 +536,7 @@ CRITICAL RULES:
   * CHECKBOX MARKS & CROSSED-OUT CORRECTIONS:
     - Intentional positive marks include a tick (✓), cross (✗ / ×), diagonal slash (/), solid fill (■), or circle around the box.
     - Every horizontal checkbox belongs STRICTLY to the label printed immediately to its RIGHT — NEVER attach a checkmark to the label printed to its LEFT!
-    - CRITICAL ERROR-CORRECTION RULE: Clinicians sometimes tick a box by mistake, heavily scribble/black-out/scratch over that box to cancel it, and place a clean tick (✓) in another box. Apply this to ALL single-choice rows (Consultation / Level of Treatment, Marital Status, Relation, Consent YES/NO, Station 1 Durations, Uterus Inside, POP Stages 0-4, Urine Test, Pregnancy Test, ECG) AND multi-select checklists (Reasons for Visit, Pelvic Floor Muscle, Diagnoses, Medications, Counseling): ALWAYS ignore heavily scribbled-out / scratched-out mistakes and extract only cleanly ticked marks. Similarly, for strikethrough numeric corrections (e.g. ~~140/90~~ 120/80), extract only the uncrossed final value!
+    - CRITICAL ERROR-CORRECTION RULE: Clinicians sometimes tick a box by mistake, heavily scribble/black-out/scratch over that box to cancel it, and place a clean tick (✓) in another box. Apply this to ALL single-choice rows (Consultation / Level of Treatment, Marital Status, Relation, Province, Consent YES/NO, Station 1 Durations, Uterus Inside, POP Stages 0-4, Urine Test, Pregnancy Test, ECG) AND multi-select checklists (Reasons for Visit, Pelvic Floor Muscle, Diagnoses, Medications, Counseling): ALWAYS ignore heavily scribbled-out / scratched-out mistakes and extract only cleanly ticked marks. Similarly, for strikethrough numeric corrections (e.g. ~~140/90~~ 120/80), extract only the uncrossed final value!
     - Ignore paper fold creases, faint shadow lines, or accidental pen resting dots that do not form a deliberate mark.
   * CURSIVE DOCTOR NOTES & SHORTHAND:
     - Read doctor handwriting and standard gynecological shorthand carefully in Remarks, Other Diagnosis, Other Medication, Hospital Name, and Clinical Notes (e.g. Cx = cervix, NAD = nothing abnormal detected, VH = vaginal hysterectomy, UV prolapse, PID, UTI).
@@ -572,10 +572,10 @@ PAGE 1 (FRONT) — PATIENT REGISTRATION & ANAMNESIS:
    - "Relation: नाता" -> relationType: "Husband" or "Father" (from checked checkbox)
    - "Marital Status: वैवाहिक स्थिति" (4 checkboxes: Married, Unmarried, Widow, Divorced)
    - "Marital Age: विवाह उमेर" / "Age at Marriage" (2 numeric digit slots -> maritalAge)
-   - "Ward: वडा" (2 numeric digit slots — printed on Row 4 right of Marital Age on new forms, or Row 2 right of Mobile W on legacy forms -> ward)
-   - "Palika: गाउँ / न.पा." (15 letter slots -> municipality)
+   - "Palika: गाउँ / न.पा." (15-16 letter slots -> municipality)
+   - "Ward: वडा" (2 numeric digit slots — printed on Row 5 between Palika and District on new forms, or Row 4 / Row 2 on earlier prints -> ward)
    - "District: जिल्ला" (14 letter slots)
-   - "Province: प्रदेश" (10 letter slots)
+   - "Province / प्रदेश:" (7 single-row checkboxes: [ ] Koshi  [ ] Madhesh  [ ] Bagmati  [ ] Gandaki  [ ] Lumbini  [ ] Karnali  [ ] Sudurpashchim on new forms; OR 10 letter slots on legacy forms -> extract ONLY the ticked/written province name, or null if all 7 boxes are blank)
 3. Section B: Reason for Gynocamp & Consent / शिविरमा आउनुको कारण तथा सहमति:
    - "Reason for visit / आउनुको कारण:" (8 exact printed checkboxes in 2 columns × 4 rows):
      - "something hanging out (पाठेघर खस्ने)"

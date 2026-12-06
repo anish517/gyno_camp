@@ -413,6 +413,7 @@ void main() {
       expect(p1, contains('"pain (तल्लो पेट / कम्मर दुखाई)"'));
       expect(p1, contains('"checkup (सामान्य जाँच)"'));
       expect(p1, contains('open-top ICR comb slots'));
+      expect(p1, contains('7 single-row checkboxes: [ ] Koshi  [ ] Madhesh  [ ] Bagmati  [ ] Gandaki  [ ] Lumbini  [ ] Karnali  [ ] Sudurpashchim'));
       expect(p2, contains('Col 1: "atrophy vagina", "bacterial vaginosis"'));
       expect(p2, contains('Col 2: "cervical carcinoma", "condylomata"'));
       expect(p2, contains('Col 3: "stress incontinence", "urge incontinence"'));
