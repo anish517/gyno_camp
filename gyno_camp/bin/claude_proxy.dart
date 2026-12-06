@@ -340,9 +340,7 @@ class ClaudeProxy {
         'thinking': {
           'type': 'enabled',
           'budget_tokens': thinkingBudgetTokens,
-        }
-      else
-        'temperature': 0,
+        },
       if (includeSchema)
         'output_config': {
           'format': {
