@@ -683,7 +683,7 @@ void main() {
       });
       expect(seenPayloads[0].containsKey('temperature'), isFalse);
       expect(seenPayloads[1].containsKey('thinking'), isFalse);
-      expect(seenPayloads[1]['temperature'], 0);
+      expect(seenPayloads[1].containsKey('temperature'), isFalse);
     });
   });
 }
