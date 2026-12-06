@@ -7507,9 +7507,7 @@ class PdfReportService {
           final station1 = pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              secHdr(
-                'STATION 1: ANAMNESIS & OBSTETRIC HISTORY / पहिलो स्टेशन: विगत तथा प्रसूति विवरण',
-              ),
+              secHdr('STATION 1: ANAMNESIS & OBSTETRIC HISTORY'),
               // Anamnesis Date & Deliveries row
               pw.Padding(
                 padding: const pw.EdgeInsets.only(bottom: 4.0),
