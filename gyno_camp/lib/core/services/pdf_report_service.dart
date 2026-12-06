@@ -7699,7 +7699,7 @@ class PdfReportService {
                               )
                             else
                               ne(
-                                'Camp / शिविर: ________________ | Venue / ठाउँ: ________________${doctorHeaderPart.isNotEmpty ? " | $doctorHeaderPart" : ""}',
+                                'Camp / शिविर: ________________________${doctorHeaderPart.isNotEmpty ? " | $doctorHeaderPart" : ""}',
                                 size: 7.6,
                                 color: 0xFF334155,
                               ),
