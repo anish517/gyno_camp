@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../core/constants/clinical_constants.dart';
@@ -8,6 +8,7 @@ import '../core/services/document_capture_service.dart';
 import '../core/services/gemini_ocr_service.dart';
 import '../core/utils/form_page_identifier.dart';
 import '../core/utils/nepali_date_helper.dart';
+import '../core/utils/sync_error_formatter.dart';
 import '../models/clinical_visit_model.dart';
 import '../models/doctor_profile.dart';
 import '../models/nurse_profile.dart';
@@ -1081,11 +1082,12 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       );
       return ok;
     } catch (e) {
+      debugPrint('[OcrScanVM] Single scan sync failed: $e');
       if (!mounted) return false;
       final remainingIds = {...state.syncingQueueItemIds}..remove(item.id);
       state = state.copyWith(
         syncingQueueItemIds: remainingIds,
-        errorMessage: 'Single scan sync failed: $e',
+        errorMessage: SyncErrorFormatter.formatForUser(e),
       );
       return false;
     }
@@ -1229,6 +1231,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
       );
       return count;
     } catch (e) {
+      debugPrint('[OcrScanVM] Offline scan sync failed: $e');
       _bulkSyncCancelRequested = false;
       if (!mounted) return 0;
       state = state.copyWith(
@@ -1238,7 +1241,7 @@ class OcrScanViewModel extends StateNotifier<OcrScanState> {
         syncingQueueItemIds: const <String>{},
         bulkSyncCompletedCount: 0,
         bulkSyncTotalCount: 0,
-        errorMessage: 'Offline scan sync failed: $e',
+        errorMessage: SyncErrorFormatter.formatForUser(e),
       );
       return 0;
     }

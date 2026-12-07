@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/nepali_localization_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/sync_error_formatter.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/device_security_viewmodel.dart';
 import '../../viewmodels/sync_viewmodel.dart';
@@ -112,7 +113,7 @@ class _SyncStatusViewState extends ConsumerState<SyncStatusView> {
                           Text(
                             syncState.isOnline
                                 ? 'Connected to Central Cloud. Auto-sync active.'
-                                : 'Local SQLite Active. Records are safely stored in memory.',
+                                : 'Working offline. Records are safely saved on this device — patient records sync automatically on Wi-Fi; queued form scans sync when you start them.',
                             style: TextStyle(fontSize: isCompact ? 11.5 : 12, color: AppTheme.textSecondaryLight),
                           ),
                         ],
@@ -216,7 +217,7 @@ class _SyncStatusViewState extends ConsumerState<SyncStatusView> {
                     ? 'Synchronizing with Central Cloud...'
                     : syncState.isOnline
                         ? 'Synchronize Now (अहिले सिंक गर्नुहोस्)'
-                        : 'Cannot Sync (Device is Offline)',
+                        : 'Offline — Connect to Wi-Fi to Sync',
               ),
               onPressed: syncState.isSyncing || !syncState.isOnline
                   ? null
@@ -233,23 +234,47 @@ class _SyncStatusViewState extends ConsumerState<SyncStatusView> {
                     },
             ),
 
-            if (syncState.errorMessage != null) ...[
+            if (syncState.isOnline && syncState.errorMessage != null) ...[
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.dangerRose.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.dangerRose),
-                ),
-                child: Text(
-                  syncState.errorMessage!,
-                  style: const TextStyle(color: AppTheme.dangerRose, fontSize: 13),
-                ),
-              ),
+              () {
+                final displayMsg =
+                    SyncErrorFormatter.sanitizeForDisplay(syncState.errorMessage);
+                final isTransient =
+                    SyncErrorFormatter.isOfflineHistoryMessage(syncState.errorMessage);
+                final accentColor =
+                    isTransient ? AppTheme.warningAmber : AppTheme.dangerRose;
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: accentColor),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isTransient ? Icons.wifi_off : Icons.error_outline,
+                        color: accentColor,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          displayMsg,
+                          style: TextStyle(
+                            color: accentColor,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }(),
             ],
 
-            if (syncState.lastSuccessMessage != null) ...[
+            if (syncState.isOnline && syncState.lastSuccessMessage != null) ...[
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -315,25 +340,42 @@ class _SyncStatusViewState extends ConsumerState<SyncStatusView> {
                       separatorBuilder: (_, _) => const Divider(height: 1),
                       itemBuilder: (context, index) {
                         final item = syncState.history[index];
+                        final isOfflinePause = !item.isSuccess &&
+                            SyncErrorFormatter.isOfflineHistoryMessage(
+                              item.errorMessage,
+                            );
+                        final subtitleMsg = item.isSuccess
+                            ? 'Success'
+                            : SyncErrorFormatter.sanitizeForDisplay(
+                                item.errorMessage,
+                              );
+                        final localTs = item.timestamp.toLocal();
                         return ListTile(
                           dense: true,
                           leading: Icon(
-                            item.isSuccess ? Icons.cloud_done : Icons.cloud_off,
-                            color: item.isSuccess ? AppTheme.successGreen : AppTheme.dangerRose,
+                            item.isSuccess
+                                ? Icons.cloud_done
+                                : (isOfflinePause
+                                    ? Icons.wifi_off
+                                    : Icons.cloud_off),
+                            color: item.isSuccess
+                                ? AppTheme.successGreen
+                                : (isOfflinePause
+                                    ? AppTheme.warningAmber
+                                    : AppTheme.dangerRose),
                           ),
                           title: Text(
                             item.isSuccess
                                 ? 'Uploaded ${item.totalPushed} records • Pulled ${item.campsPulled} updates'
-                                : 'Sync Failed',
+                                : (isOfflinePause
+                                    ? 'Sync Postponed (Offline)'
+                                    : 'Sync Attention Needed'),
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                           ),
-                          subtitle: () {
-                            final localTs = item.timestamp.toLocal();
-                            return Text(
-                              '${localTs.hour}:${localTs.minute.toString().padLeft(2, "0")} • ${item.errorMessage ?? "Success"}',
-                              style: const TextStyle(fontSize: 11),
-                            );
-                          }(),
+                          subtitle: Text(
+                            '${localTs.hour}:${localTs.minute.toString().padLeft(2, "0")} • $subtitleMsg',
+                            style: const TextStyle(fontSize: 11),
+                          ),
                         );
                       },
                     ),

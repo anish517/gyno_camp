@@ -7,6 +7,7 @@ import '../core/services/http_central_api_service.dart';
 import '../core/services/network_connectivity_service.dart';
 import '../core/services/session_service.dart';
 import '../core/services/sse_sync_service.dart';
+import '../core/utils/sync_error_formatter.dart';
 import '../models/sync_payload_model.dart';
 import '../models/user_model.dart';
 import '../repositories/ocr_repository.dart';
@@ -60,6 +61,7 @@ class SyncState {
     String? lastSuccessMessage,
     List<SyncHistoryItem>? history,
     bool clearError = false,
+    bool clearSuccessMessage = false,
   }) {
     return SyncState(
       isOnline: isOnline ?? this.isOnline,
@@ -71,7 +73,9 @@ class SyncState {
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       dataRevision: dataRevision ?? this.dataRevision,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-      lastSuccessMessage: lastSuccessMessage ?? this.lastSuccessMessage,
+      lastSuccessMessage: clearSuccessMessage
+          ? null
+          : (lastSuccessMessage ?? this.lastSuccessMessage),
       history: history ?? this.history,
     );
   }
@@ -112,10 +116,13 @@ class SyncViewModel extends StateNotifier<SyncState> {
       final wasOffline = !state.isOnline;
       state = state.copyWith(
         isOnline: online,
-        // Show a transient status message so the user knows what happened
-        lastSuccessMessage: online
-            ? (wasOffline ? '🟢 Reconnected — syncing data…' : null)
-            : '🔴 Server offline — working locally.',
+        clearError: true,
+        clearSuccessMessage: !online,
+        // Only show a positive status banner when reconnecting; the offline card
+        // already indicates offline mode without misusing the green success banner.
+        lastSuccessMessage: online && wasOffline
+            ? 'Reconnected — syncing pending records…'
+            : null,
       );
 
       if (wasOffline && online) {
@@ -277,7 +284,15 @@ class SyncViewModel extends StateNotifier<SyncState> {
     } catch (e) {
       debugPrint('[SyncVM] pullNow error: $e');
       if (mounted) {
-        state = state.copyWith(isSyncing: false, errorMessage: 'Pull failed: $e');
+        final isTransientNetwork =
+            !state.isOnline || SyncErrorFormatter.isNetworkError(e);
+        state = state.copyWith(
+          isSyncing: false,
+          clearError: isTransientNetwork,
+          errorMessage: isTransientNetwork
+              ? null
+              : SyncErrorFormatter.formatForUser(e),
+        );
       }
     }
   }
@@ -295,7 +310,8 @@ class SyncViewModel extends StateNotifier<SyncState> {
     if (!state.isOnline) {
       if (mounted) {
         state = state.copyWith(
-          errorMessage: 'Cannot synchronize: Device is in offline mode.',
+          errorMessage: SyncErrorFormatter.offlineBannerMessage,
+          clearSuccessMessage: true,
         );
       }
       return false;
@@ -364,20 +380,26 @@ class SyncViewModel extends StateNotifier<SyncState> {
             'Synced ${result.totalPushed} records uploaded, ${result.campsPulled} updates received.$offlineNote',
       );
 
-      // Silently refresh UI providers only when data actually changed or on
-      // initial startup sync — avoids tearing down or jittering screens every 15s.
+      // Silently refresh UI providers in the background only when data actually
+      // changed or on initial startup sync — avoids blocking sync confirmation
+      // or tearing down screens every 15s.
       final r = ref;
       if (r != null && (didChangeData || isInitialSync)) {
-        await _refreshActiveUiProviders(r);
+        unawaited(_refreshActiveUiProviders(r));
       }
 
       return true;
     } catch (e) {
+      debugPrint('[SyncVM] syncNow error: $e');
       final hist = await syncRepository.getSyncHistory();
       if (!mounted) return false;
       state = state.copyWith(
         isSyncing: false,
-        errorMessage: 'Sync failed: $e',
+        clearError: !state.isOnline,
+        clearSuccessMessage: true,
+        errorMessage: state.isOnline
+            ? SyncErrorFormatter.formatForUser(e)
+            : null,
         history: hist,
       );
       return false;

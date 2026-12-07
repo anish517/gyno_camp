@@ -110,7 +110,7 @@ void main() {
       final success = await viewModel.syncNow(deviceId: 'dev-01', userId: 'usr-01');
 
       expect(success, isFalse);
-      expect(viewModel.state.errorMessage, contains('offline mode'));
+      expect(viewModel.state.errorMessage, contains('Device is offline'));
     });
 
     test('syncNow successfully executes cycle and updates state when online', () async {
@@ -176,8 +176,50 @@ void main() {
 
       expect(success, isFalse);
       expect(viewModel.state.isSyncing, isFalse);
-      expect(viewModel.state.errorMessage, contains('Sync failed'));
+      expect(viewModel.state.errorMessage, isNotNull);
+      expect(viewModel.state.errorMessage, isNot(contains('Exception')));
+      expect(viewModel.state.errorMessage, isNot(contains('192.168')));
       expect(viewModel.state.history.first.isSuccess, isFalse);
+      expect(viewModel.state.history.first.errorMessage, isNot(contains('Exception')));
+    });
+
+    test('sanitizes raw SocketException/ClientException errors and clears stale banners when going offline', () async {
+      final failingClient = MockClient((_) async {
+        throw http.ClientException(
+          'SocketException: Connection failed (OS Error: Network is unreachable, errno = 101), address = 192.168.110.108, port = 8080',
+          Uri.parse('http://192.168.110.108:8080/api/sync/pull?deviceId=dev-1'),
+        );
+      });
+      final httpApi = HttpCentralApiService(
+        baseUrl: 'http://192.168.110.108:8080',
+        client: failingClient,
+      );
+      final failingRepo = SyncRepository(
+        databaseService: dbService,
+        centralApiService: httpApi,
+        auditRepository: AuditRepository(databaseService: dbService),
+      );
+      final vm = SyncViewModel(
+        syncRepository: failingRepo,
+        connectivityService: connectivityService,
+      );
+      addTearDown(() => vm.dispose());
+
+      final ok = await vm.syncNow(deviceId: 'dev-1', userId: 'usr-1');
+      expect(ok, isFalse);
+      expect(vm.state.errorMessage, isNotNull);
+      expect(vm.state.errorMessage, isNot(contains('SocketException')));
+      expect(vm.state.errorMessage, isNot(contains('ClientException')));
+      expect(vm.state.errorMessage, isNot(contains('192.168.110.108')));
+      expect(vm.state.history.first.errorMessage, isNot(contains('SocketException')));
+      expect(vm.state.history.first.errorMessage, isNot(contains('192.168.110.108')));
+
+      // Transitioning offline clears both stale error and green success banner
+      vm.toggleConnectionSimulation(false);
+      await Future.delayed(const Duration(milliseconds: 20));
+      expect(vm.state.isOnline, isFalse);
+      expect(vm.state.errorMessage, isNull);
+      expect(vm.state.lastSuccessMessage, isNull);
     });
 
     test('default syncNow does not auto-drain queued Yellow Form OCR scans so manual bulk/1-by-1 sync stays in operator control', () async {
