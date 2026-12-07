@@ -8205,7 +8205,7 @@ class PdfReportService {
                 style: bold(size: 7.7),
               ),
               pw.SizedBox(height: 2.0),
-              // POP Staging Rows (Anterior, Middle, Posterior) with zebra tint & generous 4.5 pt vertical gaps
+              // POP Staging Rows (Anterior, Middle, Posterior) with crisp dividers & generous 4.5 pt vertical gaps
               pw.Container(
                 padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.2),
                 decoration: pw.BoxDecoration(
@@ -8240,7 +8240,6 @@ class PdfReportService {
               pw.Container(
                 padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.2),
                 decoration: pw.BoxDecoration(
-                  color: PdfColor.fromHex('F8FAFC'),
                   border: pw.Border(
                     bottom: pw.BorderSide(color: gray, width: 0.5),
                   ),
