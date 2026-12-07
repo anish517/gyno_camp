@@ -122,7 +122,42 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(find.text('Offline (अफलाइन)'), findsOneWidget);
-      expect(find.text('Cannot Sync (Device is Offline)'), findsOneWidget);
+      expect(find.text('Offline — Connect to Wi-Fi to Sync'), findsOneWidget);
+      expect(find.textContaining('Server offline'), findsNothing);
+    });
+
+    testWidgets('sanitizes legacy SocketException history items and hides error banner when offline', (WidgetTester tester) async {
+      fakeSyncRepo.history.add(
+        SyncHistoryItem(
+          id: 'raw-net-err',
+          timestamp: DateTime(2026, 12, 7, 5, 10),
+          isSuccess: false,
+          errorMessage:
+              'ClientException with SocketException: Connection failed (OS Error: Network is unreachable, errno = 101), address = 192.168.110.108, port = 8080, uri=http://192.168.110.108:8080/api/sync/pull?deviceId=dev-1',
+        ),
+      );
+      connectivityService.setOnline(false);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            networkConnectivityProvider.overrideWithValue(connectivityService),
+            syncRepositoryProvider.overrideWithValue(fakeSyncRepo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const SyncStatusView(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('Sync Postponed (Offline)'), findsOneWidget);
+      expect(find.textContaining('SocketException'), findsNothing);
+      expect(find.textContaining('ClientException'), findsNothing);
+      expect(find.textContaining('192.168.110.108'), findsNothing);
+      expect(find.textContaining('Sync Failed'), findsNothing);
     });
 
     testWidgets('displays pending count when unsynced records exist and syncNow clears it', (WidgetTester tester) async {
@@ -148,8 +183,7 @@ void main() {
       final syncBtnFinder = find.text('Synchronize Now (अहिले सिंक गर्नुहोस्)');
       expect(syncBtnFinder, findsOneWidget);
       await tester.tap(syncBtnFinder);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
 
       expect(find.text('ALL SYNCED'), findsOneWidget);
       expect(find.text('Two-way sync completed successfully!'), findsOneWidget);

@@ -7,6 +7,7 @@ import '../core/database/database_tables.dart';
 import '../core/services/central_api_service.dart';
 import '../core/services/http_central_api_service.dart';
 import '../core/services/session_service.dart';
+import '../core/utils/sync_error_formatter.dart';
 import '../models/audit_log_model.dart';
 import '../models/camp_model.dart';
 import '../models/clinical_visit_model.dart';
@@ -856,11 +857,12 @@ class SyncRepository implements ISyncRepository {
       );
       return historyItem;
     } catch (e) {
+      debugPrint('[SyncRepo] executeFullSyncCycle failed: $e');
       final failedItem = SyncHistoryItem(
         id: _uuid.v4(),
         timestamp: cycleStart,
         isSuccess: false,
-        errorMessage: e.toString(),
+        errorMessage: SyncErrorFormatter.formatForHistory(e),
       );
       _history.insert(0, failedItem);
       rethrow;
