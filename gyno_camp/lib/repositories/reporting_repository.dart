@@ -545,34 +545,35 @@ class ReportingRepository implements IReportingRepository {
       patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
     }
 
-    // Apply Diagnosis Filter if requested (canonical & word-boundary match)
+    // Apply Diagnosis Filter if requested (canonical & word-boundary match, with PatientModel fallback)
     if (diagnosisFilter != null && diagnosisFilter.trim().isNotEmpty && diagnosisFilter != 'all') {
       final dxTarget = diagnosisFilter.trim();
-      final matchingVisits = visits.where((v) {
-        return v.diagnoses.any((d) => diagnosisMatchesFilter(d, dxTarget));
+      patients = patients.where((p) {
+        final v = findLatestVisitForPatient(p, visits);
+        final dxList = (v != null && v.diagnoses.isNotEmpty) ? v.diagnoses : p.diagnoses;
+        return dxList.any((d) => diagnosisMatchesFilter(d, dxTarget));
       }).toList();
-      final matchingPatientKeys = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet();
-      visits = matchingVisits;
-      patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
+      final matchingPatientKeys = <String>{
+        for (final p in patients) ...[
+          p.patientId.trim().toLowerCase(),
+          if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
+        ]
+      };
+      visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
     }
 
-    // Apply POP Staging Filter if requested
+    // Apply POP Staging Filter if requested (with PatientModel highestPopStage fallback)
     if (popStageFilter != null && popStageFilter.trim().isNotEmpty && popStageFilter != 'all') {
       if (popStageFilter == 'unrecorded') {
         patients = patients.where((p) {
           final v = findLatestVisitForPatient(p, visits);
-          return v == null || v.highestPopStage == null;
+          final hs = v?.highestPopStage ?? p.highestPopStage;
+          return hs == null;
         }).toList();
-        final matchingPatientKeys = <String>{
-          for (final p in patients) ...[
-            p.patientId.trim().toLowerCase(),
-            if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
-          ]
-        };
-        visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
       } else {
-        final matchingVisits = visits.where((v) {
-          final hs = v.highestPopStage;
+        patients = patients.where((p) {
+          final v = findLatestVisitForPatient(p, visits);
+          final hs = v?.highestPopStage ?? p.highestPopStage;
           if (hs == null) return false;
           if (popStageFilter == '0') return hs == 0;
           if (popStageFilter == '1') return hs == 1;
@@ -583,13 +584,17 @@ class ReportingRepository implements IReportingRepository {
           if (popStageFilter == '3+') return hs >= 3;
           return true;
         }).toList();
-        final matchingPatientKeys = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet();
-        visits = matchingVisits;
-        patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
       }
+      final matchingPatientKeys = <String>{
+        for (final p in patients) ...[
+          p.patientId.trim().toLowerCase(),
+          if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
+        ]
+      };
+      visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
     }
 
-    // Apply Treatment Filter if requested
+    // Apply Treatment Filter if requested (with PatientModel clinical fallbacks)
     if (treatmentFilter != null && treatmentFilter.trim().isNotEmpty && treatmentFilter != 'all') {
       if (treatmentFilter == 'surgery_done') {
         final initialSurgeryKeys = visits
@@ -600,43 +605,54 @@ class ReportingRepository implements IReportingRepository {
         patients = patients
             .where((p) => p.surgeryDone == true || patientMatchesVisitIds(p, allSurgeryKeys))
             .toList();
-        final matchingPatientKeys = <String>{
-          for (final p in patients) ...[
-            p.patientId.trim().toLowerCase(),
-            if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
-          ]
-        };
-        visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
       } else {
-        final matchingVisits = visits.where((v) {
+        patients = patients.where((p) {
+          final v = findLatestVisitForPatient(p, visits);
+          final effPessaryType = v?.pessaryType ?? p.pessaryType;
+          final effPessarySize = v?.pessarySize ?? p.pessarySize;
+          final effSurgRef = (v?.surgicalReferral?.trim().isNotEmpty == true)
+              ? v!.surgicalReferral
+              : p.surgicalReferral;
+          final effCounseling = (v != null && v.counseling.isNotEmpty)
+              ? v.counseling
+              : p.counseling;
+          final effMeds = v != null
+              ? v.uniqueAllMedications
+              : ClinicalConstants.combineUniqueMedications(
+                  p.medications,
+                  p.customMedication,
+                );
           if (treatmentFilter == 'pessary') {
-            return (v.pessaryType != null && v.pessaryType!.trim().isNotEmpty) ||
-                (v.pessarySize != null && v.pessarySize!.trim().isNotEmpty);
+            return (effPessaryType != null && effPessaryType.trim().isNotEmpty) ||
+                (effPessarySize != null && effPessarySize.trim().isNotEmpty);
           }
           if (treatmentFilter == 'surgery') {
-            return ClinicalConstants.normalizeSurgicalReferral(v.surgicalReferral) != null;
+            return ClinicalConstants.normalizeSurgicalReferral(effSurgRef) != null;
           }
           if (treatmentFilter == 'counseling') {
-            return v.counseling.isNotEmpty;
+            return effCounseling.isNotEmpty;
           }
           if (treatmentFilter == 'medications') {
-            return v.uniqueAllMedications.any(isRealMedication);
+            return effMeds.any(isRealMedication);
           }
           if (treatmentFilter.startsWith('med:')) {
             final targetMed = _foldAccents(treatmentFilter.substring(4).trim());
-            return v.uniqueAllMedications
-                .any((m) => _foldAccents(m).contains(targetMed));
+            return effMeds.any((m) => _foldAccents(m).contains(targetMed));
           }
           if (treatmentFilter.startsWith('hosp:')) {
             final rawTarget = treatmentFilter.substring(5).trim();
-            return surgicalReferralMatchesFilter(v.surgicalReferral, rawTarget);
+            return surgicalReferralMatchesFilter(effSurgRef, rawTarget);
           }
           return true;
         }).toList();
-        final matchingPatientKeys = matchingVisits.map((v) => v.patientId.trim().toLowerCase()).toSet();
-        visits = matchingVisits;
-        patients = patients.where((p) => patientMatchesVisitIds(p, matchingPatientKeys)).toList();
       }
+      final matchingPatientKeys = <String>{
+        for (final p in patients) ...[
+          p.patientId.trim().toLowerCase(),
+          if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
+        ]
+      };
+      visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
     }
 
     // Load active Master Lookup aliases when Visit Reason or Chief Complaint filter is active

@@ -205,6 +205,7 @@ class _TrackingPatientRepository implements IPatientRepository {
 class _CapturingReportingRepository implements IReportingRepository {
   CampReportSummaryModel? customSummary;
   CampReportSummaryModel? lastExcelSummary;
+  CampReportSummaryModel? lastPdfSummary;
   List<ClinicalVisitModel>? lastIndividualPdfAllVisits;
 
   @override
@@ -245,8 +246,10 @@ class _CapturingReportingRepository implements IReportingRepository {
   }
 
   @override
-  Future<Uint8List> generatePdfReport(CampReportSummaryModel summary) async =>
-      Uint8List.fromList([0x25, 0x50, 0x44, 0x46]);
+  Future<Uint8List> generatePdfReport(CampReportSummaryModel summary) async {
+    lastPdfSummary = summary;
+    return Uint8List.fromList([0x25, 0x50, 0x44, 0x46]);
+  }
 
   @override
   Future<String> saveReportToFile({
@@ -708,6 +711,18 @@ void main() {
       expect(reportingRepo.lastExcelSummary, isNotNull);
       expect(reportingRepo.lastExcelSummary!.patients.length, equals(1));
       expect(reportingRepo.lastExcelSummary!.patients.first.patientId, equals('00901'));
+
+      // Verify sidebar 'Export Filtered PDF (1)' button ALSO exports ONLY the 1 filtered HTN patient
+      reportingRepo.lastPdfSummary = null;
+      final exportFilteredPdfBtn = find.text('Export Filtered PDF (1)');
+      expect(exportFilteredPdfBtn, findsWidgets);
+      await tester.ensureVisible(exportFilteredPdfBtn.first);
+      await tester.tap(exportFilteredPdfBtn.first);
+      await tester.pumpAndSettle();
+      expect(reportingRepo.lastPdfSummary, isNotNull);
+      expect(reportingRepo.lastPdfSummary!.patients.length, equals(1));
+      expect(reportingRepo.lastPdfSummary!.patients.first.patientId, equals('00901'));
+      expect(reportingRepo.lastPdfSummary!.appliedFilters['Vitals Alert'], equals('HTN >= 140/90'));
 
       // H6: Clicking PDF Dossier on Workstation passes ALL visits (including follow-up)
       final pdfDossierBtn = find.text('PDF Dossier');
