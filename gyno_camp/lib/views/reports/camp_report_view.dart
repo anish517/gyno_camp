@@ -44,6 +44,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
   String? _selectedDiagnosis;
   String? _selectedPopStage;
   String? _selectedTreatment;
+  String? _selectedSurgicalReferral;
+  bool _pessaryOnly = false;
   String? _selectedVisitReason;
   String? _selectedComplaint;
   String? _selectedTreatmentLevel;
@@ -124,6 +126,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         diagnosisFilter: _selectedDiagnosis,
         popStageFilter: _selectedPopStage,
         treatmentFilter: _selectedTreatment,
+        surgicalReferralFilter: _selectedSurgicalReferral,
+        pessaryOnly: _pessaryOnly,
         visitReasonFilter: _selectedVisitReason,
         complaintFilter: _selectedComplaint,
         treatmentLevelFilter: _selectedTreatmentLevel,
@@ -155,6 +159,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       _selectedDiagnosis = null;
       _selectedPopStage = null;
       _selectedTreatment = null;
+      _selectedSurgicalReferral = null;
+      _pessaryOnly = false;
       _selectedVisitReason = null;
       _selectedComplaint = null;
       _selectedTreatmentLevel = null;
@@ -234,6 +240,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       diagnosisFilter: _selectedDiagnosis,
       popStageFilter: _selectedPopStage,
       treatmentFilter: _selectedTreatment,
+      surgicalReferralFilter: _selectedSurgicalReferral,
+      pessaryOnly: _pessaryOnly,
       visitReasonFilter: _selectedVisitReason,
       complaintFilter: _selectedComplaint,
       treatmentLevelFilter: _selectedTreatmentLevel,
@@ -307,6 +315,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       _selectedDiagnosis = null;
       _selectedPopStage = null;
       _selectedTreatment = null;
+      _selectedSurgicalReferral = null;
+      _pessaryOnly = false;
       _selectedVisitReason = null;
       _selectedComplaint = null;
       _selectedTreatmentLevel = null;
@@ -788,14 +798,9 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         return a.toLowerCase().compareTo(b.toLowerCase());
       });
 
-    // 3. DYNAMIC TREATMENTS: Standard Interventions + Master Data + Actual Clinical Records
+    // 3. DYNAMIC MEDICATIONS (Medication-only parity with Dashboard commit bb234e2c)
     final dynamicTreatments = <Map<String, String>>[
-      {'key': 'pessary', 'label': 'Pessary Fitted (रिङ पेसरी)'},
-      {'key': 'surgery', 'label': 'Surgical Referral (शल्यक्रिया प्रेषण)'},
-      if (_getTreatmentCount('surgery_done', docSummary) > 0 || _selectedTreatment == 'surgery_done')
-        {'key': 'surgery_done', 'label': 'Surgery History / Done (शल्यक्रिया भएको)'},
-      {'key': 'counseling', 'label': 'Specific Counseling (विशेष परामर्श)'},
-      {'key': 'medications', 'label': 'All Medications Dispensed (औषधि)'},
+      {'key': 'medications', 'label': 'Any Medication Prescribed (औषधी दिइएको)'},
     ];
     final seenMedFoldedKeys = <String>{};
     for (final med in _campMedicines) {
@@ -810,7 +815,7 @@ class _CampReportViewState extends ConsumerState<CampReportView>
           seenMedFoldedKeys.add(folded)) {
         dynamicTreatments.add({
           'key': key,
-          'label': 'Rx: ${med.bilingualLabel}',
+          'label': med.bilingualLabel,
         });
       }
     }
@@ -823,45 +828,77 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         if (seenMedFoldedKeys.add(folded)) {
           dynamicTreatments.add({
             'key': key,
-            'label': 'Rx: $clean',
+            'label': clean,
           });
         }
       }
     }
-    final seenHospNormKeys = <String>{};
+
+    // 3b. DYNAMIC SURGICAL REFERRAL OPTIONS (parity with Dashboard commit bb234e2c)
+    final dynamicSurgicalReferrals = <Map<String, String>>[
+      {'key': 'any', 'label': 'Referred for Surgery (सिफारिस)'},
+      {'key': 'scheer', 'label': 'Scheer Memorial Hospital'},
+      {'key': 'model', 'label': 'Model Hospital'},
+      {'key': 'government', 'label': 'Local Government'},
+    ];
+    final seenHospNormKeys = <String>{
+      'scheer memorial',
+      'scheer memorial hospital',
+      'model hospital',
+      'loc government',
+      'local government',
+    };
+    bool isBuiltInHospital(String normalized) {
+      return ReportingRepository.surgicalReferralMatchesFilter(normalized, 'Scheer Memorial') ||
+          ReportingRepository.surgicalReferralMatchesFilter(normalized, 'Model Hospital') ||
+          ReportingRepository.surgicalReferralMatchesFilter(normalized, 'loc government');
+    }
+
     for (final hosp in _campReferralHospitals) {
       final normalized = ClinicalConstants.normalizeSurgicalReferral(hosp.labelEn);
-      if (normalized == null || normalized.isEmpty) continue;
+      if (normalized == null || normalized.isEmpty || isBuiltInHospital(normalized)) continue;
       final normKey = normalized.toLowerCase();
       final key = 'hosp:$normKey';
-      final isSelected = _selectedTreatment != null &&
-          _selectedTreatment!.startsWith('hosp:') &&
+      final isSelected = _selectedSurgicalReferral != null &&
+          _selectedSurgicalReferral!.startsWith('hosp:') &&
           ReportingRepository.surgicalReferralMatchesFilter(
             normalized,
-            _selectedTreatment!.substring(5).trim(),
+            _selectedSurgicalReferral!.substring(5).trim(),
           );
       if ((_getTreatmentCount(key, docSummary) > 0 || isSelected) &&
           seenHospNormKeys.add(normKey)) {
-        dynamicTreatments.add({
+        dynamicSurgicalReferrals.add({
           'key': key,
-          'label': 'Ref: ${hosp.bilingualLabel}',
+          'label': hosp.bilingualLabel,
         });
       }
     }
     if (docSummary != null) {
       for (final hospName in docSummary.surgicalReferralCounts.keys) {
         final normalized = ClinicalConstants.normalizeSurgicalReferral(hospName);
-        if (normalized == null || normalized.isEmpty) continue;
+        if (normalized == null || normalized.isEmpty || isBuiltInHospital(normalized)) continue;
         final normKey = normalized.toLowerCase();
         final key = 'hosp:$normKey';
         if (seenHospNormKeys.add(normKey)) {
-          dynamicTreatments.add({
+          dynamicSurgicalReferrals.add({
             'key': key,
-            'label': 'Ref: $normalized',
+            'label': normalized,
           });
         }
       }
     }
+    if (_getTreatmentCount('surgery_done', docSummary) > 0 ||
+        _selectedSurgicalReferral == 'surgery_done') {
+      dynamicSurgicalReferrals.add({
+        'key': 'surgery_done',
+        'label': 'Surgery History / Done (शल्यक्रिया भएको)',
+      });
+    }
+    dynamicSurgicalReferrals.add({
+      'key': 'none',
+      'label': 'No Referral (सिफारिस नभएको)',
+    });
+    final pessaryFittedCount = _getTreatmentCount('pessary', docSummary);
 
     String canonicalReasonOrComplaintKey(String raw) {
       final k = raw.trim().toLowerCase().replaceAll('_', ' ');
@@ -1047,9 +1084,10 @@ class _CampReportViewState extends ConsumerState<CampReportView>
       final staleNurse = _selectedNurse != matchedSelectedNurse;
       final staleDiag = _selectedDiagnosis != null && !sortedDiagnoses.contains(_selectedDiagnosis);
       final staleTx = _selectedTreatment != null && !dynamicTreatments.any((t) => t['key'] == _selectedTreatment);
+      final staleSurg = _selectedSurgicalReferral != null && !dynamicSurgicalReferrals.any((s) => s['key'] == _selectedSurgicalReferral);
       final staleReason = _selectedVisitReason != null && !dynamicVisitReasons.any((r) => r['key'] == _selectedVisitReason);
       final staleComp = _selectedComplaint != null && !dynamicComplaints.any((c) => c['key'] == _selectedComplaint);
-      if (staleDoc || staleNurse || staleDiag || staleTx || staleReason || staleComp) {
+      if (staleDoc || staleNurse || staleDiag || staleTx || staleSurg || staleReason || staleComp) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           setState(() {
@@ -1057,10 +1095,11 @@ class _CampReportViewState extends ConsumerState<CampReportView>
             if (staleNurse) _selectedNurse = matchedSelectedNurse;
             if (staleDiag) _selectedDiagnosis = null;
             if (staleTx) _selectedTreatment = null;
+            if (staleSurg) _selectedSurgicalReferral = null;
             if (staleReason) _selectedVisitReason = null;
             if (staleComp) _selectedComplaint = null;
           });
-          if (staleDiag || staleTx || staleReason || staleComp || (staleDoc && matchedSelectedDoctor == null) || (staleNurse && matchedSelectedNurse == null)) {
+          if (staleDiag || staleTx || staleSurg || staleReason || staleComp || (staleDoc && matchedSelectedDoctor == null) || (staleNurse && matchedSelectedNurse == null)) {
             _onRefresh();
           }
         });
@@ -1129,6 +1168,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                         allNurses: allNurses,
                         sortedDiagnoses: sortedDiagnoses,
                         dynamicTreatments: dynamicTreatments,
+                        dynamicSurgicalReferrals: dynamicSurgicalReferrals,
+                        pessaryFittedCount: pessaryFittedCount,
                         dynamicVisitReasons: dynamicVisitReasons,
                         dynamicComplaints: dynamicComplaints,
                         visibleCamps: visibleCamps,
@@ -1147,6 +1188,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                       allNurses: allNurses,
                       sortedDiagnoses: sortedDiagnoses,
                       dynamicTreatments: dynamicTreatments,
+                      dynamicSurgicalReferrals: dynamicSurgicalReferrals,
+                      pessaryFittedCount: pessaryFittedCount,
                       dynamicVisitReasons: dynamicVisitReasons,
                       dynamicComplaints: dynamicComplaints,
                       visibleCamps: visibleCamps,
@@ -1170,6 +1213,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     required Set<String> allNurses,
     required List<String> sortedDiagnoses,
     required List<Map<String, String>> dynamicTreatments,
+    required List<Map<String, String>> dynamicSurgicalReferrals,
+    required int pessaryFittedCount,
     required List<Map<String, String>> dynamicVisitReasons,
     required List<Map<String, String>> dynamicComplaints,
     required List<CampModel> visibleCamps,
@@ -1207,6 +1252,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   allNurses: allNurses,
                   sortedDiagnoses: sortedDiagnoses,
                   dynamicTreatments: dynamicTreatments,
+                  dynamicSurgicalReferrals: dynamicSurgicalReferrals,
+                  pessaryFittedCount: pessaryFittedCount,
                   dynamicVisitReasons: dynamicVisitReasons,
                   dynamicComplaints: dynamicComplaints,
                   visibleCamps: visibleCamps,
@@ -1264,6 +1311,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     required Set<String> allNurses,
     required List<String> sortedDiagnoses,
     required List<Map<String, String>> dynamicTreatments,
+    required List<Map<String, String>> dynamicSurgicalReferrals,
+    required int pessaryFittedCount,
     required List<Map<String, String>> dynamicVisitReasons,
     required List<Map<String, String>> dynamicComplaints,
     required List<CampModel> visibleCamps,
@@ -1302,6 +1351,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
             allNurses: allNurses,
             sortedDiagnoses: sortedDiagnoses,
             dynamicTreatments: dynamicTreatments,
+            dynamicSurgicalReferrals: dynamicSurgicalReferrals,
+            pessaryFittedCount: pessaryFittedCount,
             dynamicVisitReasons: dynamicVisitReasons,
             dynamicComplaints: dynamicComplaints,
           ),
@@ -1515,32 +1566,59 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     }
 
     if (_selectedTreatment != null) {
-      final txMap = {
-        'pessary': 'Pessary Fitted',
-        'surgery': 'Surgical Referral',
-        'surgery_done': 'Surgery History / Done',
-        'counseling': 'Counseled',
-        'medications': 'Medications',
-      };
-      String txLabel = txMap[_selectedTreatment] ?? _selectedTreatment!;
+      String txLabel = _selectedTreatment == 'medications'
+          ? 'Any Medication Prescribed'
+          : _selectedTreatment!;
       if (_selectedTreatment!.startsWith('med:')) {
         final medName = _selectedTreatment!.substring(4);
         final found = _campMedicines
             .where((m) => ReportingRepository.foldAccents(m.labelEn) == ReportingRepository.foldAccents(medName))
             .firstOrNull;
-        txLabel = 'Rx: ${found?.labelEn ?? medName}';
-      } else if (_selectedTreatment!.startsWith('hosp:')) {
-        final hospName = _selectedTreatment!.substring(5);
-        final found = _campReferralHospitals
-            .where((h) => ReportingRepository.surgicalReferralMatchesFilter(h.labelEn, hospName))
-            .firstOrNull;
-        txLabel = 'Ref: ${found?.labelEn ?? ClinicalConstants.normalizeSurgicalReferral(hospName) ?? hospName}';
+        txLabel = found?.labelEn ?? medName;
       }
       activeFilters.add(_buildFilterChip(
         label: txLabel,
-        icon: Icons.local_hospital_outlined,
+        icon: Icons.medication_liquid_rounded,
         onDeleted: () {
           setState(() => _selectedTreatment = null);
+          _onRefresh();
+        },
+      ));
+    }
+
+    if (_selectedSurgicalReferral != null) {
+      const surgMap = {
+        'any': 'Referred for Surgery',
+        'scheer': 'Scheer Memorial Hospital',
+        'model': 'Model Hospital',
+        'government': 'Local Government',
+        'surgery_done': 'Surgery History / Done',
+        'none': 'No Referral',
+      };
+      String surgLabel = surgMap[_selectedSurgicalReferral] ?? _selectedSurgicalReferral!;
+      if (_selectedSurgicalReferral!.startsWith('hosp:')) {
+        final hospName = _selectedSurgicalReferral!.substring(5);
+        final found = _campReferralHospitals
+            .where((h) => ReportingRepository.surgicalReferralMatchesFilter(h.labelEn, hospName))
+            .firstOrNull;
+        surgLabel = found?.labelEn ?? ClinicalConstants.normalizeSurgicalReferral(hospName) ?? hospName;
+      }
+      activeFilters.add(_buildFilterChip(
+        label: surgLabel,
+        icon: Icons.local_hospital_outlined,
+        onDeleted: () {
+          setState(() => _selectedSurgicalReferral = null);
+          _onRefresh();
+        },
+      ));
+    }
+
+    if (_pessaryOnly) {
+      activeFilters.add(_buildFilterChip(
+        label: 'Pessary Fitted',
+        icon: Icons.donut_large_rounded,
+        onDeleted: () {
+          setState(() => _pessaryOnly = false);
           _onRefresh();
         },
       ));
@@ -1713,6 +1791,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     required Set<String> allNurses,
     required List<String> sortedDiagnoses,
     required List<Map<String, String>> dynamicTreatments,
+    required List<Map<String, String>> dynamicSurgicalReferrals,
+    required int pessaryFittedCount,
     required List<Map<String, String>> dynamicVisitReasons,
     required List<Map<String, String>> dynamicComplaints,
     required List<CampModel> visibleCamps,
@@ -1726,6 +1806,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         (_selectedPopStage != null ? 1 : 0) +
         (_selectedVisitReason != null ? 1 : 0) +
         (_selectedTreatment != null ? 1 : 0) +
+        (_selectedSurgicalReferral != null ? 1 : 0) +
+        (_pessaryOnly ? 1 : 0) +
         (_selectedComplaint != null ? 1 : 0) +
         (_selectedTreatmentLevel != null ? 1 : 0);
     final hasActiveFilter = activeFiltersCount > 0;
@@ -2176,13 +2258,13 @@ class _CampReportViewState extends ConsumerState<CampReportView>
             ),
             const SizedBox(height: 14),
 
-            // 7. Treatment & Formulary Filter (with dynamic count)
+            // 7. Medication Filter (Medication-only parity with Dashboard commit bb234e2c)
             const Row(
               children: [
-                Icon(Icons.local_hospital_outlined, color: AppTheme.primaryTeal, size: 16),
+                Icon(Icons.medication_liquid_rounded, color: AppTheme.primaryTeal, size: 16),
                 SizedBox(width: 6),
                 Expanded(
-                  child: Text('Treatment & Formulary (Dynamic):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
+                  child: Text('Medication (औषधी):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
                 ),
               ],
             ),
@@ -2196,14 +2278,15 @@ class _CampReportViewState extends ConsumerState<CampReportView>
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String?>(
+                  key: const ValueKey('camp_report_medication_dropdown'),
                   value: dynamicTreatments.any((t) => t['key'] == _selectedTreatment) ? _selectedTreatment : null,
                   isDense: true,
                   isExpanded: true,
-                  hint: const Text('All Treatments', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  hint: const Text('All Medications (सबै औषधी)', style: TextStyle(fontSize: 12, color: Colors.grey)),
                   items: [
                     const DropdownMenuItem<String?>(
                       value: null,
-                      child: Text('All Treatments', style: TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                      child: Text('All Medications (सबै औषधी)', style: TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
                     ),
                     ...dynamicTreatments.map((item) {
                       return DropdownMenuItem<String?>(
@@ -2217,6 +2300,83 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                     _onRefresh();
                   },
                 ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 7b. Surgical Referral Filter (dedicated dropdown, parity with Dashboard bb234e2c)
+            const Row(
+              children: [
+                Icon(Icons.local_hospital_outlined, color: AppTheme.primaryTeal, size: 16),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text('Surgical Referral (शल्यक्रिया प्रेषण):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _selectedSurgicalReferral != null ? AppTheme.primaryTeal : const Color(0xFFCBD5E1)),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  key: const ValueKey('camp_report_surgery_dropdown'),
+                  value: dynamicSurgicalReferrals.any((s) => s['key'] == _selectedSurgicalReferral)
+                      ? _selectedSurgicalReferral
+                      : null,
+                  isDense: true,
+                  isExpanded: true,
+                  hint: const Text('All / Any (सबै)', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All / Any (सबै)', style: TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                    ),
+                    ...dynamicSurgicalReferrals.map((item) {
+                      return DropdownMenuItem<String?>(
+                        value: item['key'],
+                        child: Text(item['label']!, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                      );
+                    }),
+                  ],
+                  onChanged: (val) {
+                    setState(() => _selectedSurgicalReferral = val);
+                    _onRefresh();
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            // 7c. Pessary Fitted Quick FilterChip (parity with Dashboard bb234e2c)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilterChip(
+                key: const ValueKey('camp_report_pessary_chip'),
+                avatar: Icon(
+                  Icons.donut_large_rounded,
+                  size: 15,
+                  color: _pessaryOnly ? AppTheme.primaryTeal : AppTheme.textSecondaryLight,
+                ),
+                label: Text(
+                  'Pessary Fitted (रिङ पेसरी) ($pessaryFittedCount)',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                selected: _pessaryOnly,
+                selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.14),
+                checkmarkColor: AppTheme.primaryTeal,
+                side: BorderSide(
+                  color: _pessaryOnly ? AppTheme.primaryTeal : const Color(0xFFCBD5E1),
+                ),
+                visualDensity: VisualDensity.compact,
+                onSelected: (val) {
+                  setState(() => _pessaryOnly = val);
+                  _onRefresh();
+                },
               ),
             ),
             const SizedBox(height: 14),
@@ -2380,6 +2540,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
     required Set<String> allNurses,
     required List<String> sortedDiagnoses,
     required List<Map<String, String>> dynamicTreatments,
+    required List<Map<String, String>> dynamicSurgicalReferrals,
+    required int pessaryFittedCount,
     required List<Map<String, String>> dynamicVisitReasons,
     required List<Map<String, String>> dynamicComplaints,
   }) {
@@ -2391,6 +2553,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         (_selectedPopStage != null ? 1 : 0) +
         (_selectedVisitReason != null ? 1 : 0) +
         (_selectedTreatment != null ? 1 : 0) +
+        (_selectedSurgicalReferral != null ? 1 : 0) +
+        (_pessaryOnly ? 1 : 0) +
         (_selectedComplaint != null ? 1 : 0) +
         (_selectedTreatmentLevel != null ? 1 : 0);
     final hasActiveFilter = activeFiltersCount > 0;
@@ -2656,10 +2820,10 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                 ),
               ),
             ),
-            // Treatment Dropdown
+            // Medication Dropdown (Medication-only parity with Dashboard bb234e2c)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              constraints: const BoxConstraints(maxWidth: 175),
+              constraints: const BoxConstraints(maxWidth: 185),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(6),
@@ -2667,15 +2831,16 @@ class _CampReportViewState extends ConsumerState<CampReportView>
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String?>(
+                  key: const ValueKey('camp_report_medication_dropdown_mobile'),
                   value: dynamicTreatments.any((t) => t['key'] == _selectedTreatment) ? _selectedTreatment : null,
                   isDense: true,
                   isExpanded: true,
-                  hint: const Text('All Treatments', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  hint: const Text('All Medications (सबै औषधी)', style: TextStyle(fontSize: 12, color: Colors.grey)),
                   items: [
                     const DropdownMenuItem<String?>(
                       value: null,
                       child: Text(
-                        'All Treatments',
+                        'All Medications (सबै औषधी)',
                         style: TextStyle(fontSize: 12),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -2693,6 +2858,71 @@ class _CampReportViewState extends ConsumerState<CampReportView>
                   },
                 ),
               ),
+            ),
+            // Surgical Referral Dropdown (parity with Dashboard bb234e2c)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              constraints: const BoxConstraints(maxWidth: 185),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: _selectedSurgicalReferral != null ? AppTheme.primaryTeal : const Color(0xFFCBD5E1)),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  key: const ValueKey('camp_report_surgery_dropdown_mobile'),
+                  value: dynamicSurgicalReferrals.any((s) => s['key'] == _selectedSurgicalReferral)
+                      ? _selectedSurgicalReferral
+                      : null,
+                  isDense: true,
+                  isExpanded: true,
+                  hint: const Text('Surgical Referral', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text(
+                        'All Surgical Referrals',
+                        style: TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ...dynamicSurgicalReferrals.map((item) {
+                      return DropdownMenuItem<String?>(
+                        value: item['key'],
+                        child: Text(item['label']!, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                      );
+                    }),
+                  ],
+                  onChanged: (val) {
+                    setState(() => _selectedSurgicalReferral = val);
+                    _onRefresh();
+                  },
+                ),
+              ),
+            ),
+            // Pessary Fitted Quick FilterChip (parity with Dashboard bb234e2c)
+            FilterChip(
+              key: const ValueKey('camp_report_pessary_chip_mobile'),
+              avatar: Icon(
+                Icons.donut_large_rounded,
+                size: 14,
+                color: _pessaryOnly ? AppTheme.primaryTeal : AppTheme.textSecondaryLight,
+              ),
+              label: Text(
+                'Pessary Fitted (रिङ पेसरी) ($pessaryFittedCount)',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              selected: _pessaryOnly,
+              selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.14),
+              checkmarkColor: AppTheme.primaryTeal,
+              side: BorderSide(
+                color: _pessaryOnly ? AppTheme.primaryTeal : const Color(0xFFCBD5E1),
+              ),
+              visualDensity: VisualDensity.compact,
+              onSelected: (val) {
+                setState(() => _pessaryOnly = val);
+                _onRefresh();
+              },
             ),
             // Reason for Visit Dropdown
             Container(
@@ -3868,6 +4098,8 @@ class _CampReportViewState extends ConsumerState<CampReportView>
         _selectedDiagnosis != null ||
         _selectedPopStage != null ||
         _selectedTreatment != null ||
+        _selectedSurgicalReferral != null ||
+        _pessaryOnly ||
         _selectedVisitReason != null ||
         _selectedComplaint != null ||
         _selectedTreatmentLevel != null;

@@ -72,6 +72,8 @@ class _FakeCampViewModel extends StateNotifier<CampState> implements CampViewMod
 class _FakeReportingRepository implements IReportingRepository {
   final CampReportSummaryModel summary;
   String? lastTreatmentFilter;
+  String? lastSurgicalReferralFilter;
+  bool lastPessaryOnly = false;
   String? lastTreatmentLevelFilter;
 
   _FakeReportingRepository(this.summary);
@@ -88,11 +90,15 @@ class _FakeReportingRepository implements IReportingRepository {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? complaintFilter,
     String? visitReasonFilter,
     String? treatmentLevelFilter,
   }) async {
     lastTreatmentFilter = treatmentFilter;
+    lastSurgicalReferralFilter = surgicalReferralFilter;
+    lastPessaryOnly = pessaryOnly;
     lastTreatmentLevelFilter = treatmentLevelFilter;
     return summary;
   }
@@ -788,16 +794,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. Open Treatment & Formulary dropdown: verify deduplicated hospital & accented medicine + Surgery History / Done
-      final txDropdown = find.textContaining('All Treatments');
-      expect(txDropdown, findsWidgets);
-      await tester.ensureVisible(txDropdown.first);
-      await tester.tap(txDropdown.first);
+      // 1. Open Medication dropdown: verify deduplicated accented medicine without Rx:/Ref: prefixes
+      final medDropdown = find.byKey(const ValueKey('camp_report_medication_dropdown'));
+      expect(medDropdown, findsOneWidget);
+      await tester.ensureVisible(medDropdown);
+      await tester.tap(medDropdown);
       await tester.pumpAndSettle();
-      // Only ONE 'Ref:' hospital option (deduped between 'loc government' lookup & 'Local Government Hospital' OCR)
-      expect(find.textContaining('Ref:'), findsOneWidget);
-      // Only ONE 'Rx:' Estradiol option (deduped between 'estradiol crème' lookup & 'estradiol cream' OCR)
-      expect(find.textContaining('Rx:'), findsOneWidget);
+      // Strictly medication-only without Rx: or Ref: prefixes
+      expect(find.textContaining('Rx:'), findsNothing);
+      expect(find.textContaining('Ref:'), findsNothing);
+      // Only ONE Estradiol option (deduped between 'estradiol crème' lookup & 'estradiol cream' OCR)
+      expect(find.textContaining('estradiol'), findsOneWidget);
+      // Dismiss dropdown
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // 1b. Open dedicated Surgical Referral dropdown: verify deduplicated Local Government + Surgery History / Done
+      final surgDropdown = find.byKey(const ValueKey('camp_report_surgery_dropdown'));
+      expect(surgDropdown, findsOneWidget);
+      await tester.ensureVisible(surgDropdown);
+      await tester.tap(surgDropdown);
+      await tester.pumpAndSettle();
+      expect(find.text('Local Government'), findsOneWidget);
       // Follow-up surgery history option is visible because p1.surgeryDone == true
       expect(find.textContaining('Surgery History / Done'), findsWidgets);
       // Dismiss dropdown
@@ -985,7 +1003,7 @@ void main() {
 
       expect(find.textContaining('Nirmala SurgeryDone'), findsOneWidget);
       expect(find.textContaining('Shanta DhulikhelRef'), findsNothing);
-      expect(fakeReportRepo.lastTreatmentFilter, 'surgery_done');
+      expect(fakeReportRepo.lastSurgicalReferralFilter, 'surgery_done');
     });
   });
 }

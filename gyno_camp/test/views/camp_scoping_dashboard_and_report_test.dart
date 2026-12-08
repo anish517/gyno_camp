@@ -131,6 +131,8 @@ class _FakeReportingRepo implements IReportingRepository {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? complaintFilter,
     String? visitReasonFilter,
     String? treatmentLevelFilter,

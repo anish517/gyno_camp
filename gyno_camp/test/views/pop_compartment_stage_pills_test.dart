@@ -29,6 +29,8 @@ class _PopMatrixReportingRepo implements IReportingRepository {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? treatmentLevelFilter,
     String? complaintFilter,
     String? visitReasonFilter,

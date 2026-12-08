@@ -25,6 +25,8 @@ abstract class IReportingRepository {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? complaintFilter,
     String? visitReasonFilter,
     String? treatmentLevelFilter,
@@ -349,6 +351,8 @@ class ReportingRepository implements IReportingRepository {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? complaintFilter,
     String? visitReasonFilter,
     String? treatmentLevelFilter,
@@ -655,6 +659,74 @@ class ReportingRepository implements IReportingRepository {
       visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
     }
 
+    // Apply Pessary Fitted filter independently (composable AND with Medication & Surgical Referral)
+    if (pessaryOnly) {
+      patients = patients.where((p) {
+        final v = findLatestVisitForPatient(p, visits);
+        final effPessaryType = v?.pessaryType ?? p.pessaryType;
+        final effPessarySize = v?.pessarySize ?? p.pessarySize;
+        return (effPessaryType != null && effPessaryType.trim().isNotEmpty) ||
+            (effPessarySize != null && effPessarySize.trim().isNotEmpty);
+      }).toList();
+      final matchingPatientKeys = <String>{
+        for (final p in patients) ...[
+          p.patientId.trim().toLowerCase(),
+          if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
+        ]
+      };
+      visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
+    }
+
+    // Apply Surgical Referral filter independently (composable AND with Medication & Pessary)
+    if (surgicalReferralFilter != null &&
+        surgicalReferralFilter.trim().isNotEmpty &&
+        surgicalReferralFilter != 'all') {
+      final sf = surgicalReferralFilter.trim();
+      final sfLow = sf.toLowerCase();
+      if (sfLow == 'surgery_done') {
+        final initialSurgeryKeys = visits
+            .where((v) => v.surgeryDone == true)
+            .map((v) => v.patientId.trim().toLowerCase())
+            .toSet();
+        final allSurgeryKeys = <String>{...initialSurgeryKeys, ...followUpSurgeryKeys};
+        patients = patients
+            .where((p) => p.surgeryDone == true || patientMatchesVisitIds(p, allSurgeryKeys))
+            .toList();
+      } else {
+        patients = patients.where((p) {
+          final v = findLatestVisitForPatient(p, visits);
+          final effSurgRef = (v?.surgicalReferral?.trim().isNotEmpty == true)
+              ? v!.surgicalReferral
+              : p.surgicalReferral;
+          final normalizedRef = ClinicalConstants.normalizeSurgicalReferral(effSurgRef);
+          if (sfLow == 'any' || sfLow == 'referral' || sfLow == 'yes' || sfLow == 'surgery') {
+            return normalizedRef != null && normalizedRef.isNotEmpty;
+          }
+          if (sfLow == 'scheer') {
+            return surgicalReferralMatchesFilter(normalizedRef, 'Scheer Memorial');
+          }
+          if (sfLow == 'model') {
+            return surgicalReferralMatchesFilter(normalizedRef, 'Model Hospital');
+          }
+          if (sfLow == 'government') {
+            return surgicalReferralMatchesFilter(normalizedRef, 'loc government');
+          }
+          if (sfLow == 'none' || sfLow == 'no') {
+            return normalizedRef == null || normalizedRef.isEmpty;
+          }
+          final rawTarget = sfLow.startsWith('hosp:') ? sf.substring(5).trim() : sf;
+          return surgicalReferralMatchesFilter(normalizedRef, rawTarget);
+        }).toList();
+      }
+      final matchingPatientKeys = <String>{
+        for (final p in patients) ...[
+          p.patientId.trim().toLowerCase(),
+          if (p.id.trim().isNotEmpty) p.id.trim().toLowerCase(),
+        ]
+      };
+      visits = visits.where((v) => visitMatchesPatientKeys(v, matchingPatientKeys)).toList();
+    }
+
     // Load active Master Lookup aliases when Visit Reason or Chief Complaint filter is active
     Future<List<String>> resolveLookupAliases(String category, String rawTarget) async {
       final t = rawTarget.trim().toLowerCase();
@@ -784,7 +856,22 @@ class ReportingRepository implements IReportingRepository {
       appliedFilters['POP Stage'] = popStageFilter.trim();
     }
     if (treatmentFilter != null && treatmentFilter.trim().isNotEmpty && treatmentFilter != 'all') {
-      appliedFilters['Treatment'] = treatmentFilter.trim();
+      final tf = treatmentFilter.trim();
+      if (tf == 'medications') {
+        appliedFilters['Medication'] = 'Any Prescribed';
+      } else if (tf.toLowerCase().startsWith('med:')) {
+        appliedFilters['Medication'] = tf.substring(4).trim();
+      } else {
+        appliedFilters['Treatment'] = tf;
+      }
+    }
+    if (surgicalReferralFilter != null &&
+        surgicalReferralFilter.trim().isNotEmpty &&
+        surgicalReferralFilter != 'all') {
+      appliedFilters['Surgical Referral'] = surgicalReferralFilter.trim();
+    }
+    if (pessaryOnly) {
+      appliedFilters['Pessary'] = 'Pessary Fitted';
     }
     if (complaintFilter != null && complaintFilter.trim().isNotEmpty && complaintFilter != 'all') {
       appliedFilters['Chief Complaint'] = complaintFilter.trim();
