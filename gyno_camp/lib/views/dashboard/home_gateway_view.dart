@@ -4239,6 +4239,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   bool _filtersExpanded = true;
   String? _exportingPatientId;
   bool _isExportingExcel = false;
+  bool _isExportingPdf = false;
   int _registryPage = 0; // pagination: current page for patient registry
   final Map<String, ClinicalVisitModel> _patientVisits = {};
   final Set<String> _attemptedVisitPatientIds = {};
@@ -4492,6 +4493,114 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       _pessaryOnly ||
       _selectedIntakeStatus != 'all';
 
+  bool get _hasAnyCohortFilter =>
+      _hasClientOnlyFilter ||
+      _selectedPopStage != 'all' ||
+      _selectedVisitReason != 'all' ||
+      _selectedComplaint != 'all' ||
+      _selectedDiagnosis != 'all' ||
+      _selectedTreatment != 'all' ||
+      _selectedTreatmentLevel != 'all' ||
+      _selectedDoctor != 'all' ||
+      _selectedNurse != 'all';
+
+  CampReportSummaryModel? _buildFilteredSummaryOverride(
+    UserModel? user,
+    List<PatientModel>? filteredPatients,
+  ) {
+    if (!_hasAnyCohortFilter || filteredPatients == null) return null;
+    final campState = ref.read(campStateProvider);
+    CampModel? targetCamp;
+    if (_selectedCampId != 'all') {
+      try {
+        targetCamp = campState.camps.firstWhere((c) => c.id == _selectedCampId);
+      } catch (_) {}
+    }
+    final filteredVisits = <ClinicalVisitModel>[];
+    for (final p in filteredPatients) {
+      final v = _patientVisits[p.patientId] ?? _patientVisits[p.id];
+      if (v != null && !v.isFollowUp) {
+        filteredVisits.add(v);
+      }
+    }
+    final applied = <String, String>{
+      if (_selectedPopStage != 'all') 'POP Stage': _selectedPopStage,
+      if (_selectedVisitReason != 'all') 'Visit Reason': _selectedVisitReason,
+      if (_selectedComplaint != 'all') 'Chief Complaint': _selectedComplaint,
+      if (_selectedSurgery != 'all') 'Surgical Referral': _selectedSurgery,
+      if (_selectedAgeBracket != 'all') 'Age Cohort': _selectedAgeBracket,
+      if (_selectedDiagnosis != 'all') 'Diagnosis': _selectedDiagnosis,
+      if (_selectedTreatment != 'all') 'Medication': _selectedTreatment,
+      if (_pessaryOnly) 'Pessary': 'Pessary Fitted',
+      if (_selectedTreatmentLevel != 'all') 'Consultation': _selectedTreatmentLevel,
+      if (_selectedIntakeStatus != 'all') 'Intake Status': _selectedIntakeStatus,
+      if (_highBpOnly) 'Vitals Alert': 'HTN >= 140/90',
+      if (_selectedDoctor != 'all') 'Doctor': _selectedDoctor,
+      if (_selectedNurse != 'all') 'Nurse': _selectedNurse,
+      if (_searchController.text.trim().isNotEmpty) 'Search': _searchController.text.trim(),
+    };
+    return ReportAggregationService().aggregate(
+      camp: targetCamp,
+      patients: filteredPatients,
+      visits: filteredVisits,
+      generatedBy: user?.name ?? 'Data Analyst',
+      appliedFilters: applied,
+    );
+  }
+
+  Future<void> _exportAggregatePdf(
+    UserModel? user,
+    String deviceId, {
+    List<PatientModel>? filteredPatients,
+  }) async {
+    setState(() => _isExportingPdf = true);
+    try {
+      final summaryOverride = _buildFilteredSummaryOverride(user, filteredPatients);
+      final savedPath = await ref.read(reportingViewModelProvider.notifier).exportPdf(
+            userId: user?.id ?? 'usr-analyst',
+            userName: user?.name ?? 'Data Analyst',
+            userRole: user?.role.toDbString() ?? 'DATA_ANALYST',
+            deviceId: deviceId,
+            summaryOverride: summaryOverride,
+          );
+      if (mounted) {
+        if (savedPath != null) {
+          final campState = ref.read(campStateProvider);
+          final campCode = summaryOverride?.campCode ??
+              campState.selectedCamp?.campCode ??
+              campState.activeCamp?.campCode ??
+              (_selectedCampId != 'all' ? _selectedCampId : 'CAMP');
+          final result = DownloadResult.fromSavedPath(
+            savedPath: savedPath,
+            filename: ReportFilenameHelper.campSummary(campCode),
+            mimeType: 'application/pdf',
+          );
+          FileDownloadHelper.showDownloadFeedback(context, result);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: Colors.red.shade700,
+              content: const Text('Failed to export filtered PDF report.'),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.red.shade700,
+            content: Text('Error generating PDF: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingPdf = false);
+      }
+    }
+  }
+
   Future<void> _exportExcel(
     UserModel? user,
     String deviceId, {
@@ -4499,46 +4608,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   }) async {
     setState(() => _isExportingExcel = true);
     try {
-      CampReportSummaryModel? summaryOverride;
-      if (_hasClientOnlyFilter && filteredPatients != null) {
-        final campState = ref.read(campStateProvider);
-        CampModel? targetCamp;
-        if (_selectedCampId != 'all') {
-          try {
-            targetCamp = campState.camps.firstWhere((c) => c.id == _selectedCampId);
-          } catch (_) {}
-        }
-        final filteredVisits = <ClinicalVisitModel>[];
-        for (final p in filteredPatients) {
-          final v = _patientVisits[p.patientId];
-          if (v != null && !v.isFollowUp) {
-            filteredVisits.add(v);
-          }
-        }
-        final applied = <String, String>{
-          if (_selectedPopStage != 'all') 'POP Stage': _selectedPopStage,
-          if (_selectedVisitReason != 'all') 'Visit Reason': _selectedVisitReason,
-          if (_selectedComplaint != 'all') 'Chief Complaint': _selectedComplaint,
-          if (_selectedSurgery != 'all') 'Surgical Referral': _selectedSurgery,
-          if (_selectedAgeBracket != 'all') 'Age Cohort': _selectedAgeBracket,
-          if (_selectedDiagnosis != 'all') 'Diagnosis': _selectedDiagnosis,
-          if (_selectedTreatment != 'all') 'Medication': _selectedTreatment,
-          if (_pessaryOnly) 'Pessary': 'Pessary Fitted',
-          if (_selectedTreatmentLevel != 'all') 'Consultation': _selectedTreatmentLevel,
-          if (_selectedIntakeStatus != 'all') 'Intake Status': _selectedIntakeStatus,
-          if (_highBpOnly) 'Vitals Alert': 'HTN >= 140/90',
-          if (_selectedDoctor != 'all') 'Doctor': _selectedDoctor,
-          if (_selectedNurse != 'all') 'Nurse': _selectedNurse,
-          if (_searchController.text.trim().isNotEmpty) 'Search': _searchController.text.trim(),
-        };
-        summaryOverride = ReportAggregationService().aggregate(
-          camp: targetCamp,
-          patients: filteredPatients,
-          visits: filteredVisits,
-          generatedBy: user?.name ?? 'Data Analyst',
-          appliedFilters: applied,
-        );
-      }
+      final summaryOverride = _buildFilteredSummaryOverride(user, filteredPatients);
       final savedPath = await ref.read(reportingViewModelProvider.notifier).exportExcel(
             userId: user?.id ?? 'usr-analyst',
             userName: user?.name ?? 'Data Analyst',
@@ -5930,18 +6000,41 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           elevation: 0,
                         ),
-                        icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
-                        label: const Text('Aggregate Camp Report (पिडिएफ)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => CampReportView(
-                                initialCampId: _selectedCampId == 'all' ? null : _selectedCampId,
-                              ),
-                            ),
-                          );
-                        },
+                        icon: _isExportingPdf
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                        label: Text(
+                          _isExportingPdf
+                              ? 'Exporting PDF...'
+                              : (_hasAnyCohortFilter
+                                  ? 'Export Filtered PDF (${filteredPatients.length})'
+                                  : 'Aggregate Camp Report (पिडिएफ)'),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: _isExportingPdf
+                            ? null
+                            : () {
+                                if (_hasAnyCohortFilter) {
+                                  _exportAggregatePdf(
+                                    user,
+                                    deviceState.device?.deviceId ?? 'dev-field',
+                                    filteredPatients: filteredPatients,
+                                  );
+                                } else {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => CampReportView(
+                                        initialCampId: _selectedCampId == 'all' ? null : _selectedCampId,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
                       ),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
@@ -6821,18 +6914,37 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  icon: const Icon(Icons.picture_as_pdf_rounded, size: 15),
-                  label: const Text('Camp Aggregate PDF', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => CampReportView(
-                          initialCampId: _selectedCampId == 'all' ? null : _selectedCampId,
-                        ),
-                      ),
-                    );
-                  },
+                  icon: _isExportingPdf
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.picture_as_pdf_rounded, size: 15),
+                  label: Text(
+                    _isExportingPdf
+                        ? 'Exporting PDF...'
+                        : (_hasAnyCohortFilter
+                            ? 'Export Filtered PDF (${filteredPatients.length})'
+                            : 'Camp Aggregate PDF'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: _isExportingPdf
+                      ? null
+                      : () {
+                          if (_hasAnyCohortFilter) {
+                            _exportAggregatePdf(
+                              user,
+                              deviceState.device?.deviceId ?? 'dev-field',
+                              filteredPatients: filteredPatients,
+                            );
+                          } else {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => CampReportView(
+                                  initialCampId: _selectedCampId == 'all' ? null : _selectedCampId,
+                                ),
+                              ),
+                            );
+                          }
+                        },
                 ),
                 const SizedBox(height: 8),
                 ElevatedButton.icon(

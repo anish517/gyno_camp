@@ -41,6 +41,66 @@ class PdfReportService {
   static pw.ThemeData? _cachedTheme;
   static pw.MemoryImage? _cachedLogoImage;
 
+  /// Formats internal filter key/value pairs (e.g. `Treatment: med:estradiol crème`,
+  /// `Consultation: gyno_checkup`, `POP Stage: 2+`) into clean human-readable labels
+  /// for PDF and Excel report banners.
+  static String formatAppliedFilterEntry(String rawKey, String rawValue) {
+    var key = rawKey.trim();
+    var val = rawValue.trim();
+    final lowKey = key.toLowerCase();
+    final lowVal = val.toLowerCase();
+
+    if (lowVal.startsWith('med:')) {
+      key = 'Medication';
+      val = val.substring(4).trim();
+    } else if (lowVal.startsWith('hosp:')) {
+      key = 'Surgical Referral';
+      final rawHosp = val.substring(5).trim();
+      val = ClinicalConstants.normalizeSurgicalReferral(rawHosp) ?? rawHosp;
+    } else if (lowVal == 'surgery_done') {
+      key = 'Surgical History';
+      val = 'Surgery Done';
+    } else if (lowVal == 'pessary') {
+      val = 'Pessary Fitted';
+    } else if (lowVal == 'medications') {
+      key = 'Medication';
+      val = 'Any Prescribed';
+    } else if (lowKey == 'consultation') {
+      if (lowVal == 'gyno_checkup' || lowVal == 'full_check_up') {
+        val = 'Gynocheckup';
+      } else if (lowVal == 'counseling' || lowVal == 'council_level') {
+        val = 'Counseling';
+      } else if (lowVal == 'none' || lowVal == 'unassigned') {
+        val = 'Unassigned';
+      }
+    } else if (lowKey == 'pop stage') {
+      if (lowVal == '2+' || lowVal == 'significant') {
+        val = 'Stages II-IV (Significant)';
+      } else if (lowVal == '3+') {
+        val = 'Stages III-IV (Severe)';
+      } else if (lowVal == 'unrecorded') {
+        val = 'Unrecorded';
+      } else if (RegExp(r'^[0-4]$').hasMatch(lowVal)) {
+        val = 'Stage $lowVal';
+      }
+    } else if (lowKey == 'surgical referral') {
+      if (lowVal == 'any' || lowVal == 'yes' || lowVal == 'referral') {
+        val = 'Referred for Surgery';
+      } else if (lowVal == 'scheer') {
+        val = 'Scheer Memorial';
+      } else if (lowVal == 'model') {
+        val = 'Model Hospital';
+      } else if (lowVal == 'government') {
+        val = 'Local Government';
+      } else if (lowVal == 'none' || lowVal == 'no') {
+        val = 'No Referral';
+      }
+    } else {
+      val = val.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+    return '$key: $val';
+  }
+
   /// Resolves the effective, non-placeholder organization name from explicit argument,
   /// active camp metadata, or current session preferences.
   static String resolveEffectiveOrganizationName({
@@ -540,7 +600,7 @@ class PdfReportService {
                   borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
                 ),
                 child: ne(
-                  'Filters Applied: ${summary.appliedFilters.entries.map((e) => '${e.key}: ${e.value}').join('  |  ')}',
+                  'Filters Applied: ${summary.appliedFilters.entries.map((e) => formatAppliedFilterEntry(e.key, e.value)).join('  |  ')}',
                   size: 8,
                   bold: true,
                   color: 0xFF92400E,
@@ -1187,6 +1247,7 @@ class PdfReportService {
 
         pdf.addPage(
           pw.MultiPage(
+            maxPages: 500,
             pageFormat: PdfPageFormat.a4.landscape,
             margin: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 18),
             header: (context) => pw.Container(

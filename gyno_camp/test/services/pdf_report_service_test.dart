@@ -1120,6 +1120,12 @@ void main() {
         patients: [patientWithFallback],
         visits: const [],
         generatedBy: 'Admin',
+        appliedFilters: const {
+          'Treatment': 'med:estradiol crème',
+          'Consultation': 'gyno_checkup',
+          'POP Stage': '2+',
+          'Surgical Referral': 'surgery_done',
+        },
       );
 
       final pdfBytes = await pdfService.generateCampSummaryPdf(summary);
@@ -1135,6 +1141,13 @@ void main() {
       expect(pdfText, contains('Stage 2'));
       expect(pdfText, contains('atrophy vagina'));
       expect(pdfText, contains('ring (58mm)'));
+      expect(pdfText, isNot(contains('med:estradiol')));
+      expect(pdfText, isNot(contains('gyno_checkup')));
+      expect(pdfText, isNot(contains('surgery_done')));
+      expect(pdfText, contains('Medication:'));
+      expect(pdfText, contains('Consultation: Gynocheckup'));
+      expect(pdfText, contains('POP Stage: Stages II-IV (Significant)'));
+      expect(pdfText, contains('Surgical History: Surgery Done'));
     });
   });
 }

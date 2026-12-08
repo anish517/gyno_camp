@@ -596,6 +596,70 @@ void main() {
       expect(summary.medicationDispensedCounts.length, 1);
       expect(summary.medicationDispensedCounts.values.first, 2);
     });
+
+    test('ReportingRepository.getCampSummary filters diagnosis, POP stage, accented medication, and pessary across UUID-linked visits', () async {
+      final patient = PatientModel(
+        id: 'pat-fallback-repo-1',
+        patientId: '00401',
+        campId: 'camp-audit',
+        campCode: 'AUD01',
+        intakeDate: DateTime(2026, 4, 1),
+        firstName: 'Kamala',
+        surname: 'Fallback',
+        age: 52,
+        mobile: '9800000401',
+        ward: '02',
+        createdAt: DateTime(2026, 4, 1),
+        createdByUserId: 'u1',
+        createdByDeviceId: 'd1',
+      );
+      await db.insert(DatabaseTables.tablePatients, patient.toMap());
+      final visit = ClinicalVisitModel(
+        id: 'vis-fallback-repo-1',
+        patientId: patient.id, // UUID link instead of Token ID
+        campId: 'camp-audit',
+        visitDate: DateTime(2026, 4, 1),
+        highestPopStage: 3,
+        diagnoses: const ['atrophy vagina'],
+        medications: const ['estradiol crème'],
+        pessaryType: 'ring',
+        pessarySize: '58mm',
+        surgicalReferral: 'Model Hospital',
+        createdAt: DateTime(2026, 4, 1),
+        createdByUserId: 'u1',
+      );
+      await db.insert(DatabaseTables.tableClinicalVisits, visit.toMap());
+
+      final byDx = await reportingRepo.getCampSummary(
+        campId: 'camp-audit',
+        diagnosisFilter: 'atrophy vagina',
+      );
+      expect(byDx.patients.map((p) => p.id), contains('pat-fallback-repo-1'));
+
+      final byPop = await reportingRepo.getCampSummary(
+        campId: 'camp-audit',
+        popStageFilter: '3',
+      );
+      expect(byPop.patients.map((p) => p.id), contains('pat-fallback-repo-1'));
+
+      final byUnrecorded = await reportingRepo.getCampSummary(
+        campId: 'camp-audit',
+        popStageFilter: 'unrecorded',
+      );
+      expect(byUnrecorded.patients.map((p) => p.id), isNot(contains('pat-fallback-repo-1')));
+
+      final byMed = await reportingRepo.getCampSummary(
+        campId: 'camp-audit',
+        treatmentFilter: 'med:estradiol cream',
+      );
+      expect(byMed.patients.map((p) => p.id), contains('pat-fallback-repo-1'));
+
+      final byPessary = await reportingRepo.getCampSummary(
+        campId: 'camp-audit',
+        treatmentFilter: 'pessary',
+      );
+      expect(byPessary.patients.map((p) => p.id), contains('pat-fallback-repo-1'));
+    });
   });
 
   group('Cross-Screen Widget Verification (CampReportView & Workstation)', () {
