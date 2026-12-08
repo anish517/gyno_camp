@@ -1353,15 +1353,6 @@ class HomeGatewayView extends ConsumerWidget {
                               runSpacing: 10,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 15),
-                                    SizedBox(width: 6),
-                                    Text('System Status: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                                    Text('All Services Online', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF065F46))),
-                                  ],
-                                ),
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
