@@ -294,7 +294,7 @@ class HomeGatewayView extends ConsumerWidget {
           // User Profile chip (clickable with expanded hit area)
           Center(
             child: Tooltip(
-              message: 'Signed in as ${user.name.isNotEmpty ? user.name : "Authorized User"} • Tap to Sign Out',
+              message: 'Signed in as ${user.name.isNotEmpty ? user.name : "Authorized User"} • Tap for Account & Sign Out',
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 child: GestureDetector(
@@ -610,6 +610,65 @@ class HomeGatewayView extends ConsumerWidget {
                 ],
               ),
             ),
+            if (user.isSuperAdmin) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.corporate_fare_rounded, color: AppTheme.brandPurple, size: 14),
+                        const SizedBox(width: 6),
+                        const Text('Tenant: ', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                        Expanded(
+                          child: Text(
+                            ref.read(effectiveOrganizationProvider),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Icon(Icons.manage_accounts_outlined, color: Color(0xFF64748B), size: 14),
+                        const SizedBox(width: 6),
+                        const Text('Console Root: ', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                        Expanded(
+                          child: Text(
+                            user.name.isNotEmpty ? user.name : 'Super Admin',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () {
+                            Navigator.pop(dialogCtx);
+                            _showEditProfileDialog(context, ref, user);
+                          },
+                          child: const Tooltip(
+                            message: 'Edit Profile & Organization',
+                            child: Padding(
+                              padding: EdgeInsets.all(2),
+                              child: Icon(Icons.edit_outlined, size: 14, color: AppTheme.brandPurple),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (user.hasMultipleRoles && !user.isSuperAdmin) ...[
               const SizedBox(height: 12),
               const Text(
@@ -1188,7 +1247,6 @@ class HomeGatewayView extends ConsumerWidget {
   // 1. SUPER ADMIN DASHBOARD
   // ==========================================
   Widget _buildSuperAdminDashboard(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(authStateProvider).currentUser;
     final campState = ref.watch(campStateProvider);
     final deviceMgmt = ref.watch(deviceManagementProvider);
     final auditLogs = ref.watch(auditLogProvider);
@@ -1572,57 +1630,7 @@ class HomeGatewayView extends ConsumerWidget {
                   );
                 },
               ),
-              const SizedBox(height: 14),
-
-              // Tenant & Console Root Strip (moved below 3 Telemetry Metric cards)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Wrap(
-                  spacing: 24,
-                  runSpacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.corporate_fare_rounded, color: AppTheme.brandPurple, size: 15),
-                        const SizedBox(width: 6),
-                        const Text('Tenant: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                        Builder(
-                          builder: (ctx) {
-                            final org = ref.watch(effectiveOrganizationProvider);
-                            return Text(org, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)));
-                          },
-                        ),
-                      ],
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.manage_accounts_outlined, color: Color(0xFF64748B), size: 15),
-                        const SizedBox(width: 6),
-                        const Text('Console Root: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                        Text(user?.name ?? 'Super Admin', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
-                        const SizedBox(width: 4),
-                        InkWell(
-                          onTap: () => _showEditProfileDialog(context, ref, user),
-                          child: const Tooltip(
-                            message: 'Edit Profile & Organization',
-                            child: Icon(Icons.edit_outlined, size: 13, color: AppTheme.brandPurple),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
 
               // 4. ACTIVE CAMP SPOTLIGHT & SUPERVISOR FIELD WORKSTATION HUB
               _buildActiveCampSpotlight(context, ref, campState, patientState),
