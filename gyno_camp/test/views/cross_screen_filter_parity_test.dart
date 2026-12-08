@@ -895,24 +895,24 @@ void main() {
       await tester.tap(find.text('All / Any (सबै)').last);
       await tester.pumpAndSettle();
 
-      // 3. Treatment Modality separates 'Surgical Referral' from 'Surgery History / Done'
-      final txDropdown = find.byKey(const ValueKey('treat_filter_all'));
-      await tester.ensureVisible(txDropdown);
-      await tester.tap(txDropdown);
+      // 3. Surgical Referral dropdown separates 'Referred for Surgery' from 'Surgery History / Done'
+      final surgDropdown = find.byKey(const ValueKey('surgery_filter_all'));
+      await tester.ensureVisible(surgDropdown);
+      await tester.tap(surgDropdown);
       await tester.pumpAndSettle();
-      final surgRefOption = find.text('Surgical Referral (शल्यक्रिया प्रेषण)').last;
+      final surgRefOption = find.text('Referred for Surgery (सिफारिस)').last;
       expect(surgRefOption, findsOneWidget);
       await tester.tap(surgRefOption);
       await tester.pumpAndSettle();
 
-      // Nirmala (surgeryDone=true, NO surgicalReferral) must NOT match Surgical Referral
+      // Nirmala (surgeryDone=true, NO surgicalReferral) must NOT match Referred for Surgery
       expect(find.textContaining('Shanta DhulikhelRef'), findsOneWidget);
       expect(find.textContaining('Nirmala SurgeryDone'), findsNothing);
 
       // Selecting 'Surgery History / Done' matches ONLY Nirmala
-      final txDropdownSurg = find.byKey(const ValueKey('treat_filter_surgery'));
-      await tester.ensureVisible(txDropdownSurg);
-      await tester.tap(txDropdownSurg);
+      final surgDropdownAny = find.byKey(const ValueKey('surgery_filter_any'));
+      await tester.ensureVisible(surgDropdownAny);
+      await tester.tap(surgDropdownAny);
       await tester.pumpAndSettle();
       final surgDoneOption = find.text('Surgery History / Done (शल्यक्रिया भएको)').last;
       expect(surgDoneOption, findsOneWidget);

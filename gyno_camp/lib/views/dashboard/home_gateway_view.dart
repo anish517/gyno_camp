@@ -4399,9 +4399,10 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
   String _selectedDoctor = 'all'; // 'all' or doctor name
   String _selectedNurse = 'all'; // 'all' or nurse name
   String _selectedDiagnosis = 'all'; // 'all' or specific dynamic diagnosis
-  String _selectedTreatment = 'all'; // 'all', 'pessary', 'surgery', 'counseling', 'medications'
+  String _selectedTreatment = 'all'; // 'all', 'medications', or 'med:<name>'
   String _selectedTreatmentLevel = 'all'; // 'all', 'council_level', 'full_check_up', 'none'
   bool _highBpOnly = false;
+  bool _pessaryOnly = false;
   String _activeTab = 'overview'; // 'overview', 'patients', 'charts', 'camps'
   bool _filtersExpanded = true;
   String? _exportingPatientId;
@@ -4509,7 +4510,11 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
             allowedCampIds: allowedCampIds,
             diagnosisFilter: _selectedDiagnosis == 'all' ? null : _selectedDiagnosis,
             popStageFilter: _selectedPopStage == 'all' ? null : _selectedPopStage,
-            treatmentFilter: _selectedTreatment == 'all' ? null : _selectedTreatment,
+            treatmentFilter: _selectedTreatment != 'all'
+                ? _selectedTreatment
+                : (_pessaryOnly
+                    ? 'pessary'
+                    : (_selectedSurgery == 'surgery_done' ? 'surgery_done' : null)),
             doctorFilter: _selectedDoctor == 'all' ? null : _selectedDoctor,
             nurseFilter: _selectedNurse == 'all' ? null : _selectedNurse,
             visitReasonFilter: _selectedVisitReason == 'all' ? null : _selectedVisitReason,
@@ -4564,6 +4569,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       _selectedDiagnosis = 'all';
       _selectedTreatment = 'all';
       _selectedSurgery = 'all';
+      _pessaryOnly = false;
     });
     _fetchDataForCamp(newCampId);
   }
@@ -4620,6 +4626,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     if (_selectedDoctor != 'all') count++;
     if (_selectedNurse != 'all') count++;
     if (_highBpOnly) count++;
+    if (_pessaryOnly) count++;
     if (_searchController.text.trim().isNotEmpty) count++;
     return count;
   }
@@ -4639,6 +4646,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       _selectedDoctor = 'all';
       _selectedNurse = 'all';
       _highBpOnly = false;
+      _pessaryOnly = false;
       _registryPage = 0;
     });
     _fetchDataForCamp(_selectedCampId);
@@ -4649,6 +4657,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       _selectedSurgery != 'all' ||
       _selectedAgeBracket != 'all' ||
       _highBpOnly ||
+      _pessaryOnly ||
       _selectedIntakeStatus != 'all';
 
   Future<void> _exportExcel(
@@ -4681,7 +4690,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           if (_selectedSurgery != 'all') 'Surgical Referral': _selectedSurgery,
           if (_selectedAgeBracket != 'all') 'Age Cohort': _selectedAgeBracket,
           if (_selectedDiagnosis != 'all') 'Diagnosis': _selectedDiagnosis,
-          if (_selectedTreatment != 'all') 'Treatment': _selectedTreatment,
+          if (_selectedTreatment != 'all') 'Medication': _selectedTreatment,
+          if (_pessaryOnly) 'Pessary': 'Pessary Fitted',
           if (_selectedTreatmentLevel != 'all') 'Consultation': _selectedTreatmentLevel,
           if (_selectedIntakeStatus != 'all') 'Intake Status': _selectedIntakeStatus,
           if (_highBpOnly) 'Vitals Alert': 'HTN >= 140/90',
@@ -4981,6 +4991,7 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           _selectedComplaint = 'all';
           _selectedDiagnosis = 'all';
           _selectedTreatment = 'all';
+          _pessaryOnly = false;
         });
         _fetchDataForCamp(_selectedCampId);
       } else if (_selectedCampId == 'all' && previous?.camps.length != next.camps.length) {
@@ -5237,41 +5248,24 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       complaintCounts[entry.key] = count;
     }
 
-    // Treatment modality definitions (Standard + Master Catalog + Recorded Custom Treatments)
-    final hasAnySurgeryDone = campScopedPatients.any(
-      (p) => p.surgeryDone == true || (_patientVisits[p.patientId]?.surgeryDone == true),
-    );
+    // Medication filter definitions (All Medications + Master Catalog + Recorded Custom Medications)
     final treatmentDefinitions = <String, String>{
-      'pessary': 'Pessary Fitted (रिङ पेसरी)',
-      'surgery': 'Surgical Referral (शल्यक्रिया प्रेषण)',
-      if (hasAnySurgeryDone || _selectedTreatment == 'surgery_done')
-        'surgery_done': 'Surgery History / Done (शल्यक्रिया भएको)',
-      'counseling': 'Specific Counseling (विशेष परामर्श)',
-      'medications': 'All Medications Prescribed (औषधी)',
+      'medications': 'Any Medication Prescribed (औषधी दिइएको)',
     };
     final seenMedFoldedKeys = <String>{};
-    final seenNormalizedHospKeys = <String>{};
     void addRecordedMedication(String rawName, {String? customDisplay}) {
       final clean = rawName.trim();
       if (clean.isEmpty || !ReportingRepository.isRealMedication(clean)) return;
       final folded = ReportingRepository.foldAccents(clean);
       if (seenMedFoldedKeys.add(folded)) {
-        treatmentDefinitions.putIfAbsent('med:${clean.toLowerCase()}', () => customDisplay ?? 'Rx: $clean');
-      }
-    }
-    void addRecordedHospital(String rawName, {String? customDisplay}) {
-      final normalized = ClinicalConstants.normalizeSurgicalReferral(rawName);
-      if (normalized == null || normalized.isEmpty) return;
-      final normKey = normalized.toLowerCase();
-      if (seenNormalizedHospKeys.add(normKey)) {
-        treatmentDefinitions.putIfAbsent('hosp:$normKey', () => customDisplay ?? 'Ref: $normalized');
+        treatmentDefinitions.putIfAbsent('med:${clean.toLowerCase()}', () => customDisplay ?? clean);
       }
     }
 
     for (final med in _campMedicines) {
       final name = med.labelEn.trim();
       if (name.isNotEmpty) {
-        addRecordedMedication(name, customDisplay: 'Rx: ${med.bilingualLabel}');
+        addRecordedMedication(name, customDisplay: med.bilingualLabel);
       }
     }
     if (summary != null) {
@@ -5288,25 +5282,6 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         addRecordedMedication(m);
       }
     }
-
-    for (final hosp in _campReferralHospitals) {
-      final name = hosp.labelEn.trim();
-      if (name.isNotEmpty) {
-        addRecordedHospital(name, customDisplay: 'Ref: ${hosp.bilingualLabel}');
-      }
-    }
-    if (summary != null) {
-      for (final hospName in summary.surgicalReferralCounts.keys) {
-        addRecordedHospital(hospName);
-      }
-    }
-    for (final p in campScopedPatients) {
-      final v = _patientVisits[p.patientId];
-      final refHosp = v != null ? v.surgicalReferral : p.surgicalReferral;
-      if (refHosp != null) {
-        addRecordedHospital(refHosp);
-      }
-    }
     if (_selectedTreatment != 'all' && !treatmentDefinitions.containsKey(_selectedTreatment)) {
       _selectedTreatment = 'all';
     }
@@ -5321,6 +5296,14 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         }
       }
       treatmentCounts[entry.key] = count;
+    }
+
+    int pessaryFittedCount = 0;
+    int surgeryDoneCount = 0;
+    for (final p in campScopedPatients) {
+      final v = _patientVisits[p.patientId];
+      if (_matchesTreatment(p, v, 'pessary')) pessaryFittedCount++;
+      if (_matchesTreatment(p, v, 'surgery_done')) surgeryDoneCount++;
     }
 
     // POP severity stage live patient counts
@@ -5441,7 +5424,18 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         ageOver65++;
       }
     }
-    const builtInSurgeryKeys = {'all', 'any', 'referral', 'yes', 'scheer', 'model', 'government', 'none', 'no'};
+    const builtInSurgeryKeys = {
+      'all',
+      'any',
+      'referral',
+      'yes',
+      'scheer',
+      'model',
+      'government',
+      'surgery_done',
+      'none',
+      'no',
+    };
     if (!builtInSurgeryKeys.contains(_selectedSurgery) &&
         !customSurgeryHospitals.containsKey(_selectedSurgery)) {
       _selectedSurgery = 'all';
@@ -5575,6 +5569,8 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
           if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'Model Hospital')) return false;
         } else if (_selectedSurgery == 'government') {
           if (!ReportingRepository.surgicalReferralMatchesFilter(normalizedRef, 'loc government')) return false;
+        } else if (_selectedSurgery == 'surgery_done') {
+          if (!_matchesTreatment(p, visit, 'surgery_done')) return false;
         } else if (_selectedSurgery == 'none' || _selectedSurgery == 'no') {
           if (normalizedRef != null && normalizedRef.isNotEmpty) return false;
         } else {
@@ -5629,9 +5625,14 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
         if (!matchesDiag) return false;
       }
 
-      // 11. Fixed Treatment filter
+      // 11. Medication filter
       if (_selectedTreatment != 'all') {
         if (!_matchesTreatment(p, visit, _selectedTreatment)) return false;
+      }
+
+      // 11b. Pessary Fitted quick chip filter
+      if (_pessaryOnly) {
+        if (!_matchesTreatment(p, visit, 'pessary')) return false;
       }
 
       // 12. Consultation filter (परामर्श)
@@ -5798,7 +5799,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             surgeryScheerCount: surgeryScheerCount,
                             surgeryModelCount: surgeryModelCount,
                             surgeryGovCount: surgeryGovCount,
+                            surgeryDoneCount: surgeryDoneCount,
                             surgeryNoReferralCount: surgeryNoReferralCount,
+                            pessaryFittedCount: pessaryFittedCount,
                             customSurgeryHospitals: customSurgeryHospitals,
                             customSurgeryHospitalCounts: customSurgeryHospitalCounts,
                             ageUnder20Count: ageUnder20,
@@ -5847,7 +5850,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                           surgeryScheerCount: surgeryScheerCount,
                           surgeryModelCount: surgeryModelCount,
                           surgeryGovCount: surgeryGovCount,
+                          surgeryDoneCount: surgeryDoneCount,
                           surgeryNoReferralCount: surgeryNoReferralCount,
+                          pessaryFittedCount: pessaryFittedCount,
                           customSurgeryHospitals: customSurgeryHospitals,
                           customSurgeryHospitalCounts: customSurgeryHospitalCounts,
                           ageUnder20Count: ageUnder20,
@@ -6300,7 +6305,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
     required int surgeryScheerCount,
     required int surgeryModelCount,
     required int surgeryGovCount,
+    required int surgeryDoneCount,
     required int surgeryNoReferralCount,
+    required int pessaryFittedCount,
     required Map<String, String> customSurgeryHospitals,
     required Map<String, int> customSurgeryHospitalCounts,
     required int ageUnder20Count,
@@ -6511,16 +6518,24 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
               value: entry.key,
               child: buildOptionRow(entry.value, customSurgeryHospitalCounts[entry.key] ?? 0),
             )),
+        if (surgeryDoneCount > 0 || _selectedSurgery == 'surgery_done')
+          DropdownMenuItem(
+            value: 'surgery_done',
+            child: buildOptionRow('Surgery History / Done (शल्यक्रिया भएको)', surgeryDoneCount),
+          ),
         DropdownMenuItem(
           value: 'none',
           child: buildOptionRow('No Referral (सिफारिस नभएको)', surgeryNoReferralCount),
         ),
       ],
-      onChanged: (v) => setState(() {
-        _selectedSurgery = v ?? 'all';
-        _registryPage = 0;
-        if (_activeTab == 'charts' || _activeTab == 'camps') _activeTab = 'overview';
-      }),
+      onChanged: (v) {
+        setState(() {
+          _selectedSurgery = v ?? 'all';
+          _registryPage = 0;
+          if (_activeTab == 'charts' || _activeTab == 'camps') _activeTab = 'overview';
+        });
+        _fetchDataForCamp(_selectedCampId);
+      },
     );
 
     final ageDropdown = DropdownButtonFormField<String>(
@@ -6610,13 +6625,13 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       initialValue: _selectedTreatment,
       isExpanded: true,
       decoration: filterInputDecoration(
-        labelText: 'Treatment Modality',
+        labelText: 'Medication (औषधी)',
         prefixIcon: Icons.medication_liquid_rounded,
       ),
       items: [
         DropdownMenuItem(
           value: 'all',
-          child: buildOptionRow('All Treatments', campScopedPatientsCount, isBold: true),
+          child: buildOptionRow('All Medications (सबै औषधी)', campScopedPatientsCount, isBold: true),
         ),
         ...treatmentDefinitions.entries.map((entry) => DropdownMenuItem(
               value: entry.key,
@@ -6740,6 +6755,29 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        FilterChip(
+          label: Text(
+            pessaryFittedCount > 0
+                ? 'Pessary Fitted (रिङ पेसरी) ($pessaryFittedCount)'
+                : 'Pessary Fitted (रिङ पेसरी)',
+            style: const TextStyle(fontSize: 11.5),
+          ),
+          selected: _pessaryOnly,
+          selectedColor: const Color(0xFFF3E8FF),
+          checkmarkColor: AppTheme.brandPurple,
+          labelStyle: TextStyle(
+            color: _pessaryOnly ? AppTheme.brandPurple : const Color(0xFF334155),
+            fontWeight: _pessaryOnly ? FontWeight.bold : FontWeight.normal,
+          ),
+          onSelected: (val) {
+            setState(() {
+              _pessaryOnly = val;
+              _registryPage = 0;
+              if (_activeTab == 'charts' || _activeTab == 'camps') _activeTab = 'overview';
+            });
+            _fetchDataForCamp(_selectedCampId);
+          },
+        ),
         FilterChip(
           label: const Text('Hypertension Alert (HTN >= 140/90)', style: TextStyle(fontSize: 11.5)),
           selected: _highBpOnly,
