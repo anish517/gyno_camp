@@ -25,7 +25,7 @@ class ExcelReportService {
 
   static String _formatDualDate(DateTime dt, DateFormat adFmt) {
     final bs = NepaliDateHelper.formatBsDate(dt);
-    return '$bs BS (${adFmt.format(dt)} AD)';
+    return '$bs (${adFmt.format(dt)} AD)';
   }
 
   static String _extractStation1Complaints(ClinicalVisitModel? visit) {
@@ -150,7 +150,7 @@ class ExcelReportService {
       TextCellValue('End Date:'),
       TextCellValue(_formatDualDate(summary.endDate, dateFormatter)),
       TextCellValue('Generated At:'),
-      TextCellValue('${NepaliDateHelper.formatBsDate(summary.generatedAt)} BS (${timeFormatter.format(summary.generatedAt)} AD)'),
+      TextCellValue('${NepaliDateHelper.formatBsDate(summary.generatedAt)} (${timeFormatter.format(summary.generatedAt)} AD)'),
     ]);
     if (summary.appliedFilters.isNotEmpty) {
       final filterSummary = summary.appliedFilters.entries
@@ -465,28 +465,41 @@ class ExcelReportService {
           ? p.campCode
           : (p.patientId.split('-').length >= 2 ? p.patientId.split('-')[1] : summary.campCode);
 
-      final allMeds = v != null
-          ? v.uniqueAllMedications.where((m) {
-              final low = m.trim().toLowerCase();
-              return !ReportAggregationService.isDosageInstruction(m) &&
-                  low != 'ring pessary' &&
-                  low != 'pessary';
-            }).toList()
-          : const <String>[];
+      final rawMeds = v != null
+          ? v.uniqueAllMedications
+          : ClinicalConstants.combineUniqueMedications(
+              p.medications,
+              p.customMedication,
+            );
+      final allMeds = rawMeds.where((m) {
+        final low = m.trim().toLowerCase();
+        return low.isNotEmpty &&
+            !ReportAggregationService.isDosageInstruction(m) &&
+            low != 'ring pessary' &&
+            low != 'pessary';
+      }).toList();
       final medsStr = allMeds.isNotEmpty ? allMeds.join(', ') : 'None';
 
-      final hasPessaryType = v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty;
-      final hasPessarySize = v?.pessarySize != null && v!.pessarySize!.trim().isNotEmpty;
-      final pessaryStr = (v != null && (hasPessaryType || hasPessarySize))
+      final effPessaryType = (v?.pessaryType?.trim().isNotEmpty == true)
+          ? v!.pessaryType!.trim()
+          : (p.pessaryType?.trim() ?? '');
+      final effPessarySize = (v?.pessarySize?.trim().isNotEmpty == true)
+          ? v!.formattedPessarySize
+          : (p.pessarySize?.trim() ?? '');
+      final hasPessaryType = effPessaryType.isNotEmpty;
+      final hasPessarySize = effPessarySize.isNotEmpty;
+      final pessaryStr = (hasPessaryType || hasPessarySize)
           ? () {
-              final effectiveType = hasPessaryType ? v.pessaryType!.trim() : 'Ring';
-              return hasPessarySize ? '$effectiveType (${v.formattedPessarySize})' : effectiveType;
+              final effectiveType = hasPessaryType ? effPessaryType : 'Ring';
+              return hasPessarySize ? '$effectiveType ($effPessarySize)' : effectiveType;
             }()
           : 'None';
 
-      final reasonsStr = p.reasonsForVisit.where((r) => r.trim().isNotEmpty).isNotEmpty
-          ? p.reasonsForVisit.where((r) => r.trim().isNotEmpty).join(', ')
-          : 'None';
+      final cleanedReasons = p.reasonsForVisit
+          .map((r) => r.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim())
+          .where((r) => r.isNotEmpty)
+          .toList();
+      final reasonsStr = cleanedReasons.isNotEmpty ? cleanedReasons.join(', ') : 'None';
       final station1ComplaintsStr = _extractStation1Complaints(v);
 
       final rawTLevel = (v?.treatmentLevel?.trim().isNotEmpty == true)
@@ -502,10 +515,23 @@ class ExcelReportService {
           ? '${v?.systolicBp ?? "—"}/${v?.diastolicBp ?? "—"}'
           : 'N/A';
 
-      final diagList = v?.diagnoses.where((d) => d.trim().isNotEmpty).toList() ?? const <String>[];
+      final diagList = (v != null && v.diagnoses.isNotEmpty)
+          ? v.diagnoses.where((d) => d.trim().isNotEmpty).toList()
+          : p.diagnoses.where((d) => d.trim().isNotEmpty).toList();
       final counselingList = v?.counseling.where((c) => c.trim().isNotEmpty).toList() ?? const <String>[];
-      final surgRefStr = (v?.surgicalReferral?.trim().isNotEmpty == true) ? v!.surgicalReferral!.trim() : 'None';
-      final followUpDestStr = (v?.followUpDestination?.trim().isNotEmpty == true) ? v!.followUpDestination!.trim() : 'None';
+      final normSurgRef = ClinicalConstants.normalizeSurgicalReferral(
+        v?.surgicalReferral?.trim().isNotEmpty == true ? v!.surgicalReferral : p.surgicalReferral,
+      );
+      final surgRefStr = normSurgRef ?? 'None';
+      final followUpDestStr = (v?.followUpDestination?.trim().isNotEmpty == true)
+          ? v!.followUpDestination!.trim()
+          : 'None';
+      final rawWard = p.ward.trim();
+      final wardInt = int.tryParse(rawWard);
+      final validWard = (wardInt != null && wardInt > 0)
+          ? wardInt.toString().padLeft(2, '0')
+          : (rawWard != '0' && rawWard != '00' ? rawWard : '');
+      final effHighestPop = v?.highestPopStage ?? p.highestPopStage;
       final notesStr = (v?.outtakeNotes?.trim().isNotEmpty == true)
           ? v!.outtakeNotes!.trim()
           : ((v?.followUpNotes?.trim().isNotEmpty == true) ? v!.followUpNotes!.trim() : '');
@@ -522,7 +548,7 @@ class ExcelReportService {
         _safeText(p.province),
         _safeText(p.district),
         _safeText(p.municipality),
-        _safeText(p.ward.trim().isNotEmpty ? p.ward.trim() : ''),
+        _safeText(validWard),
         _safeText(p.relationshipType ?? ''),
         _safeText(p.spouseOrFatherName ?? ''),
         _safeText(p.contactPerson ?? ''),
@@ -544,7 +570,7 @@ class ExcelReportService {
         v?.popAnteriorStage != null ? IntCellValue(v!.popAnteriorStage!) : TextCellValue('N/A'),
         v?.popMiddleStage != null ? IntCellValue(v!.popMiddleStage!) : TextCellValue('N/A'),
         v?.popPosteriorStage != null ? IntCellValue(v!.popPosteriorStage!) : TextCellValue('N/A'),
-        v?.highestPopStage != null ? IntCellValue(v!.highestPopStage!) : TextCellValue('N/A'),
+        effHighestPop != null ? IntCellValue(effHighestPop) : TextCellValue('N/A'),
         _safeText(bpStr),
         v?.pulse != null ? IntCellValue(v!.pulse!) : TextCellValue('N/A'),
         v?.spo2 != null ? IntCellValue(v!.spo2!) : TextCellValue('N/A'),

@@ -511,14 +511,14 @@ class PdfReportService {
                       ),
                       pw.SizedBox(height: 4),
                       pw.Text(
-                        'Period: ${NepaliDateHelper.formatBsDate(summary.startDate)} to ${NepaliDateHelper.formatBsDate(summary.endDate)} BS (${dateFormatter.format(summary.startDate)} - ${dateFormatter.format(summary.endDate)} AD)',
+                        'Period: ${NepaliDateHelper.formatBsDate(summary.startDate)} to ${NepaliDateHelper.formatBsDate(summary.endDate)} (${dateFormatter.format(summary.startDate)} - ${dateFormatter.format(summary.endDate)} AD)',
                         style: pw.TextStyle(
                           fontSize: 8.5,
                           color: PdfColors.grey700,
                         ),
                       ),
                       pw.Text(
-                        'Generated: ${NepaliDateHelper.formatBsDate(summary.generatedAt)} BS (${timeFormatter.format(summary.generatedAt)} AD)',
+                        'Generated: ${NepaliDateHelper.formatBsDate(summary.generatedAt)} (${timeFormatter.format(summary.generatedAt)} AD)',
                         style: pw.TextStyle(
                           fontSize: 8,
                           color: PdfColors.grey600,
@@ -1257,25 +1257,25 @@ class PdfReportService {
                   'Date',
                 ],
                 columnWidths: {
-                  0: const pw.FlexColumnWidth(1.1), // ID
-                  1: const pw.FlexColumnWidth(1.6), // Name
-                  2: const pw.FlexColumnWidth(0.7), // Camp
+                  0: const pw.FlexColumnWidth(1.3), // ID
+                  1: const pw.FlexColumnWidth(1.45), // Name
+                  2: const pw.FlexColumnWidth(0.65), // Camp
                   3: const pw.FlexColumnWidth(0.5), // Age
                   4: const pw.FlexColumnWidth(1.0), // Mobile
                   5: const pw.FlexColumnWidth(1.2), // Location
-                  6: const pw.FlexColumnWidth(0.75), // Marital
+                  6: const pw.FlexColumnWidth(0.95), // Marital
                   7: const pw.FlexColumnWidth(1.1), // Guardian
-                  8: const pw.FlexColumnWidth(1.5), // Complaints
-                  9: const pw.FlexColumnWidth(0.9), // Level
+                  8: const pw.FlexColumnWidth(1.4), // Complaints
+                  9: const pw.FlexColumnWidth(1.05), // Level
                   10: const pw.FlexColumnWidth(0.65), // POP
-                  11: const pw.FlexColumnWidth(1.6), // Diagnoses
-                  12: const pw.FlexColumnWidth(1.5), // Meds
+                  11: const pw.FlexColumnWidth(1.45), // Diagnoses
+                  12: const pw.FlexColumnWidth(1.35), // Meds
                   13: const pw.FlexColumnWidth(1.0), // Pessary
                   14: const pw.FlexColumnWidth(1.0), // Referral
                   15: const pw.FlexColumnWidth(1.0), // Destination
-                  16: const pw.FlexColumnWidth(1.2), // Doctor
-                  17: const pw.FlexColumnWidth(1.1), // Nurse
-                  18: const pw.FlexColumnWidth(1.0), // Date
+                  16: const pw.FlexColumnWidth(1.1), // Doctor
+                  17: const pw.FlexColumnWidth(1.0), // Nurse
+                  18: const pw.FlexColumnWidth(1.05), // Date
                 },
                 data: summary.patients.map((p) {
                   final v = visitByPatientId[p.patientId] ??
@@ -1287,24 +1287,35 @@ class PdfReportService {
                             ? p.patientId.split('-')[1]
                             : summary.campCode);
 
-                  final allMeds = v != null
-                      ? v.uniqueAllMedications.where((m) {
-                          final low = m.trim().toLowerCase();
-                          return !ReportAggregationService.isDosageInstruction(m) &&
-                              low != 'ring pessary' &&
-                              low != 'pessary';
-                        }).toList()
-                      : const <String>[];
+                  final rawMeds = v != null
+                      ? v.uniqueAllMedications
+                      : ClinicalConstants.combineUniqueMedications(
+                          p.medications,
+                          p.customMedication,
+                        );
+                  final allMeds = rawMeds.where((m) {
+                    final low = m.trim().toLowerCase();
+                    return low.isNotEmpty &&
+                        !ReportAggregationService.isDosageInstruction(m) &&
+                        low != 'ring pessary' &&
+                        low != 'pessary';
+                  }).toList();
                   final medsStr = allMeds.isNotEmpty
                       ? allMeds.join(', ')
-                      : 'None';
+                      : '-';
 
-                  final hasPessaryType = v?.pessaryType != null && v!.pessaryType!.trim().isNotEmpty;
-                  final hasPessarySize = v?.pessarySize != null && v!.pessarySize!.trim().isNotEmpty;
-                  final pessaryStr = (v != null && (hasPessaryType || hasPessarySize))
+                  final effPessaryType = (v?.pessaryType?.trim().isNotEmpty == true)
+                      ? v!.pessaryType!.trim()
+                      : (p.pessaryType?.trim() ?? '');
+                  final effPessarySize = (v?.pessarySize?.trim().isNotEmpty == true)
+                      ? v!.formattedPessarySize
+                      : (p.pessarySize?.trim() ?? '');
+                  final hasPessaryType = effPessaryType.isNotEmpty;
+                  final hasPessarySize = effPessarySize.isNotEmpty;
+                  final pessaryStr = (hasPessaryType || hasPessarySize)
                       ? () {
-                          final effectiveType = hasPessaryType ? v.pessaryType!.trim() : 'Ring';
-                          return hasPessarySize ? '$effectiveType (${v.formattedPessarySize})' : effectiveType;
+                          final effectiveType = hasPessaryType ? effPessaryType : 'Ring';
+                          return hasPessarySize ? '$effectiveType ($effPessarySize)' : effectiveType;
                         }()
                       : '-';
 
@@ -1340,53 +1351,104 @@ class PdfReportService {
                       ? v!.treatmentLevel!.trim()
                       : (p.treatmentLevel?.trim() ?? '');
                   final tLevelShort = (pTLevel == 'gyno_checkup' || pTLevel == 'full_check_up')
-                      ? 'Gynocheck'
+                      ? 'Gynocheckup'
                       : ((pTLevel == 'counseling' || pTLevel == 'council_level') ? 'Counseling' : '-');
 
+                  final rawWard = p.ward.trim();
+                  final wardInt = int.tryParse(rawWard);
+                  final validWardLabel = (wardInt != null && wardInt > 0)
+                      ? 'W${wardInt.toString().padLeft(2, '0')}'
+                      : (rawWard.isNotEmpty && rawWard != '0' && rawWard != '00' ? 'W$rawWard' : '');
                   final locParts = <String>[
-                    if (p.ward.trim().isNotEmpty) 'W${p.ward.trim()}',
+                    if (validWardLabel.isNotEmpty) validWardLabel,
                     if (p.municipality.trim().isNotEmpty) p.municipality.trim(),
                   ];
                   final locStr = locParts.isNotEmpty ? locParts.join(', ') : '-';
 
-                  final complaintSet = <String>{
-                    ...p.reasonsForVisit.map((r) => r.trim()).where((r) => r.isNotEmpty),
+                  // Humanize snake_case keys and deduplicate synonymous Section B + Station 1 labels
+                  final rawComplaints = <String>[
+                    ...p.reasonsForVisit,
                     if (v != null && v.anamnesisComplaints['clinicalComplaints'] is List)
                       ...(v.anamnesisComplaints['clinicalComplaints'] as List)
-                          .map((c) => c?.toString().replaceAll('_', ' ').trim() ?? '')
-                          .where((c) => c.isNotEmpty),
-                  };
+                          .map((c) => c?.toString() ?? '')
+                    else
+                      ...p.clinicalComplaints,
+                  ];
+                  final dedupedComplaints = <String, String>{};
+                  for (final raw in rawComplaints) {
+                    final clean = raw.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+                    if (clean.isEmpty) continue;
+                    final low = clean.toLowerCase();
+                    final String canonicalKey;
+                    if (low == 'prolapse' || low.contains('hanging out')) {
+                      canonicalKey = 'prolapse';
+                    } else if (low == 'discharge' || low.contains('discharge') || low.contains('itching')) {
+                      canonicalKey = 'discharge';
+                    } else if (low == 'urine' || low.contains('urine') || low.contains('incontinence')) {
+                      canonicalKey = 'urine';
+                    } else if (low == 'stool' || low.contains('stool')) {
+                      canonicalKey = 'stool';
+                    } else if (low == 'menstrual' || low.contains('menstrual')) {
+                      canonicalKey = 'menstrual';
+                    } else if (low.contains('infertility')) {
+                      canonicalKey = 'infertility';
+                    } else if (low == 'checkup' || low == 'general checkup') {
+                      canonicalKey = 'checkup';
+                    } else {
+                      canonicalKey = low;
+                    }
+                    final existing = dedupedComplaints[canonicalKey];
+                    // Prefer the more descriptive human label (e.g. 'something hanging out' over 'prolapse')
+                    if (existing == null || clean.length > existing.length) {
+                      dedupedComplaints[canonicalKey] = clean;
+                    }
+                  }
+                  if (dedupedComplaints.containsKey('pain') &&
+                      (dedupedComplaints.containsKey('lower abdomen pain') ||
+                          dedupedComplaints.containsKey('lower back pain'))) {
+                    dedupedComplaints.remove('pain');
+                  }
+                  final complaintList = dedupedComplaints.values.toList();
+
+                  final effPopStage = v?.highestPopStage ?? p.highestPopStage;
+                  final effDiagnoses = (v != null && v.diagnoses.isNotEmpty)
+                      ? v.diagnoses.where((d) => d.trim().isNotEmpty).toList()
+                      : p.diagnoses.where((d) => d.trim().isNotEmpty).toList();
+                  final effReferral = ClinicalConstants.normalizeSurgicalReferral(
+                    v?.surgicalReferral?.trim().isNotEmpty == true
+                        ? v!.surgicalReferral
+                        : p.surgicalReferral,
+                  );
+                  final effDestination = v?.followUpDestination?.trim() ?? '';
 
                   return [
                     PdfReportService.sanitizeText(p.patientId),
                     PdfReportService.sanitizeText(
-                      '${p.firstName} ${p.surname}',
+                      '${p.firstName} ${p.surname}'.trim(),
                     ),
                     PdfReportService.sanitizeText(campCode),
                     p.age > 0 ? p.age.toString() : '-',
-                    PdfReportService.sanitizeText(p.mobile),
+                    PdfReportService.sanitizeText(p.mobile.trim().isNotEmpty ? p.mobile.trim() : '-'),
                     PdfReportService.sanitizeText(locStr),
                     PdfReportService.sanitizeText(p.maritalStatus.trim().isNotEmpty ? p.maritalStatus : '-'),
-                    PdfReportService.sanitizeText(p.spouseOrFatherName ?? '-'),
                     PdfReportService.sanitizeText(
-                      complaintSet.isNotEmpty ? complaintSet.join(', ') : '-',
+                      p.spouseOrFatherName?.trim().isNotEmpty == true ? p.spouseOrFatherName!.trim() : '-',
+                    ),
+                    PdfReportService.sanitizeText(
+                      complaintList.isNotEmpty ? complaintList.join(', ') : '-',
                     ),
                     PdfReportService.sanitizeText(tLevelShort),
-                    v?.highestPopStage != null ? 'Stage ${v!.highestPopStage}' : '-',
+                    effPopStage != null ? 'Stage $effPopStage' : '-',
                     PdfReportService.sanitizeText(
-                      v?.diagnoses.isNotEmpty == true
-                          ? v!.diagnoses.join(', ')
-                          : 'None',
+                      effDiagnoses.isNotEmpty ? effDiagnoses.join(', ') : '-',
                     ),
                     PdfReportService.sanitizeText(medsStr),
                     PdfReportService.sanitizeText(pessaryStr),
-                    PdfReportService.sanitizeText(v?.surgicalReferral?.trim().isNotEmpty == true ? v!.surgicalReferral! : '-'),
-                    PdfReportService.sanitizeText(
-                      v?.followUpDestination?.trim().isNotEmpty == true ? v!.followUpDestination! : '-',
-                    ),
+                    PdfReportService.sanitizeText(effReferral ?? '-'),
+                    PdfReportService.sanitizeText(effDestination.isNotEmpty ? effDestination : '-'),
                     PdfReportService.sanitizeText(docName),
                     PdfReportService.sanitizeText(nurseName.isNotEmpty ? nurseName : '-'),
-                    '${NepaliDateHelper.formatBsDate(p.intakeDate)} BS',
+                    NepaliDateHelper.formatBsDate(p.intakeDate),
                   ];
                 }).toList(),
               ),

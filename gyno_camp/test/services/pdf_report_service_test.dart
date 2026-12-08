@@ -1074,6 +1074,68 @@ void main() {
       expect(blankText, contains('P2'));
       expect(RegExp('Token:').allMatches(blankText).length, 2);
     });
+
+    test('Comprehensive Patient Register PDF avoids BS BS, fixes Gynocheckup, deduplicates snake_case complaints, suppresses W00, and falls back to PatientModel clinical fields', () async {
+      final camp = CampModel(
+        id: 'camp-audit-01',
+        campCode: '001',
+        name: 'Marsyangdi',
+        province: 'Gandaki',
+        district: 'Lamjung',
+        municipality: 'Marsyangdi',
+        ward: '03',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 11, 10),
+        endDate: DateTime(2026, 11, 14),
+        createdAt: DateTime(2026, 11, 10),
+      );
+      final patientWithFallback = PatientModel(
+        id: 'pat-fallback-1',
+        patientId: 'GC-001-2026-00566',
+        campId: camp.id,
+        campCode: '001',
+        intakeDate: DateTime(2026, 11, 10),
+        firstName: 'SITA',
+        surname: 'POKHAREL',
+        age: 65,
+        ward: '00',
+        municipality: 'MARSYANGDI',
+        maritalStatus: 'unmarried',
+        mobile: '',
+        treatmentLevel: 'gyno_checkup',
+        reasonsForVisit: const ['something_hanging_out', 'discharge and or itching'],
+        clinicalComplaints: const ['prolapse', 'discharge'],
+        highestPopStage: 2,
+        diagnoses: const ['atrophy vagina'],
+        medications: const ['estradiol crème'],
+        pessaryType: 'ring',
+        pessarySize: '58mm',
+        surgicalReferral: 'None',
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 11, 10),
+      );
+      final summary = aggregationService.aggregate(
+        camp: camp,
+        patients: [patientWithFallback],
+        visits: const [],
+        generatedBy: 'Admin',
+      );
+
+      final pdfBytes = await pdfService.generateCampSummaryPdf(summary);
+      final pdfText = decodePdfText(pdfBytes);
+
+      expect(pdfText, isNot(contains('BS BS')));
+      expect(pdfText, contains('Gynocheckup'));
+      expect(pdfText, isNot(contains('something_hanging_out')));
+      expect(pdfText, contains('something hanging out'));
+      expect(pdfText, isNot(contains('something hanging out, prolapse')));
+      expect(pdfText, isNot(contains('W00')));
+      expect(pdfText, contains('MARSYANGDI'));
+      expect(pdfText, contains('Stage 2'));
+      expect(pdfText, contains('atrophy vagina'));
+      expect(pdfText, contains('ring (58mm)'));
+    });
   });
 }
 
