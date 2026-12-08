@@ -109,5 +109,70 @@ void main() {
       expect(decoded.tables.keys, contains('Patient_Register'));
       expect(decoded.tables.keys, contains('Pathology_Prescriptions'));
     });
+
+    test('omits double BS BS dates, humanizes snake_case reasons, hides 00 ward, and uses PatientModel clinical fallbacks', () {
+      final camp = CampModel(
+        id: 'camp-excel-audit',
+        campCode: '001',
+        name: 'Marsyangdi',
+        district: 'Lamjung',
+        municipality: 'Marsyangdi',
+        ward: '03',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 11, 10),
+        endDate: DateTime(2026, 11, 14),
+        createdAt: DateTime(2026, 11, 10),
+      );
+      final patient = PatientModel(
+        id: 'p-fallback',
+        patientId: 'GC-001-2026-0001',
+        campId: camp.id,
+        campCode: '001',
+        intakeDate: DateTime(2026, 11, 10),
+        firstName: 'SITA',
+        surname: 'POKHAREL',
+        age: 60,
+        mobile: '',
+        ward: '00',
+        municipality: 'MARSYANGDI',
+        reasonsForVisit: const ['something_hanging_out'],
+        highestPopStage: 2,
+        diagnoses: const ['atrophy vagina'],
+        medications: const ['estradiol crème'],
+        pessaryType: 'ring',
+        pessarySize: '58mm',
+        surgicalReferral: 'None',
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 11, 10),
+      );
+      final summary = aggregationService.aggregate(
+        camp: camp,
+        patients: [patient],
+        visits: const [],
+        generatedBy: 'Admin',
+      );
+
+      final bytes = excelService.generateCampSummaryExcel(summary);
+      final decoded = Excel.decodeBytes(bytes);
+
+      for (final sheetName in ['Camp_Summary', 'Patient_Register']) {
+        final sheet = decoded.tables[sheetName]!;
+        for (final row in sheet.rows) {
+          for (final cell in row) {
+            final text = cell?.value?.toString() ?? '';
+            expect(text, isNot(contains('BS BS')), reason: 'Sheet $sheetName contained duplicate BS BS');
+          }
+        }
+      }
+
+      final registerRow = decoded.tables['Patient_Register']!.row(1).map((c) => c?.value?.toString() ?? '').toList();
+      expect(registerRow, isNot(contains('00')));
+      expect(registerRow, isNot(contains('something_hanging_out')));
+      expect(registerRow, contains('something hanging out'));
+      expect(registerRow, contains('atrophy vagina'));
+      expect(registerRow, contains('estradiol crème'));
+      expect(registerRow, contains('ring (58mm)'));
+    });
   });
 }
