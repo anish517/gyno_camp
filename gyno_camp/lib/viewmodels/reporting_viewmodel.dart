@@ -85,6 +85,8 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? complaintFilter,
     String? visitReasonFilter,
     String? treatmentLevelFilter,
@@ -106,6 +108,8 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
         diagnosisFilter: diagnosisFilter,
         popStageFilter: popStageFilter,
         treatmentFilter: treatmentFilter,
+        surgicalReferralFilter: surgicalReferralFilter,
+        pessaryOnly: pessaryOnly,
         complaintFilter: complaintFilter,
         visitReasonFilter: visitReasonFilter,
         treatmentLevelFilter: treatmentLevelFilter,
@@ -119,6 +123,8 @@ class ReportingViewModel extends StateNotifier<ReportingState> {
           (diagnosisFilter != null && diagnosisFilter.isNotEmpty && diagnosisFilter != 'all') ||
           (popStageFilter != null && popStageFilter.isNotEmpty && popStageFilter != 'all') ||
           (treatmentFilter != null && treatmentFilter.isNotEmpty && treatmentFilter != 'all') ||
+          (surgicalReferralFilter != null && surgicalReferralFilter.isNotEmpty && surgicalReferralFilter != 'all') ||
+          pessaryOnly ||
           (complaintFilter != null && complaintFilter.isNotEmpty && complaintFilter != 'all') ||
           (visitReasonFilter != null && visitReasonFilter.isNotEmpty && visitReasonFilter != 'all') ||
           (treatmentLevelFilter != null && treatmentLevelFilter.isNotEmpty && treatmentLevelFilter != 'all');

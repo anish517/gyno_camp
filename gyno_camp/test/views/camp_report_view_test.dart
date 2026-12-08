@@ -65,6 +65,9 @@ class FakeLookupRepositoryForReport implements ILookupRepository {
 class FakeReportingRepository implements IReportingRepository {
   String? lastVisitReasonFilter;
   String? lastComplaintFilter;
+  String? lastTreatmentFilter;
+  String? lastSurgicalReferralFilter;
+  bool lastPessaryOnly = false;
   CampReportSummaryModel summary = CampReportSummaryModel(
     campId: 'camp-ui-01',
     campCode: 'KTM01',
@@ -114,12 +117,17 @@ class FakeReportingRepository implements IReportingRepository {
     String? diagnosisFilter,
     String? popStageFilter,
     String? treatmentFilter,
+    String? surgicalReferralFilter,
+    bool pessaryOnly = false,
     String? treatmentLevelFilter,
     String? complaintFilter,
     String? visitReasonFilter,
   }) async {
     lastVisitReasonFilter = visitReasonFilter;
     lastComplaintFilter = complaintFilter;
+    lastTreatmentFilter = treatmentFilter;
+    lastSurgicalReferralFilter = surgicalReferralFilter;
+    lastPessaryOnly = pessaryOnly;
     return summary;
   }
 
@@ -501,6 +509,81 @@ void main() {
       // Active chip + repository call succeeded with 0 DropdownButton assertion failures
       expect(fakeRepo.lastVisitReasonFilter, 'pain');
       expect(find.textContaining('Reason:'), findsOneWidget);
+    });
+
+    testWidgets('Medication dropdown is medicine-only (no Rx:/Ref:/Surgery/Pessary/Counseling) and composes with Surgical Referral + Pessary chip', (tester) async {
+      tester.view.physicalSize = const Size(1400, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final fakeRepo = FakeReportingRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            reportingRepositoryProvider.overrideWithValue(fakeRepo),
+            lookupRepositoryProvider.overrideWithValue(FakeLookupRepositoryForReport()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const CampReportView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pessary Fitted is available as a dedicated quick FilterChip with count
+      final pessaryChip = find.byKey(const ValueKey('camp_report_pessary_chip'));
+      expect(pessaryChip, findsOneWidget);
+      expect(find.text('Pessary Fitted (रिङ पेसरी) (8)'), findsOneWidget);
+
+      // Open Medication dropdown: strictly medicines without Rx: prefix, no Ref:/Counseling/Surgery/Pessary
+      final medDropdown = find.byKey(const ValueKey('camp_report_medication_dropdown'));
+      expect(medDropdown, findsOneWidget);
+      await tester.ensureVisible(medDropdown);
+      await tester.tap(medDropdown);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Any Medication Prescribed (औषधी दिइएको)'), findsWidgets);
+      expect(find.text('Ciprofloxacin 500mg'), findsWidgets);
+      expect(find.text('Metronidazole 400mg'), findsWidgets);
+      expect(find.textContaining('Rx:'), findsNothing);
+      expect(find.textContaining('Ref:'), findsNothing);
+      expect(find.text('Specific Counseling (विशेष परामर्श)'), findsNothing);
+      expect(find.text('All Treatments'), findsNothing);
+
+      // Select Metronidazole 400mg
+      await tester.tap(find.text('Metronidazole 400mg').last);
+      await tester.pumpAndSettle();
+      expect(fakeRepo.lastTreatmentFilter, 'med:metronidazole 400mg');
+      expect(fakeRepo.lastSurgicalReferralFilter, isNull);
+      expect(fakeRepo.lastPessaryOnly, isFalse);
+
+      // Toggle Pessary Fitted chip -> composes with Medication (AND)
+      await tester.ensureVisible(pessaryChip);
+      await tester.tap(pessaryChip);
+      await tester.pumpAndSettle();
+      expect(fakeRepo.lastTreatmentFilter, 'med:metronidazole 400mg');
+      expect(fakeRepo.lastPessaryOnly, isTrue);
+
+      // Select Model Hospital from dedicated Surgical Referral dropdown -> composes all three (AND)
+      final surgDropdown = find.byKey(const ValueKey('camp_report_surgery_dropdown'));
+      expect(surgDropdown, findsOneWidget);
+      await tester.ensureVisible(surgDropdown);
+      await tester.tap(surgDropdown);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Referred for Surgery (सिफारिस)'), findsWidgets);
+      expect(find.text('Model Hospital'), findsWidgets);
+      expect(find.text('No Referral (सिफारिस नभएको)'), findsWidgets);
+
+      await tester.tap(find.text('Model Hospital').last);
+      await tester.pumpAndSettle();
+      expect(fakeRepo.lastTreatmentFilter, 'med:metronidazole 400mg');
+      expect(fakeRepo.lastSurgicalReferralFilter, 'model');
+      expect(fakeRepo.lastPessaryOnly, isTrue);
     });
   });
 }

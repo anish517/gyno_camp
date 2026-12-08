@@ -4358,11 +4358,9 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
             allowedCampIds: allowedCampIds,
             diagnosisFilter: _selectedDiagnosis == 'all' ? null : _selectedDiagnosis,
             popStageFilter: _selectedPopStage == 'all' ? null : _selectedPopStage,
-            treatmentFilter: _selectedTreatment != 'all'
-                ? _selectedTreatment
-                : (_pessaryOnly
-                    ? 'pessary'
-                    : (_selectedSurgery == 'surgery_done' ? 'surgery_done' : null)),
+            treatmentFilter: _selectedTreatment == 'all' ? null : _selectedTreatment,
+            surgicalReferralFilter: _selectedSurgery == 'all' ? null : _selectedSurgery,
+            pessaryOnly: _pessaryOnly,
             doctorFilter: _selectedDoctor == 'all' ? null : _selectedDoctor,
             nurseFilter: _selectedNurse == 'all' ? null : _selectedNurse,
             visitReasonFilter: _selectedVisitReason == 'all' ? null : _selectedVisitReason,

@@ -351,6 +351,67 @@ void main() {
       );
       expect(backReason.totalPatientsRegistered, 1);
       expect(backReason.patients.single.patientId, '00002');
+
+      // 8. Composable AND filters: surgicalReferralFilter + pessaryOnly + treatmentFilter (Medication)
+      final p3 = PatientModel(
+        id: 'pat-flt-3',
+        patientId: '00003',
+        campId: 'camp-flt-01',
+        campCode: 'FLT01',
+        intakeDate: DateTime(2026, 11, 10),
+        firstName: 'Maya',
+        surname: 'Gurung',
+        age: 52,
+        ward: '03',
+        mobile: '9841000003',
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 11, 10),
+      );
+      await testDb.insert(DatabaseTables.tablePatients, p3.toMap());
+      final v3Init = ClinicalVisitModel(
+        id: 'vis-flt-3-init',
+        patientId: '00003',
+        campId: 'camp-flt-01',
+        visitDate: DateTime(2026, 11, 11),
+        highestPopStage: 2,
+        pessaryType: 'Ring',
+        pessarySize: '65mm',
+        medications: const ['estradiol crème'],
+        surgicalReferral: 'Model Hospital',
+        primaryDoctorName: 'Dr. Anita',
+        attendingDoctorNames: const ['Dr. Anita'],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 11, 11),
+      );
+      await testDb.insert(DatabaseTables.tableClinicalVisits, v3Init.toMap());
+
+      final composed = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        treatmentFilter: 'med:estradiol crème',
+        surgicalReferralFilter: 'model',
+        pessaryOnly: true,
+      );
+      expect(composed.totalPatientsRegistered, 1);
+      expect(composed.patients.single.patientId, '00003');
+      expect(composed.appliedFilters['Medication'], 'estradiol crème');
+      expect(composed.appliedFilters['Surgical Referral'], 'model');
+      expect(composed.appliedFilters['Pessary'], 'Pessary Fitted');
+
+      final composedMismatch = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        treatmentFilter: 'med:estradiol crème',
+        surgicalReferralFilter: 'scheer',
+        pessaryOnly: true,
+      );
+      expect(composedMismatch.totalPatientsRegistered, 0);
+
+      final surgDoneViaParam = await reportingRepo.getCampSummary(
+        campId: 'camp-flt-01',
+        surgicalReferralFilter: 'surgery_done',
+      );
+      expect(surgDoneViaParam.totalPatientsRegistered, 1);
+      expect(surgDoneViaParam.patients.single.patientId, '00002');
     });
   });
 }
