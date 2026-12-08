@@ -938,7 +938,7 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    testWidgets('Treatment Modality dropdown includes recorded custom medications and avoids duplicate labelNe parentheses', (tester) async {
+    testWidgets('Medication dropdown lists only medicines without Rx prefix, avoids duplicate labelNe parentheses, and shows Pessary Fitted chip', (tester) async {
       tester.view.physicalSize = const Size(1200, 2000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -1032,16 +1032,21 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // Pessary Fitted is available as a dedicated quick FilterChip
+      expect(find.textContaining('Pessary Fitted (रिङ पेसरी)'), findsOneWidget);
+
       final treatmentDropdown = find.byKey(const ValueKey('treat_filter_all'));
       expect(treatmentDropdown, findsOneWidget);
       await tester.ensureVisible(treatmentDropdown);
       await tester.tap(treatmentDropdown);
       await tester.pumpAndSettle();
 
-      expect(find.text('Specific Counseling (विशेष परामर्श)'), findsWidgets);
-      expect(find.text('Counseling / Physiotherapy (परामर्श)'), findsNothing);
-      expect(find.text('Rx: Calcium + Vit D3'), findsWidgets);
-      expect(find.text('Rx: estradiol crème'), findsWidgets);
+      expect(find.text('Any Medication Prescribed (औषधी दिइएको)'), findsWidgets);
+      expect(find.text('Calcium + Vit D3'), findsWidgets);
+      expect(find.text('estradiol crème'), findsWidgets);
+      expect(find.textContaining('Rx:'), findsNothing);
+      expect(find.text('Specific Counseling (विशेष परामर्श)'), findsNothing);
+      expect(find.text('Surgical Referral (शल्यक्रिया प्रेषण)'), findsNothing);
       expect(find.textContaining('estradiol crème (estradiol crème)'), findsNothing);
     });
   });
