@@ -1343,49 +1343,6 @@ class HomeGatewayView extends ConsumerWidget {
                                 );
                               },
                             ),
-
-                            // Bottom Integrated Operational Status Strip
-                            const SizedBox(height: 18),
-                            const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 24,
-                              runSpacing: 10,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.corporate_fare_rounded, color: AppTheme.brandPurple, size: 15),
-                                    SizedBox(width: 6),
-                                    const Text('Tenant: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                                    Builder(
-                                      builder: (ctx) {
-                                        final org = ref.watch(effectiveOrganizationProvider);
-                                        return Text(org, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)));
-                                      },
-                                    ),
-                                  ],
-                                ),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.manage_accounts_outlined, color: Color(0xFF64748B), size: 15),
-                                    SizedBox(width: 6),
-                                    const Text('Console Root: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                                    Text(user?.name ?? 'Super Admin', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
-                                    const SizedBox(width: 4),
-                                    InkWell(
-                                      onTap: () => _showEditProfileDialog(context, ref, user),
-                                      child: const Tooltip(
-                                        message: 'Edit Profile & Organization',
-                                        child: Icon(Icons.edit_outlined, size: 13, color: AppTheme.brandPurple),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
                           ],
                         ),
                       ),
@@ -1615,7 +1572,57 @@ class HomeGatewayView extends ConsumerWidget {
                   );
                 },
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 14),
+
+              // Tenant & Console Root Strip (moved below 3 Telemetry Metric cards)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Wrap(
+                  spacing: 24,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.corporate_fare_rounded, color: AppTheme.brandPurple, size: 15),
+                        const SizedBox(width: 6),
+                        const Text('Tenant: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Builder(
+                          builder: (ctx) {
+                            final org = ref.watch(effectiveOrganizationProvider);
+                            return Text(org, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)));
+                          },
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.manage_accounts_outlined, color: Color(0xFF64748B), size: 15),
+                        const SizedBox(width: 6),
+                        const Text('Console Root: ', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Text(user?.name ?? 'Super Admin', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () => _showEditProfileDialog(context, ref, user),
+                          child: const Tooltip(
+                            message: 'Edit Profile & Organization',
+                            child: Icon(Icons.edit_outlined, size: 13, color: AppTheme.brandPurple),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
 
               // 4. ACTIVE CAMP SPOTLIGHT & SUPERVISOR FIELD WORKSTATION HUB
               _buildActiveCampSpotlight(context, ref, campState, patientState),
