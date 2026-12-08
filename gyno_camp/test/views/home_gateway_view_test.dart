@@ -245,6 +245,27 @@ void main() {
       expect(find.text('PKR02'), findsOneWidget);
       expect(find.text('Set Active'), findsOneWidget);
     });
+
+    testWidgets('shows Tenant and Console Root inside Sign Out / Account dialog instead of dashboard body', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(createTestWidget());
+      await tester.pumpAndSettle();
+
+      // Not shown on main dashboard body anymore
+      expect(find.text('Tenant: '), findsNothing);
+      expect(find.text('Console Root: '), findsNothing);
+
+      // Tap Sign Out / user pill to open Confirm Sign Out dialog
+      await tester.tap(find.text('Sign Out'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm Sign Out'), findsOneWidget);
+      expect(find.text('Tenant: '), findsOneWidget);
+      expect(find.text('Console Root: '), findsOneWidget);
+    });
   });
 
   group('HomeGatewayView Data Analyst Dashboard Widget Tests', () {
