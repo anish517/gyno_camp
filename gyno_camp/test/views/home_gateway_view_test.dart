@@ -207,7 +207,7 @@ void main() {
       expect(find.text('Clinical Override'), findsOneWidget);
     });
 
-    testWidgets('renders 4 Administrative Module Cards', (tester) async {
+    testWidgets('renders 3 Administrative Module Cards and hides Audit Ledger by default', (tester) async {
       tester.view.physicalSize = const Size(1280, 1200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -215,13 +215,13 @@ void main() {
       await tester.pumpWidget(createTestWidget());
       await tester.pumpAndSettle();
 
-      expect(find.text('4 System Modules Active'), findsOneWidget);
+      expect(find.text('3 System Modules Active'), findsOneWidget);
       expect(find.text('Camp Lifecycle & Interactive Calendar'), findsNothing);
       expect(find.text('Field Hardware Whitelist & Terminal Security'), findsNothing);
       expect(find.text('Staff & Personnel Directory (RBAC)'), findsOneWidget);
       expect(find.text('Clinical Master Data & Formulary'), findsOneWidget);
       expect(find.text('Executive Reports & Cohort Analytics'), findsOneWidget);
-      expect(find.text('Tamper-Evident System Audit Ledger'), findsOneWidget);
+      expect(find.text('Tamper-Evident System Audit Ledger'), findsNothing);
     });
 
     testWidgets('hides Disaster Recovery dock and opens Quick Camp Switcher modal', (tester) async {
@@ -364,6 +364,7 @@ void main() {
       expect(find.text('Field Hardware Whitelist & Terminal Security'), findsNothing);
       expect(find.text('Staff & Personnel Directory (RBAC)'), findsNothing);
       expect(find.text('Tamper-Evident System Audit Ledger'), findsNothing);
+      expect(find.text('My Activity'), findsNothing);
       expect(find.text('Disaster Recovery & Data Export Operations'), findsNothing);
     });
 
