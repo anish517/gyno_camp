@@ -2456,7 +2456,14 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                       TextButton.icon(
                         icon: const Icon(Icons.person_add_alt_1, size: 18),
                         label: const Text('Add Staff', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                        onPressed: () => _showAddNewStaffDialog(context, camp, assigned, setDialogState),
+                        onPressed: () => _showAddNewStaffDialog(
+                          context,
+                          camp,
+                          assigned,
+                          (fn) {
+                            if (innerCtx.mounted) setDialogState(fn);
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -2487,7 +2494,14 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
                                 ElevatedButton.icon(
                                   icon: const Icon(Icons.add),
                                   label: const Text('Register First Staff Member'),
-                                  onPressed: () => _showAddNewStaffDialog(context, camp, assigned, setDialogState),
+                                  onPressed: () => _showAddNewStaffDialog(
+                          context,
+                          camp,
+                          assigned,
+                          (fn) {
+                            if (innerCtx.mounted) setDialogState(fn);
+                          },
+                        ),
                                 ),
                               ],
                             ),
@@ -2633,6 +2647,7 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
     UserRole selectedRole = UserRole.dataTaker;
     bool obscurePassword = true;
     bool obscurePin = true;
+    bool isSaving = false;
     String? nameError;
     String? emailError;
     String? passwordError;
@@ -2777,110 +2792,132 @@ class _CampManagementViewState extends ConsumerState<CampManagementView> with Si
             ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.primaryTeal,
                   foregroundColor: Colors.white,
                 ),
-                onPressed: () async {
-                  final name = nameCtrl.text.trim();
-                  final email = emailCtrl.text.trim().toLowerCase();
-                  final password = passwordCtrl.text.trim();
-                  final pin = pinCtrl.text.trim();
+                onPressed: isSaving
+                    ? null
+                    : () async {
+                        final name = nameCtrl.text.trim();
+                        final email = emailCtrl.text.trim().toLowerCase();
+                        final password = passwordCtrl.text.trim();
+                        final pin = pinCtrl.text.trim();
 
-                  bool hasError = false;
-                  setInnerState(() {
-                    nameError = null;
-                    emailError = null;
-                    passwordError = null;
-                    pinError = null;
+                        bool hasError = false;
+                        setInnerState(() {
+                          nameError = null;
+                          emailError = null;
+                          passwordError = null;
+                          pinError = null;
 
-                    if (name.isEmpty) {
-                      nameError = 'Staff name is required';
-                      hasError = true;
-                    }
-                    if (email.isEmpty || !email.contains('@')) {
-                      emailError = 'Valid official email is required';
-                      hasError = true;
-                    }
-                    if (password.isEmpty) {
-                      passwordError = 'Password is required (min 6 chars)';
-                      hasError = true;
-                    } else if (password.length < 6) {
-                      passwordError = 'Initial password must be at least 6 characters (न्यूनतम ६ अक्षर)';
-                      hasError = true;
-                    }
-                    if (pin.isEmpty) {
-                      pinError = 'Station PIN is required';
-                      hasError = true;
-                    } else if (pin.length < 4 || pin.length > 6) {
-                      pinError = 'PIN must be between 4 and 6 digits';
-                      hasError = true;
-                    }
-                  });
+                          if (name.isEmpty) {
+                            nameError = 'Staff name is required';
+                            hasError = true;
+                          }
+                          if (email.isEmpty || !email.contains('@')) {
+                            emailError = 'Valid official email is required';
+                            hasError = true;
+                          }
+                          if (password.isEmpty) {
+                            passwordError = 'Password is required (min 6 chars)';
+                            hasError = true;
+                          } else if (password.length < 6) {
+                            passwordError = 'Initial password must be at least 6 characters (न्यूनतम ६ अक्षर)';
+                            hasError = true;
+                          }
+                          if (pin.isEmpty) {
+                            pinError = 'Station PIN is required';
+                            hasError = true;
+                          } else if (pin.length < 4 || pin.length > 6) {
+                            pinError = 'PIN must be between 4 and 6 digits';
+                            hasError = true;
+                          }
+                          if (!hasError) {
+                            isSaving = true;
+                          }
+                        });
 
-                  if (hasError) return;
+                        if (hasError) return;
 
-                  final user = ref.read(authStateProvider).currentUser;
-                  final deviceState = ref.read(deviceSecurityProvider);
-                  final messenger = ScaffoldMessenger.of(context);
-                  final newUser = UserModel(
-                    id: 'usr-${DateTime.now().millisecondsSinceEpoch}',
-                    name: name,
-                    email: email,
-                    phone: phoneCtrl.text.trim(),
-                    role: selectedRole,
-                    isActive: true,
-                    assignedCampIds: [camp.id],
-                    tenantId: user?.tenantId ?? 'tenant_default',
-                    tenantName: user?.tenantName ?? 'Community Health Outreach Mission',
-                    passwordHash: SecurityService.hashSha256(password),
-                    pinHash: SecurityService.hashPin(pin),
-                  );
-
-                  try {
-                    Navigator.pop(ctx);
-                    await ref.read(authRepositoryProvider).createUser(
-                          user: newUser,
-                          adminUserId: user?.id ?? 'admin-user',
-                          deviceId: deviceState.device?.deviceId ?? 'dev-admin',
+                        final user = ref.read(authStateProvider).currentUser;
+                        final deviceState = ref.read(deviceSecurityProvider);
+                        final messenger = ScaffoldMessenger.of(context);
+                        final newUser = UserModel(
+                          id: 'usr-${DateTime.now().millisecondsSinceEpoch}',
+                          name: name,
+                          email: email,
+                          phone: phoneCtrl.text.trim(),
+                          role: selectedRole,
+                          isActive: true,
+                          assignedCampIds: [camp.id],
+                          tenantId: user?.tenantId ?? 'tenant_default',
+                          tenantName: user?.tenantName ?? 'Community Health Outreach Mission',
+                          passwordHash: SecurityService.hashSha256(password),
+                          pinHash: SecurityService.hashPin(pin),
                         );
 
-                    assigned.add(newUser.id);
-                    await ref.read(campStateProvider.notifier).assignStaff(
-                          camp.id,
-                          assigned.toList(),
-                          adminUserId: user?.id ?? 'admin-user',
-                          deviceId: deviceState.device?.deviceId ?? 'dev-admin',
-                        );
+                        try {
+                          await ref.read(authRepositoryProvider).createUser(
+                                user: newUser,
+                                adminUserId: user?.id ?? 'admin-user',
+                                deviceId: deviceState.device?.deviceId ?? 'dev-admin',
+                              );
 
-                    ref.invalidate(allUsersProvider);
-                    ref.invalidate(staffUsersProvider);
-                    await ref.read(campStateProvider.notifier).loadCamps(silent: true);
+                          assigned.add(newUser.id);
+                          await ref.read(campStateProvider.notifier).assignStaff(
+                                camp.id,
+                                assigned.toList(),
+                                adminUserId: user?.id ?? 'admin-user',
+                                deviceId: deviceState.device?.deviceId ?? 'dev-admin',
+                              );
 
-                    setDialogState(() {});
+                          ref.invalidate(allUsersProvider);
+                          ref.invalidate(staffUsersProvider);
+                          await ref.read(campStateProvider.notifier).loadCamps(silent: true);
 
-                    if (mounted) {
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Text('Registered "$name" (PIN: $pin) and assigned to camp "${camp.name}".'),
-                          backgroundColor: AppTheme.successGreen,
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                          }
+                          setDialogState(() {});
+
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Registered "$name" (PIN: $pin) and assigned to camp "${camp.name}".'),
+                                backgroundColor: AppTheme.successGreen,
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (innerCtx.mounted) {
+                            setInnerState(() => isSaving = false);
+                          }
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Could not register staff member: $e'),
+                                backgroundColor: AppTheme.dangerRose,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                child: isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
                         ),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Text('Could not register staff member: $e'),
-                          backgroundColor: AppTheme.dangerRose,
-                        ),
-                      );
-                    }
-                  }
-                },
-                child: const Text('Add Staff'),
+                      )
+                    : const Text('Add Staff'),
               ),
             ],
           );
