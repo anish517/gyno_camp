@@ -4407,8 +4407,8 @@ class PdfReportService {
                           ),
                           pw.Text(
                             nmcNumbers.isNotEmpty
-                                ? '$nmcNumbers — Date: $visitDate'
-                                : 'NMC Certified — Date: $visitDate',
+                                ? '$nmcNumbers — Certified'
+                                : 'NMC Certified',
                             style: const pw.TextStyle(
                               fontSize: 7,
                               color: PdfColors.grey600,

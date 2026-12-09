@@ -1332,6 +1332,10 @@ void main() {
       );
       expect(String.fromCharCodes(followUpBytes.take(5)), equals('%PDF-'));
       expect(followUpBytes.length, greaterThan(1000));
+      final followUpText = decodePdfText(followUpBytes);
+      expect(followUpText, contains('NMC Certified'));
+      expect(followUpText, isNot(contains('NMC Certified — Date:')));
+      expect(followUpText, isNot(contains('— Date:')));
 
       // Also verify non-follow-up encounter slip path with dense Nepali data
       final denseInitial = denseFollowUp.copyWith(id: 'vis-init-flex-1', isFollowUp: false);
