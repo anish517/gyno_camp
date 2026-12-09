@@ -1344,6 +1344,149 @@ void main() {
       expect(String.fromCharCodes(initialSlipBytes.take(5)), equals('%PDF-'));
       expect(initialSlipBytes.length, greaterThan(1000));
     });
+
+    test('Individual Patient Dossier PDF humanizes snake_case Intake Complaints and stays on 1 page even when all fields are filled', () async {
+      final camp = CampModel(
+        id: 'camp-full-1p',
+        campCode: '1',
+        name: 'Budhanilkantha, Kathmandu, Bagmati',
+        province: 'Bagmati',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        ward: '05',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 12, 9),
+        endDate: DateTime(2026, 12, 11),
+        createdAt: DateTime(2026, 12, 9),
+      );
+      final patient = PatientModel(
+        id: 'pat-full-1p',
+        patientId: '00123',
+        campId: camp.id,
+        campCode: camp.campCode,
+        intakeDate: DateTime(2026, 12, 9),
+        firstName: 'ANISH',
+        surname: 'TIWARI',
+        age: 24,
+        maritalStatus: 'unmarried',
+        spouseOrFatherName: 'DANDA PANI TIWARI',
+        relationshipType: 'Father',
+        contactPerson: 'ANISH',
+        contactMobile: '1234567890',
+        ward: '5',
+        municipality: 'MADI',
+        district: 'CHITWAN',
+        province: 'Bagmati',
+        mobile: '9861982615',
+        treatmentLevel: 'gyno_checkup',
+        reasonsForVisit: const [
+          'something_hanging_out',
+          'problems_passing_urine',
+          'discharge_and_or_itching',
+          'infertility',
+          'problems_passing_stool',
+          'checkup',
+          'menstrual_problem',
+          'pain',
+        ],
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 12, 9),
+      );
+      final fullVisit = ClinicalVisitModel(
+        id: 'vis-full-1p',
+        patientId: patient.patientId,
+        campId: camp.id,
+        visitDate: DateTime(2026, 12, 9),
+        deliveries: 4,
+        livingChildren: 4,
+        abortions: 3,
+        uterusInside: false,
+        cervixRemarks: 'Normal / Smooth',
+        pelvicFloorTone: 'weak',
+        vulvaRemarks: 'normal',
+        vaginaRemarks: 'normal',
+        uterusRemarks: 'Normal',
+        systolicBp: 120,
+        diastolicBp: 80,
+        pulse: 50,
+        spo2: 50,
+        glucose: 50,
+        urineTest: 'pos',
+        pregnancyTest: 'neg',
+        highestPopStage: 4,
+        popMiddleStage: 4,
+        anamnesisComplaints: const {
+          'prolapse': {'present': true, 'duration': '< 1month', 'options': ['surgery', 'pessary']},
+          'urine': {'present': true, 'duration': '< 1month', 'options': ['stress', 'urge', 'continuous flow']},
+          'stool': {'present': true, 'duration': '< 1month'},
+          'menstrual': {'present': true},
+          'infertility': {'present': true, 'duration': '> 1 year'},
+          'lower_abdomen_pain': {'present': true, 'duration': '< 1month'},
+          'lower_back_pain': {'present': true, 'duration': '< 1month'},
+          'checkup': {'present': true},
+        },
+        diagnoses: const [
+          'bacterial vaginosis',
+          'atrophy vagina',
+          'cervical polyp',
+          'cervical carcinoma',
+          'trichomonas',
+          'candid infection',
+          'PID',
+          'cervicitis',
+          'fistula',
+          'condylomata',
+          'urge incontinence',
+          'lichen sclerosis',
+          'cystitis',
+          'myoma',
+          'infertility',
+          'stress incontinence',
+          'ovarian tumor',
+          'pregnancy',
+          'weak pelvic floor muscle',
+          'menstrual disorder',
+          'hypertonic pelvic floor muscle',
+        ],
+        medications: const [
+          'clotrimazol (canesten)',
+          'estradiol crème',
+          'doxycycline',
+          'azithromycin',
+          'medroxyprogesterone',
+          'clobetasol',
+          'mirasin',
+          'ciproflox',
+        ],
+        pessaryType: 'ring with support',
+        pessarySize: '30mm',
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 12, 9),
+      );
+
+      final bytes = await pdfService.generateIndividualPatientPdf(
+        patient: patient,
+        visit: fullVisit,
+        camp: camp,
+        organizationName: 'WOMEN FOR WOMEN SODESI',
+      );
+      expect(String.fromCharCodes(bytes.take(5)), equals('%PDF-'));
+      final pageCount = RegExp(r'/Type\s*/Page(?![A-Za-z])').allMatches(latin1.decode(bytes)).length;
+      expect(pageCount, 1, reason: 'Fully populated Individual Patient Dossier must stay cleanly on 1 A4 page');
+
+      final text = decodePdfText(bytes);
+      expect(text, contains('something hanging out'));
+      expect(text, contains('problems passing urine'));
+      expect(text, contains('discharge and or itching'));
+      expect(text, contains('problems passing stool'));
+      expect(text, contains('menstrual problem'));
+      expect(text, isNot(contains('something_hanging_out')));
+      expect(text, isNot(contains('problems_passing_urine')));
+      expect(text, isNot(contains('discharge_and_or_itching')));
+      expect(text, isNot(contains('problems_passing_stool')));
+      expect(text, isNot(contains('menstrual_problem')));
+    });
   });
 }
 

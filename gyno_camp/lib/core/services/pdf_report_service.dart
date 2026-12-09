@@ -1756,6 +1756,13 @@ class PdfReportService {
     ].where((s) => s.isNotEmpty).join(' | ');
   }
 
+  static String _humanizeReasonLabel(String raw) {
+    return sanitizeText(raw)
+        .replaceAll('_', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   pw.Widget _buildPdfField(String label, String value, {bool isBold = false}) {
     final safeLabel = sanitizeText(label);
     final safeValue = sanitizeText(value);
@@ -1831,12 +1838,13 @@ class PdfReportService {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               ne(
-                '$safeLabel: ',
+                '$safeLabel:',
                 size: 8.5,
                 bold: true,
                 color: 0xFF1F2937,
                 maxWidth: estLabelW,
               ),
+              pw.SizedBox(width: 3),
               pw.Expanded(
                 child: ne(
                   safeValue,
@@ -2003,9 +2011,9 @@ class PdfReportService {
       pdf.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+          margin: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 13),
           footer: (context) => pw.Container(
-            padding: const pw.EdgeInsets.only(top: 10),
+            padding: const pw.EdgeInsets.only(top: 6),
             decoration: const pw.BoxDecoration(
               border: pw.Border(
                 top: pw.BorderSide(color: PdfColors.grey300, width: 0.6),
@@ -2166,16 +2174,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 8),
+            pw.SizedBox(height: 5),
 
             // 2. PATIENT DEMOGRAPHICS & INTAKE PROFILE
             _buildPdfSectionHeader(
               '1. PATIENT DEMOGRAPHICS',
               primaryColor,
             ),
-            pw.SizedBox(height: 3.5),
+            pw.SizedBox(height: 2),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2297,25 +2305,28 @@ class PdfReportService {
                     ],
                   ),
                   if (patient.reasonsForVisit.isNotEmpty) ...[
-                    pw.SizedBox(height: 3),
+                    pw.SizedBox(height: 2.5),
                     _buildPdfField(
                       'Intake Complaints',
-                      patient.reasonsForVisit.join(', '),
+                      patient.reasonsForVisit
+                          .map(_humanizeReasonLabel)
+                          .where((s) => s.isNotEmpty)
+                          .join(', '),
                     ),
                   ],
                 ],
               ),
             ),
-            pw.SizedBox(height: 7.5),
+            pw.SizedBox(height: 4),
 
             // 3. STRUCTURED YELLOW FORM CLINICAL ANAMNESIS
             _buildPdfSectionHeader(
               '2. ANAMNESIS',
               primaryColor,
             ),
-            pw.SizedBox(height: 3.5),
+            pw.SizedBox(height: 2),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2380,16 +2391,16 @@ class PdfReportService {
                       }).toList(),
                     ),
             ),
-            pw.SizedBox(height: 7.5),
+            pw.SizedBox(height: 4),
 
             // 4. OBSTETRIC HISTORY & PHYSICAL EXAMINATION
             _buildPdfSectionHeader(
               '3. GYNECOLOGICAL EXAM',
               primaryColor,
             ),
-            pw.SizedBox(height: 3.5),
+            pw.SizedBox(height: 2),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2470,16 +2481,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 7.5),
+            pw.SizedBox(height: 4),
 
             // 5. CLINICAL VITALS & SCREENING LABS
             _buildPdfSectionHeader(
               '4. LAB TEST',
               primaryColor,
             ),
-            pw.SizedBox(height: 3.5),
+            pw.SizedBox(height: 2),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2564,16 +2575,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 7.5),
+            pw.SizedBox(height: 4),
 
             // 5. POP STAGING MATRIX
             _buildPdfSectionHeader(
               '5. POP STAGE',
               primaryColor,
             ),
-            pw.SizedBox(height: 3.5),
+            pw.SizedBox(height: 2),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: pw.BoxDecoration(
                 color: (visit?.highestPopStage ?? 0) >= 2
                     ? lightBgColor
@@ -2640,16 +2651,16 @@ class PdfReportService {
                       ],
               ),
             ),
-            pw.SizedBox(height: 7.5),
+            pw.SizedBox(height: 4),
 
             // 7. DIAGNOSES & TREATMENT FORMULARY
             _buildPdfSectionHeader(
               '6. TREATMENT DIAGNOSIS',
               primaryColor,
             ),
-            pw.SizedBox(height: 3.5),
+            pw.SizedBox(height: 2),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2714,75 +2725,81 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 7.5),
+            pw.SizedBox(height: 4),
 
-            // 8. DISCHARGE, SURGICAL REFERRAL & CONTINUITY OF CARE
-            _buildPdfSectionHeader(
-              '7. REFERRAL',
-              primaryColor,
-            ),
-            pw.SizedBox(height: 3.5),
-            pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: borderGray, width: 0.8),
-                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Row(
+            // 8. DISCHARGE, SURGICAL REFERRAL & CONTINUITY OF CARE (kept together so header & card never split)
+            pw.Column(
+              mainAxisSize: pw.MainAxisSize.min,
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                _buildPdfSectionHeader(
+                  '7. REFERRAL',
+                  primaryColor,
+                ),
+                pw.SizedBox(height: 2),
+                pw.Container(
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  decoration: pw.BoxDecoration(
+                    border: pw.Border.all(color: borderGray, width: 0.8),
+                    borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      pw.Expanded(
-                        child: _buildPdfField(
-                          'Follow-up Required',
-                          (visit?.followUpNeeded ?? false)
-                              ? 'YES (Indicated)'
-                              : 'NO (Routine)',
-                          isBold: (visit?.followUpNeeded ?? false),
-                        ),
+                      pw.Row(
+                        children: [
+                          pw.Expanded(
+                            child: _buildPdfField(
+                              'Follow-up Required',
+                              (visit?.followUpNeeded ?? false)
+                                  ? 'YES (Indicated)'
+                                  : 'NO (Routine)',
+                              isBold: (visit?.followUpNeeded ?? false),
+                            ),
+                          ),
+                          pw.Expanded(
+                            child: _buildPdfField(
+                              'Follow-up Center',
+                              visit?.followUpDestination?.trim().isNotEmpty == true
+                                  ? visit!.followUpDestination!.trim()
+                                  : 'None / Not Specified',
+                            ),
+                          ),
+                          pw.Expanded(
+                            child: _buildPdfField(
+                              'Surgical Referral',
+                              visit?.surgicalReferral?.trim().isNotEmpty == true
+                                  ? visit!.surgicalReferral!.trim()
+                                  : 'None Indicated',
+                              isBold: visit?.surgicalReferral?.trim().isNotEmpty == true,
+                            ),
+                          ),
+                        ],
                       ),
-                      pw.Expanded(
-                        child: _buildPdfField(
-                          'Follow-up Center',
-                          visit?.followUpDestination?.trim().isNotEmpty == true
-                              ? visit!.followUpDestination!.trim()
-                              : 'None / Not Specified',
-                        ),
+                      pw.SizedBox(height: 2.5),
+                      _buildPdfField(
+                        'Clinical Notes / Outtake Remarks',
+                        (visit?.outtakeNotes?.trim().isNotEmpty == true)
+                            ? sanitizeText(visit!.outtakeNotes!)
+                            : ((visit?.followUpNotes?.trim().isNotEmpty == true)
+                                ? sanitizeText(visit!.followUpNotes!)
+                                : 'None recorded / Routine consultation'),
+                        isBold: visit?.outtakeNotes?.trim().isNotEmpty == true,
                       ),
-                      pw.Expanded(
-                        child: _buildPdfField(
-                          'Surgical Referral',
-                          visit?.surgicalReferral?.trim().isNotEmpty == true
-                              ? visit!.surgicalReferral!.trim()
-                              : 'None Indicated',
-                          isBold: visit?.surgicalReferral?.trim().isNotEmpty == true,
+                      if (visit != null &&
+                          visit.followUpNotes?.trim().isNotEmpty == true &&
+                          visit.outtakeNotes?.trim().isNotEmpty == true &&
+                          visit.followUpNotes!.trim() != visit.outtakeNotes!.trim()) ...[
+                        pw.SizedBox(height: 2.5),
+                        _buildPdfField(
+                          'Follow-Up Instructions / Remarks',
+                          sanitizeText(visit.followUpNotes!),
                         ),
-                      ),
+                      ],
                     ],
                   ),
-                  pw.SizedBox(height: 3),
-                  _buildPdfField(
-                    'Clinical Notes / Outtake Remarks',
-                    (visit?.outtakeNotes?.trim().isNotEmpty == true)
-                        ? sanitizeText(visit!.outtakeNotes!)
-                        : ((visit?.followUpNotes?.trim().isNotEmpty == true)
-                            ? sanitizeText(visit!.followUpNotes!)
-                            : 'None recorded / Routine consultation'),
-                    isBold: visit?.outtakeNotes?.trim().isNotEmpty == true,
-                  ),
-                  if (visit != null &&
-                      visit.followUpNotes?.trim().isNotEmpty == true &&
-                      visit.outtakeNotes?.trim().isNotEmpty == true &&
-                      visit.followUpNotes!.trim() != visit.outtakeNotes!.trim()) ...[
-                    pw.SizedBox(height: 3),
-                    _buildPdfField(
-                      'Follow-Up Instructions / Remarks',
-                      sanitizeText(visit.followUpNotes!),
-                    ),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
           ],
         ),
@@ -3716,7 +3733,10 @@ class PdfReportService {
                   if (!isFollowUp && patient.reasonsForVisit.isNotEmpty) ...[
                     _buildPdfField(
                       'Initial Intake Reasons (प्रारम्भिक समस्या)',
-                      patient.reasonsForVisit.join(' • '),
+                      patient.reasonsForVisit
+                          .map(_humanizeReasonLabel)
+                          .where((s) => s.isNotEmpty)
+                          .join(' • '),
                       isBold: true,
                     ),
                   ],
@@ -3780,7 +3800,10 @@ class PdfReportService {
                       isFollowUp
                           ? 'Follow-Up Complaints'
                           : 'Active Encounter Complaints',
-                      (visit.anamnesisComplaints['reasons'] as List).join(' • '),
+                      (visit.anamnesisComplaints['reasons'] as List)
+                          .map((r) => _humanizeReasonLabel(r.toString()))
+                          .where((s) => s.isNotEmpty)
+                          .join(' • '),
                     ),
                   ],
                   if (visit.anamnesisComplaints.isNotEmpty &&
