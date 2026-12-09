@@ -1148,6 +1148,77 @@ void main() {
       expect(pdfText, contains('Consultation: Gynocheckup'));
       expect(pdfText, contains('POP Stage: Stages II-IV (Significant)'));
       expect(pdfText, contains('Surgical History: Surgery Done'));
+      expect(pdfText, contains('Generated Timestamp:'));
+      expect(pdfText, isNot(contains('Digital Audit Chain Verified')));
+      expect(pdfText, isNot(contains('SHA-256 Validated')));
+    });
+
+    test('Individual Patient Dossier PDF removes Section 8 timeline, Document Reference, and Audit Integrity while keeping Generated Timestamp', () async {
+      final camp = CampModel(
+        id: 'camp-dossier-clean',
+        campCode: '002',
+        name: 'Lamjung Camp',
+        province: 'Gandaki',
+        district: 'Lamjung',
+        municipality: 'Besisahar',
+        ward: '04',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 12, 9),
+        endDate: DateTime(2026, 12, 11),
+        createdAt: DateTime(2026, 12, 9),
+      );
+      final patient = PatientModel(
+        id: 'pat-dossier-clean-1',
+        patientId: '00123',
+        campId: camp.id,
+        campCode: camp.campCode,
+        intakeDate: DateTime(2026, 12, 9),
+        firstName: 'Maya',
+        surname: 'Gurung',
+        age: 48,
+        ward: '04',
+        mobile: '9841000123',
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 12, 9),
+      );
+      final initialVisit = ClinicalVisitModel(
+        id: 'vis-dossier-init-1',
+        patientId: patient.patientId,
+        campId: camp.id,
+        visitDate: DateTime(2026, 12, 9),
+        highestPopStage: 4,
+        popMiddleStage: 4,
+        diagnoses: const ['bacterial vaginosis', 'atrophy vagina'],
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 12, 9),
+      );
+      final followUpVisit = ClinicalVisitModel(
+        id: 'vis-dossier-fu-1',
+        patientId: patient.patientId,
+        campId: camp.id,
+        visitDate: DateTime(2026, 12, 15),
+        isFollowUp: true,
+        followUpNotes: 'Recovered well',
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 12, 15),
+      );
+
+      final dossierBytes = await pdfService.generateIndividualPatientPdf(
+        patient: patient,
+        visit: initialVisit,
+        allVisits: [initialVisit, followUpVisit],
+        camp: camp,
+      );
+      expect(String.fromCharCodes(dossierBytes.take(5)), equals('%PDF-'));
+      final dossierText = decodePdfText(dossierBytes);
+
+      expect(dossierText, contains('Generated Timestamp:'));
+      expect(dossierText, isNot(contains('LONGITUDINAL CLINICAL ENCOUNTERS')));
+      expect(dossierText, isNot(contains('FOLLOW-UP TIMELINE')));
+      expect(dossierText, isNot(contains('Document Reference: DOSSIER-')));
+      expect(dossierText, isNot(contains('Audit Integrity:')));
+      expect(dossierText, isNot(contains('SHA-256')));
     });
   });
 }
