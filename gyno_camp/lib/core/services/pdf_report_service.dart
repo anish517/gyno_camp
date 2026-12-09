@@ -1986,10 +1986,96 @@ class PdfReportService {
       final complaintsMap = visit?.anamnesisComplaints ?? {};
       final complaintDisplayList = _buildComplaintDisplayList(complaintsMap);
 
+      final generatedTimestampStr = timeFormatter.format(DateTime.now());
+      final parsedDocs = _resolveAssignedDoctorProfiles(
+        patient: patient,
+        visit: visit,
+        camp: camp,
+      );
+      final docTitle = parsedDocs.isNotEmpty
+          ? parsedDocs.map((d) => d.displayName).join(' & ')
+          : null;
+      final nmcNumbers = parsedDocs
+          .where((d) => d.hasNmc)
+          .map((d) => 'NMC No: ${d.nmcNumber}')
+          .join(', ');
+
       pdf.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          margin: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+          footer: (context) => pw.Container(
+            padding: const pw.EdgeInsets.only(top: 10),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(
+                top: pw.BorderSide(color: PdfColors.grey300, width: 0.6),
+              ),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  mainAxisSize: pw.MainAxisSize.min,
+                  children: [
+                    pw.Text(
+                      'Generated Timestamp: $generatedTimestampStr',
+                      style: const pw.TextStyle(
+                        fontSize: 7.5,
+                        color: PdfColors.grey600,
+                      ),
+                    ),
+                    if (context.pagesCount > 1)
+                      pw.Text(
+                        'Page ${context.pageNumber} of ${context.pagesCount}',
+                        style: const pw.TextStyle(
+                          fontSize: 7,
+                          color: PdfColors.grey500,
+                        ),
+                      ),
+                  ],
+                ),
+                if (context.pageNumber == context.pagesCount)
+                  pw.Column(
+                    mainAxisSize: pw.MainAxisSize.min,
+                    children: [
+                      if (docTitle != null && docTitle.isNotEmpty) ...[
+                        ne(
+                          docTitle,
+                          size: 8.5,
+                          bold: true,
+                          color: 0xFF30026E,
+                        ),
+                        pw.SizedBox(height: 2),
+                      ],
+                      pw.Container(
+                        width: 150,
+                        height: 0.8,
+                        color: PdfColors.black,
+                      ),
+                      pw.SizedBox(height: 3),
+                      pw.Text(
+                        'Medical Officer / Attending Gynecologist',
+                        style: pw.TextStyle(
+                          fontSize: 8,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                      pw.Text(
+                        nmcNumbers.isNotEmpty
+                            ? '$nmcNumbers — Certified'
+                            : 'Nepal Medical Council (NMC) Certified',
+                        style: const pw.TextStyle(
+                          fontSize: 7,
+                          color: PdfColors.grey600,
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
           build: (context) => [
             // 1. EXECUTIVE CLINICAL DOSSIER HEADER
             pw.Container(
@@ -2080,16 +2166,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 5),
+            pw.SizedBox(height: 8),
 
             // 2. PATIENT DEMOGRAPHICS & INTAKE PROFILE
             _buildPdfSectionHeader(
               '1. PATIENT DEMOGRAPHICS',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2220,16 +2306,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 4.5),
+            pw.SizedBox(height: 7.5),
 
             // 3. STRUCTURED YELLOW FORM CLINICAL ANAMNESIS
             _buildPdfSectionHeader(
               '2. ANAMNESIS',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2294,16 +2380,16 @@ class PdfReportService {
                       }).toList(),
                     ),
             ),
-            pw.SizedBox(height: 4.5),
+            pw.SizedBox(height: 7.5),
 
             // 4. OBSTETRIC HISTORY & PHYSICAL EXAMINATION
             _buildPdfSectionHeader(
               '3. GYNECOLOGICAL EXAM',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2384,16 +2470,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 4.5),
+            pw.SizedBox(height: 7.5),
 
             // 5. CLINICAL VITALS & SCREENING LABS
             _buildPdfSectionHeader(
               '4. LAB TEST',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2478,16 +2564,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 4.5),
+            pw.SizedBox(height: 7.5),
 
             // 5. POP STAGING MATRIX
             _buildPdfSectionHeader(
               '5. POP STAGE',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 color: (visit?.highestPopStage ?? 0) >= 2
                     ? lightBgColor
@@ -2554,16 +2640,16 @@ class PdfReportService {
                       ],
               ),
             ),
-            pw.SizedBox(height: 4.5),
+            pw.SizedBox(height: 7.5),
 
             // 7. DIAGNOSES & TREATMENT FORMULARY
             _buildPdfSectionHeader(
               '6. TREATMENT DIAGNOSIS',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2628,16 +2714,16 @@ class PdfReportService {
                 ],
               ),
             ),
-            pw.SizedBox(height: 4.5),
+            pw.SizedBox(height: 7.5),
 
             // 8. DISCHARGE, SURGICAL REFERRAL & CONTINUITY OF CARE
             _buildPdfSectionHeader(
               '7. REFERRAL',
               primaryColor,
             ),
-            pw.SizedBox(height: 2),
+            pw.SizedBox(height: 3.5),
             pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
+              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               decoration: pw.BoxDecoration(
                 border: pw.Border.all(color: borderGray, width: 0.8),
                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -2697,82 +2783,6 @@ class PdfReportService {
                   ],
                 ],
               ),
-            ),
-            pw.SizedBox(height: 8),
-
-            // 8. GENERATED TIMESTAMP & PHYSICIAN ATTESTATION FOOTER
-            pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: pw.CrossAxisAlignment.end,
-              children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(
-                      'Generated Timestamp: ${timeFormatter.format(DateTime.now())}',
-                      style: const pw.TextStyle(
-                        fontSize: 7.5,
-                        color: PdfColors.grey600,
-                      ),
-                    ),
-                  ],
-                ),
-                pw.Column(
-                  children: [
-                    () {
-                      final parsedDocs = _resolveAssignedDoctorProfiles(
-                        patient: patient,
-                        visit: visit,
-                        camp: camp,
-                      );
-
-                      final docTitle = parsedDocs.isNotEmpty
-                          ? parsedDocs.map((d) => d.displayName).join(' & ')
-                          : null;
-                      final nmcNumbers = parsedDocs
-                          .where((d) => d.hasNmc)
-                          .map((d) => 'NMC No: ${d.nmcNumber}')
-                          .join(', ');
-
-                      return pw.Column(
-                        children: [
-                          if (docTitle != null && docTitle.isNotEmpty) ...[
-                            ne(
-                              docTitle,
-                              size: 8.5,
-                              bold: true,
-                              color: 0xFF30026E,
-                            ),
-                            pw.SizedBox(height: 2),
-                          ],
-                          pw.Container(
-                            width: 150,
-                            height: 0.8,
-                            color: PdfColors.black,
-                          ),
-                          pw.SizedBox(height: 3),
-                          pw.Text(
-                            'Medical Officer / Attending Gynecologist',
-                            style: pw.TextStyle(
-                              fontSize: 8,
-                              fontWeight: pw.FontWeight.bold,
-                            ),
-                          ),
-                          pw.Text(
-                            nmcNumbers.isNotEmpty
-                                ? '$nmcNumbers — Certified'
-                                : 'Nepal Medical Council (NMC) Certified',
-                            style: const pw.TextStyle(
-                              fontSize: 7,
-                              color: PdfColors.grey600,
-                            ),
-                          ),
-                        ],
-                      );
-                    }(),
-                  ],
-                ),
-              ],
             ),
           ],
         ),
