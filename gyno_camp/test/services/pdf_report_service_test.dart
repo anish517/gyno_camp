@@ -1220,6 +1220,130 @@ void main() {
       expect(dossierText, isNot(contains('Audit Integrity:')));
       expect(dossierText, isNot(contains('SHA-256')));
     });
+
+    test('Follow-Up Encounter Slip PDF with dense bilingual Nepali complaints, narrow 3-column Nepali values, and 15 diagnoses never throws flex childSize <= maxChildExtent assertion', () async {
+      final camp = CampModel(
+        id: 'camp-fu-flex',
+        campCode: '003',
+        name: 'Budhanilkantha, Kathmandu, Bagmati',
+        province: 'Bagmati',
+        district: 'Kathmandu',
+        municipality: 'Budhanilkantha',
+        ward: '05',
+        venue: 'Health Post',
+        startDate: DateTime(2026, 12, 9),
+        endDate: DateTime(2026, 12, 11),
+        createdAt: DateTime(2026, 12, 9),
+      );
+      final patient = PatientModel(
+        id: 'pat-fu-flex-1',
+        patientId: '00123',
+        campId: camp.id,
+        campCode: camp.campCode,
+        intakeDate: DateTime(2026, 12, 9),
+        firstName: 'ANISH',
+        surname: 'TIWARI',
+        age: 24,
+        maritalStatus: 'unmarried',
+        ward: '5',
+        municipality: 'MADI',
+        district: 'CHITWAN',
+        mobile: '9861982615',
+        reasonsForVisit: const [
+          'something hanging out',
+          'discharge and or itching',
+          'problems passing urine',
+          'problems passing stool',
+          'menstrual problem',
+          'pain',
+        ],
+        createdByUserId: 'usr-1',
+        createdByDeviceId: 'dev-1',
+        createdAt: DateTime(2026, 12, 9),
+      );
+
+      final denseFollowUp = ClinicalVisitModel(
+        id: 'vis-fu-flex-1',
+        patientId: patient.patientId,
+        campId: camp.id,
+        visitDate: DateTime(2026, 12, 9),
+        isFollowUp: true,
+        systolicBp: 120,
+        diastolicBp: 80,
+        pulse: 78,
+        spo2: 98,
+        glucose: 110,
+        urineTest: 'positive',
+        pregnancyTest: 'negative',
+        uterusInside: true,
+        pelvicFloorTone: 'hypertonic',
+        highestPopStage: 4,
+        popMiddleStage: 4,
+        anamnesisComplaints: const {
+          'reasons': [
+            'something hanging out',
+            'discharge and or itching',
+            'problems passing urine',
+            'problems passing stool',
+            'menstrual problem',
+            'infertility',
+            'pain',
+            'checkup',
+          ],
+          'new_issues': 'तल्लो पेट दुख्ने र पाठेघर खस्ने समस्या फलो-अपमा पनि जारी रहेको छ।',
+        },
+        diagnoses: const [
+          'bacterial vaginosis',
+          'atrophy vagina',
+          'cervical polyp',
+          'cervical carcinoma',
+          'trichomonas',
+          'candid infection',
+          'incontinence',
+          'lichen sclerosis',
+          'cystitis',
+          'myoma',
+          'infertility',
+          'stress incontinence',
+          'ovarian tumor',
+          'pregnancy',
+          'weak pelvic floor muscle',
+        ],
+        medications: const ['estradiol crème', 'metronidazol', 'clobetasol'],
+        customMedication: 'औषधी नियमित सेवन गर्ने र ६ हप्तापछि पुनः जाँच गर्ने',
+        counseling: const [
+          'Pelvic floor exercise (श्रोणी व्यायाम)',
+          'Pessary hygiene counseling (रिङ पेसरी सरसफाइ परामर्श)',
+        ],
+        pessaryType: 'Ring with support',
+        pessarySize: '65mm',
+        followUpNeeded: true,
+        followUpDestination: 'Model Hospital (मोडेल अस्पताल)',
+        outtakeNotes: 'बिरामीलाई नियमित व्यायाम र सरसफाइको विस्तृत परामर्श दिइएको छ।',
+        createdByUserId: 'usr-1',
+        createdAt: DateTime(2026, 12, 9),
+      );
+
+      final followUpBytes = await pdfService.generateFollowUpEncounterSlipPdf(
+        patient: patient,
+        visit: denseFollowUp,
+        camp: camp,
+        organizationName: 'Women for Women sodesi',
+      );
+      expect(String.fromCharCodes(followUpBytes.take(5)), equals('%PDF-'));
+      expect(followUpBytes.length, greaterThan(1000));
+
+      // Also verify non-follow-up encounter slip path with dense Nepali data
+      final denseInitial = denseFollowUp.copyWith(id: 'vis-init-flex-1', isFollowUp: false);
+      final initialSlipBytes = await pdfService.generateFollowUpEncounterSlipPdf(
+        patient: patient,
+        visit: denseInitial,
+        camp: camp,
+        organizationName: 'Women for Women sodesi',
+      );
+      expect(String.fromCharCodes(initialSlipBytes.take(5)), equals('%PDF-'));
+      expect(initialSlipBytes.length, greaterThan(1000));
+    });
   });
 }
 

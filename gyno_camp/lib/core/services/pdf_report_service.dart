@@ -250,7 +250,26 @@ class PdfReportService {
       _nePending.add(spec); // rendered after the first pass
       return plain();
     }
-    return pw.Image(hit.img, width: hit.w, height: hit.h);
+    return pw.LayoutBuilder(
+      builder: (ctx, constraints) {
+        final maxW = constraints?.maxWidth ?? double.infinity;
+        if (maxW.isFinite) {
+          if (maxW <= 0) {
+            return pw.SizedBox(width: 0, height: 0);
+          }
+          if (hit.w > maxW) {
+            final scale = maxW / hit.w;
+            return pw.Image(
+              hit.img,
+              width: maxW,
+              height: hit.h * scale,
+              fit: pw.BoxFit.contain,
+            );
+          }
+        }
+        return pw.Image(hit.img, width: hit.w, height: hit.h);
+      },
+    );
   }
 
   static Future<void> _renderPendingNepali() async {
@@ -1738,22 +1757,98 @@ class PdfReportService {
   }
 
   pw.Widget _buildPdfField(String label, String value, {bool isBold = false}) {
+    final safeLabel = sanitizeText(label);
     final safeValue = sanitizeText(value);
+    final hasNepali =
+        _devanagari.hasMatch(safeLabel) || _devanagari.hasMatch(safeValue);
+
+    if (!hasNepali) {
+      return pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
+        child: pw.RichText(
+          text: pw.TextSpan(
+            children: [
+              pw.TextSpan(
+                text: '$safeLabel: ',
+                style: pw.TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColor.fromInt(0xFF1F2937),
+                ),
+              ),
+              pw.TextSpan(
+                text: safeValue,
+                style: pw.TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal,
+                  color: PdfColor.fromInt(isBold ? 0xFF134E4A : 0xFF000000),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
-      child: pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          ne('$label: ', size: 8.5, bold: true, color: 0xFF1F2937),
-          pw.Expanded(
-            child: ne(
-              safeValue,
-              size: 8.5,
-              bold: isBold,
-              color: isBold ? 0xFF134E4A : 0xFF000000,
-            ),
-          ),
-        ],
+      child: pw.LayoutBuilder(
+        builder: (ctx, constraints) {
+          final rawMaxW = constraints?.maxWidth ?? 500.0;
+          final availW = rawMaxW.isFinite && rawMaxW > 0 ? rawMaxW : 500.0;
+          final valueColor = isBold ? 0xFF134E4A : 0xFF000000;
+
+          if (availW < 210) {
+            final colMaxW = availW.floorToDouble();
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                ne(
+                  '$safeLabel:',
+                  size: 8.5,
+                  bold: true,
+                  color: 0xFF1F2937,
+                  maxWidth: colMaxW,
+                ),
+                pw.SizedBox(height: 1),
+                ne(
+                  safeValue,
+                  size: 8.5,
+                  bold: isBold,
+                  color: valueColor,
+                  maxWidth: colMaxW,
+                ),
+              ],
+            );
+          }
+
+          final estLabelW = ((safeLabel.length + 2) * 5.0)
+              .clamp(44.0, availW * 0.42)
+              .ceilToDouble();
+          final valueMaxW =
+              (availW - estLabelW - 4.0).clamp(60.0, availW).floorToDouble();
+          return pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              ne(
+                '$safeLabel: ',
+                size: 8.5,
+                bold: true,
+                color: 0xFF1F2937,
+                maxWidth: estLabelW,
+              ),
+              pw.Expanded(
+                child: ne(
+                  safeValue,
+                  size: 8.5,
+                  bold: isBold,
+                  color: valueColor,
+                  maxWidth: valueMaxW,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
