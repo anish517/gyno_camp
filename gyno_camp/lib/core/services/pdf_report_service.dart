@@ -1199,7 +1199,7 @@ class PdfReportService {
                         style: pw.TextStyle(fontSize: 9),
                       ),
                       pw.Text(
-                        'Digital Audit Chain Verified: SHA-256 Validated',
+                        'Generated Timestamp: ${timeFormatter.format(summary.generatedAt)}',
                         style: pw.TextStyle(
                           fontSize: 8,
                           color: PdfColors.grey600,
@@ -2603,131 +2603,9 @@ class PdfReportService {
                 ],
               ),
             ),
-            if (allVisits != null && allVisits.isNotEmpty) ...[
-              pw.SizedBox(height: 6),
-              _buildPdfSectionHeader(
-                '8. LONGITUDINAL CLINICAL ENCOUNTERS & FOLLOW-UP TIMELINE (${allVisits.length} RECORDED)',
-                primaryColor,
-              ),
-              pw.SizedBox(height: 2.5),
-              ...allVisits.map((v) {
-                final isFollowUp = v.isFollowUp;
-                final dateFormatted =
-                    NepaliLocalizationService.formatDualCalendarDate(v.visitDate);
-                return pw.Container(
-                  margin: const pw.EdgeInsets.only(bottom: 3.5),
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  decoration: pw.BoxDecoration(
-                    color: isFollowUp
-                        ? PdfColor.fromHex('F8FAFC')
-                        : lightBgColor,
-                    borderRadius: const pw.BorderRadius.all(
-                      pw.Radius.circular(4),
-                    ),
-                    border: pw.Border.all(
-                      color: isFollowUp
-                          ? PdfColor.fromHex('94A3B8')
-                          : primaryColor,
-                      width: 0.6,
-                    ),
-                  ),
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Row(
-                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                        children: [
-                          pw.Expanded(
-                            child: ne(
-                              isFollowUp
-                                  ? 'Follow-Up Review ($dateFormatted)'
-                                  : 'Initial Camp Examination ($dateFormatted)',
-                              size: 8.5,
-                              bold: true,
-                              color: isFollowUp ? 0xFF334155 : 0xFF30026E,
-                              maxWidth: 300,
-                            ),
-                          ),
-                          pw.Text(
-                            'BP: ${v.systolicBp ?? "-"}/${v.diastolicBp ?? "-"} | Pulse: ${v.pulse ?? "-"} bpm | SpO2: ${v.spo2 ?? "-"}%',
-                            style: const pw.TextStyle(
-                              fontSize: 7.5,
-                              color: PdfColors.grey700,
-                            ),
-                          ),
-                        ],
-                      ),
-                      pw.SizedBox(height: 2),
-                      pw.Row(
-                        children: [
-                          pw.Expanded(
-                            child: pw.Text(
-                              v.highestPopStage != null
-                                  ? 'POP: Stage ${v.highestPopStage} (Ant: ${v.popAnteriorStage ?? "-"}, Mid: ${v.popMiddleStage ?? "-"}, Post: ${v.popPosteriorStage ?? "-"})'
-                                  : 'POP: Not Recorded',
-                              style: pw.TextStyle(
-                                fontSize: 7.5,
-                                fontWeight: pw.FontWeight.bold,
-                                color: darkTextColor,
-                              ),
-                            ),
-                          ),
-                          if ((v.pessaryType != null &&
-                                  v.pessaryType!.trim().isNotEmpty) ||
-                              (v.pessarySize != null &&
-                                  v.pessarySize!.trim().isNotEmpty))
-                            ne(
-                              (v.pessarySize != null &&
-                                      v.pessarySize!.trim().isNotEmpty)
-                                  ? 'Pessary: ${v.pessaryType?.trim().isNotEmpty == true ? v.pessaryType!.trim() : "Ring"} Sz ${v.formattedPessarySize}'
-                                  : 'Pessary: ${v.pessaryType!.trim()}',
-                              size: 8.0,
-                              color: 0xFF30026E,
-                            ),
-                          if (v.surgeryDone)
-                            ne(
-                              ' | Surgery: ${v.surgeryType?.trim().isNotEmpty == true ? v.surgeryType!.trim() : "Done"}',
-                              size: 8.0,
-                              color: 0xFF81005D,
-                            ),
-                        ],
-                      ),
-                      if (v.diagnoses.isNotEmpty) ...[
-                        pw.SizedBox(height: 1.5),
-                        ne(
-                          'Diagnoses: ${v.diagnoses.join(", ")}',
-                          size: 7.5,
-                          color: 0xFF334155,
-                          maxWidth: 515,
-                        ),
-                      ],
-                      if (v.uniqueAllMedications.isNotEmpty) ...[
-                        pw.SizedBox(height: 1.5),
-                        ne(
-                          'Medications: ${v.uniqueAllMedications.join(", ")}',
-                          size: 7.5,
-                          color: 0xFF334155,
-                          maxWidth: 515,
-                        ),
-                      ],
-                      if (v.followUpNotes != null &&
-                          v.followUpNotes!.trim().isNotEmpty) ...[
-                        pw.SizedBox(height: 1.5),
-                        ne(
-                          'Follow-up / Encounter Notes: ${v.followUpNotes!.trim()}',
-                          size: 7.5,
-                          color: 0xFF475569,
-                          maxWidth: 515,
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              }),
-            ],
             pw.SizedBox(height: 8),
 
-            // 9. CRYPTOGRAPHIC VERIFICATION & PHYSICIAN ATTESTATION FOOTER
+            // 8. GENERATED TIMESTAMP & PHYSICIAN ATTESTATION FOOTER
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -2736,22 +2614,11 @@ class PdfReportService {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     pw.Text(
-                      'Document Reference: DOSSIER-${patient.patientId}',
-                      style: const pw.TextStyle(
-                        fontSize: 7.5,
-                        color: PdfColors.grey700,
-                      ),
-                    ),
-                    pw.Text(
                       'Generated Timestamp: ${timeFormatter.format(DateTime.now())}',
                       style: const pw.TextStyle(
                         fontSize: 7.5,
                         color: PdfColors.grey600,
                       ),
-                    ),
-                    pw.Text(
-                      'Audit Integrity: SHA-256 Ledger Attested | Digital Outreach Record',
-                      style: pw.TextStyle(fontSize: 7.5, color: secondaryColor),
                     ),
                   ],
                 ),
