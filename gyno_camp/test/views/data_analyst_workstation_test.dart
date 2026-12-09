@@ -1034,8 +1034,10 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Pessary Fitted is available as a dedicated quick FilterChip
+      // Pessary Fitted is available as a dedicated quick FilterChip; Audit Trail buttons hidden by default
       expect(find.textContaining('Pessary Fitted (रिङ पेसरी)'), findsOneWidget);
+      expect(find.text('Audit Trail'), findsNothing);
+      expect(find.text('Audit Trail Log'), findsNothing);
 
       final treatmentDropdown = find.byKey(const ValueKey('treat_filter_all'));
       expect(treatmentDropdown, findsOneWidget);

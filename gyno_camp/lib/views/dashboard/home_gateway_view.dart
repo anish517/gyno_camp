@@ -39,6 +39,8 @@ import '../../viewmodels/patient_registration_viewmodel.dart';
 import '../../models/lookup_item_model.dart';
 import '../../viewmodels/master_lookup_viewmodel.dart';
 
+const bool _showAuditLedgerUi = bool.fromEnvironment('SHOW_AUDIT_LEDGER');
+
 class HomeGatewayView extends ConsumerWidget {
   const HomeGatewayView({super.key});
 
@@ -1648,7 +1650,7 @@ class HomeGatewayView extends ConsumerWidget {
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A), letterSpacing: -0.2),
                   ),
                   Text(
-                    '4 System Modules Active',
+                    _showAuditLedgerUi ? '4 System Modules Active' : '3 System Modules Active',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade600),
                   ),
                 ],
@@ -1657,93 +1659,104 @@ class HomeGatewayView extends ConsumerWidget {
 
               LayoutBuilder(
                 builder: (ctx, constraints) {
-                  final isWide = constraints.maxWidth > 750;
-                  final itemWidth = isWide ? (constraints.maxWidth - 16) / 2 : constraints.maxWidth;
+                  final staffCard = _buildAdminModuleCard(
+                    context: context,
+                    icon: Icons.badge_rounded,
+                    title: 'Staff & Personnel Directory (RBAC)',
+                    description: 'Provision staff credentials, station role permissions, password/PIN resets & camp roster assignments.',
+                    badgeText: 'RBAC Active',
+                    badgeColor: AppTheme.brandMagenta,
+                    accentColor: AppTheme.brandMagenta,
+                    actionPrompt: 'Staff Directory',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const UserManagementView()),
+                      );
+                    },
+                  );
+                  final formularyCard = _buildAdminModuleCard(
+                    context: context,
+                    icon: Icons.tune_rounded,
+                    title: 'Clinical Master Data & Formulary',
+                    description: 'Dynamic diagnoses, Yellow Form dropdown values, medicine formulary & referral hospital directories with EN/NE bilingual support.',
+                    badgeText: 'Bilingual Formulary',
+                    badgeColor: const Color(0xFF0284C7),
+                    accentColor: const Color(0xFF0284C7),
+                    actionPrompt: 'Configure Formularies',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const MasterConfigView()),
+                      );
+                    },
+                  );
+                  final reportsCard = _buildAdminModuleCard(
+                    context: context,
+                    icon: Icons.analytics_rounded,
+                    title: 'Executive Reports & Cohort Analytics',
+                    description: 'POP prolapse staging breakdown, cervical inspection metrics, 1-tap branded PDF clinical summary & full dataset Excel export.',
+                    badgeText: 'PDF & Excel Ready',
+                    badgeColor: const Color(0xFF7E22CE),
+                    accentColor: const Color(0xFF7E22CE),
+                    actionPrompt: 'Generate Reports',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => CampReportView(
+                            initialCampId: campState.activeCamp?.id,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+
+                  if (!_showAuditLedgerUi && constraints.maxWidth > 900) {
+                    return IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: staffCard),
+                          const SizedBox(width: 16),
+                          Expanded(child: formularyCard),
+                          const SizedBox(width: 16),
+                          Expanded(child: reportsCard),
+                        ],
+                      ),
+                    );
+                  }
+
+                  final isTwoCol = _showAuditLedgerUi && constraints.maxWidth > 750;
+                  final itemWidth = isTwoCol ? (constraints.maxWidth - 16) / 2 : constraints.maxWidth;
 
                   return Wrap(
                     spacing: 16,
                     runSpacing: 16,
                     children: [
-                      SizedBox(
-                        width: itemWidth,
-                        child: _buildAdminModuleCard(
-                          context: context,
-                          icon: Icons.badge_rounded,
-                          title: 'Staff & Personnel Directory (RBAC)',
-                          description: 'Provision staff credentials, station role permissions, password/PIN resets & camp roster assignments.',
-                          badgeText: 'RBAC Active',
-                          badgeColor: AppTheme.brandMagenta,
-                          accentColor: AppTheme.brandMagenta,
-                          actionPrompt: 'Staff Directory',
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const UserManagementView()),
-                            );
-                          },
+                      SizedBox(width: itemWidth, child: staffCard),
+                      SizedBox(width: itemWidth, child: formularyCard),
+                      SizedBox(width: itemWidth, child: reportsCard),
+                      if (_showAuditLedgerUi)
+                        SizedBox(
+                          width: itemWidth,
+                          child: _buildAdminModuleCard(
+                            context: context,
+                            icon: Icons.lock_clock_rounded,
+                            title: 'Tamper-Evident System Audit Ledger',
+                            description: 'Cryptographically chained event ledger, immutable SHA-256 verification & downloadable JSON compliance proof.',
+                            badgeText: '${auditLogs.logs.length} Chained Blocks',
+                            badgeColor: const Color(0xFF334155),
+                            accentColor: const Color(0xFF334155),
+                            actionPrompt: 'Inspect Audit Log',
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const AuditTrailView()),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                      SizedBox(
-                        width: itemWidth,
-                        child: _buildAdminModuleCard(
-                          context: context,
-                          icon: Icons.tune_rounded,
-                          title: 'Clinical Master Data & Formulary',
-                          description: 'Dynamic diagnoses, Yellow Form dropdown values, medicine formulary & referral hospital directories with EN/NE bilingual support.',
-                          badgeText: 'Bilingual Formulary',
-                          badgeColor: const Color(0xFF0284C7),
-                          accentColor: const Color(0xFF0284C7),
-                          actionPrompt: 'Configure Formularies',
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const MasterConfigView()),
-                            );
-                          },
-                        ),
-                      ),
-                      SizedBox(
-                        width: itemWidth,
-                        child: _buildAdminModuleCard(
-                          context: context,
-                          icon: Icons.analytics_rounded,
-                          title: 'Executive Reports & Cohort Analytics',
-                          description: 'POP prolapse staging breakdown, cervical inspection metrics, 1-tap branded PDF clinical summary & full dataset Excel export.',
-                          badgeText: 'PDF & Excel Ready',
-                          badgeColor: const Color(0xFF7E22CE),
-                          accentColor: const Color(0xFF7E22CE),
-                          actionPrompt: 'Generate Reports',
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => CampReportView(
-                                  initialCampId: campState.activeCamp?.id,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      SizedBox(
-                        width: itemWidth,
-                        child: _buildAdminModuleCard(
-                          context: context,
-                          icon: Icons.lock_clock_rounded,
-                          title: 'Tamper-Evident System Audit Ledger',
-                          description: 'Cryptographically chained event ledger, immutable SHA-256 verification & downloadable JSON compliance proof.',
-                          badgeText: '${auditLogs.logs.length} Chained Blocks',
-                          badgeColor: const Color(0xFF334155),
-                          accentColor: const Color(0xFF334155),
-                          actionPrompt: 'Inspect Audit Log',
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const AuditTrailView()),
-                            );
-                          },
-                        ),
-                      ),
                     ],
                   );
                 },
@@ -3523,24 +3536,25 @@ class HomeGatewayView extends ConsumerWidget {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.teal.shade800,
-                              side: BorderSide(color: Colors.teal.shade200),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          if (_showAuditLedgerUi)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.teal.shade800,
+                                side: BorderSide(color: Colors.teal.shade200),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              icon: const Icon(Icons.history_edu_rounded, size: 18),
+                              label: const Text('My Activity', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const AuditTrailView(),
+                                  ),
+                                );
+                              },
                             ),
-                            icon: const Icon(Icons.history_edu_rounded, size: 18),
-                            label: const Text('My Activity', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const AuditTrailView(),
-                                ),
-                              );
-                            },
-                          ),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.teal.shade700,
@@ -6076,23 +6090,24 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                                   filteredPatients: filteredPatients,
                                 ),
                       ),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF334155),
-                          backgroundColor: const Color(0xFFF8FAFC),
-                          side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      if (_showAuditLedgerUi)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF334155),
+                            backgroundColor: const Color(0xFFF8FAFC),
+                            side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          icon: const Icon(Icons.history_edu_rounded, size: 16, color: AppTheme.brandPurple),
+                          label: const Text('Audit Trail', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const AuditTrailView()),
+                            );
+                          },
                         ),
-                        icon: const Icon(Icons.history_edu_rounded, size: 16, color: AppTheme.brandPurple),
-                        label: const Text('Audit Trail', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const AuditTrailView()),
-                          );
-                        },
-                      ),
                     ],
                   ),
                 ],
@@ -6982,23 +6997,25 @@ class _DataAnalystWorkstationState extends ConsumerState<_DataAnalystWorkstation
                             filteredPatients: filteredPatients,
                           ),
                 ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF475569),
-                    side: const BorderSide(color: Color(0xFFCBD5E1)),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                if (_showAuditLedgerUi) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF475569),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.history_edu_rounded, size: 15),
+                    label: const Text('Audit Trail Log', style: TextStyle(fontSize: 11.5)),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const AuditTrailView()),
+                      );
+                    },
                   ),
-                  icon: const Icon(Icons.history_edu_rounded, size: 15),
-                  label: const Text('Audit Trail Log', style: TextStyle(fontSize: 11.5)),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const AuditTrailView()),
-                    );
-                  },
-                ),
+                ],
               ] else ...[
                 // Responsive Grid in Stacked Mobile Mode
                 LayoutBuilder(
